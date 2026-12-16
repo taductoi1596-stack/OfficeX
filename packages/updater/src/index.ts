@@ -249,7 +249,8 @@ export class VersionManager {
     const sep = feedUrl.includes('?') ? '&' : '?';
     const bustUrl = `${feedUrl}${sep}t=${Date.now()}`;
     const buf = await httpGetBuffer(bustUrl);
-    return JSON.parse(buf.toString('utf-8')) as OtaManifest;
+    const jsonText = buf.toString('utf-8').replace(/^\uFEFF/, '');
+    return JSON.parse(jsonText) as OtaManifest;
   }
 
   public async checkForUpdates(): Promise<UpdateCheckResult> {

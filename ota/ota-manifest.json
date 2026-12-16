@@ -1,8 +1,8 @@
-﻿{
+{
     "version":  "1.0.1",
-    "releasedAt":  "2026-12-16T23:38:09Z",
-    "sha256":  "cea05737b7abdc4ed3c45613e140cc0ff17ce011ed389cf424ef5261ee26c077",
-    "sizeBytes":  1361640,
+    "releasedAt":  "2026-12-16T23:44:27Z",
+    "sha256":  "64796d0ee9aa317ada95c2441b9cead8049976db4cceb69c209014870eafd8bc",
+    "sizeBytes":  1361671,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
     "notes":  "Dong bo tai khoan MongoDB va cap nhat OTA truc tiep trong Cai dat Talos Office"
 }

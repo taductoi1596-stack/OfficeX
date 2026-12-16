@@ -65,5 +65,6 @@ $manifest = @{
   sizeBytes  = $sizeBytes
 } | ConvertTo-Json -Depth 4
 
-$manifest | Out-File -FilePath $ManifestPath -Encoding utf8
+$utf8NoBom = New-Object System.Text.UTF8Encoding $false
+[System.IO.File]::WriteAllText($ManifestPath, $manifest, $utf8NoBom)
 Write-Host "Published Talos Office OTA v$Version -> $ZipPath ($([math]::Round($sizeBytes/1MB, 2)) MB, sha256=$hash)" -ForegroundColor Green

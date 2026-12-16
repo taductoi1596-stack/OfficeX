@@ -1302,17 +1302,20 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
     });
     const unsubProgress = api?.onUpdateProgress?.((data: any) => {
       if (!data) return;
-      if (data.status === 'downloading') {
-        setUpdating(true);
-        setProgressText(`Đang tải bản cập nhật${data.percent ? ` (${data.percent}%)` : '...'}`);
-      } else if (data.status === 'downloaded' || data.status === 'installed') {
+      if (data.error) {
         setUpdating(false);
-        setProgressText('✓ Đã cài xong bản cập nhật mới! Đang áp dụng...');
-        void checkUpdates(false);
-      } else if (data.status === 'error') {
-        setUpdating(false);
-        setUpdateInfo((prev) => ({ ...prev, error: data.message || 'Cập nhật thất bại.' }));
+        setUpdateInfo((prev) => ({ ...prev, error: String(data.error) }));
         setProgressText('');
+        return;
+      }
+      if (data.readyToRestart) {
+        setUpdating(false);
+        setProgressText(data.status || '✓ Cập nhật thành công! Bấm Khởi động lại để áp dụng.');
+        void checkUpdates(false);
+      } else if (typeof data.status === 'string' && data.status) {
+        setUpdating(true);
+        const pct = typeof data.progress === 'number' ? ` (${Math.round(data.progress)}%)` : '';
+        setProgressText(`${data.status}${pct}`);
       }
     });
     return () => {
