@@ -1,6 +1,6 @@
 export const EditorAPI = {
   getState: () => ({}),
-  getLegacy: () => ({
+  getLegacy: (): Record<string, any> => ({
     insertTextAtSelection: (text: string) => {
       console.log('Dummy insertTextAtSelection:', text);
     },

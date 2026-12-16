@@ -15,13 +15,15 @@ import {
   Shape, 
   ShapeType, 
   ShapeFormat, 
-  SlideLayout 
+  SlideLayout,
+  SlideTransition
 } from '@officex/presentation-core';
 import { PPTEngineProvider, usePPTEngines } from './PPTEngineContext';
 import { CommandDispatcher } from './CommandDispatcher';
 import { FileEngine } from './file/FileEngine';
 import { FileCommandRegistry } from './file/fileCommands';
 import { FileMenu } from './file/FileMenu';
+import { PptxParser } from './file/PptxParser';
 import { HomeRibbon } from './HomeRibbon';
 import { InsertRibbon } from './InsertRibbon';
 import { DesignRibbon, ColorPalettePreset, FontPairPreset, SlideSizeOption } from './DesignRibbon';
@@ -44,10 +46,33 @@ import {
 import '@officex/theme/dist/index.css';
 
 const ipc = (window as any).ipc;
+const electronAPI = (window as any).electronAPI;
 
-const closeWindow = () => ipc?.invoke('window-close');
-const minimizeWindow = () => ipc?.invoke('window-minimize');
-const maximizeWindow = () => ipc?.invoke('window-maximize');
+const closeWindow = async () => {
+  try {
+    if (electronAPI?.closeWindow) {
+      await electronAPI.closeWindow();
+      return;
+    }
+    if (ipc?.invoke) {
+      await ipc.invoke('window-close');
+      return;
+    }
+  } catch {}
+  try {
+    window.close();
+  } catch {}
+};
+
+const minimizeWindow = () => {
+  if (electronAPI?.minimizeWindow) return electronAPI.minimizeWindow();
+  return ipc?.invoke('window-minimize');
+};
+
+const maximizeWindow = () => {
+  if (electronAPI?.maximizeWindow) return electronAPI.maximizeWindow();
+  return ipc?.invoke('window-maximize');
+};
 
 export const PPTApp = () => {
   const [activeTab, setActiveTab] = useState('home');
@@ -129,13 +154,20 @@ export const PPTApp = () => {
       }, 350);
     }
 
-    const electronAPI = (window as any).electronAPI;
     let unsubClose: (() => void) | undefined;
+    let isClosing = false;
     const handleRequestClose = async () => {
+      if (isClosing) return;
+      isClosing = true;
       try {
-        await FileEngine.saveIfDirty();
+        if (FileEngine.getCurrentFile()?.isModified) {
+          await Promise.race([
+            FileEngine.saveIfDirty(),
+            new Promise((resolve) => setTimeout(resolve, 1500)),
+          ]);
+        }
       } catch {}
-      closeWindow();
+      await closeWindow();
     };
     if (electronAPI?.onRequestClose) {
       unsubClose = electronAPI.onRequestClose(handleRequestClose);
@@ -152,25 +184,71 @@ export const PPTApp = () => {
 
   useEffect(() => {
     FileEngine.setDataProvider(() => presentation.serialize());
-    FileEngine.setOnLoad((content: string) => {
+    FileEngine.setOnLoad(async (content: any) => {
+      const currentName = FileEngine.getCurrentFile()?.name || 'OfficeX Presentation';
+      const applyPresentation = (p: Presentation) => {
+        if (p.slides.length > 0 && !p.activeSlideId) {
+          p.activeSlideId = p.slides[0].id;
+        }
+        setSelectedShapeId(null);
+        setPresentation(p);
+        setHistory([p.serialize()]);
+        setHistoryIndex(0);
+        setVersion(v => v + 1);
+      };
+
       if (!content) {
         const p = new Presentation('OfficeX Presentation');
         p.addSlide('title');
-        setPresentation(p);
-        pushHistory(p);
-        setVersion(v => v + 1);
+        applyPresentation(p);
         return;
       }
-      try {
-        const p = Presentation.deserialize(content);
-        setPresentation(p);
-        pushHistory(p);
-        setVersion(v => v + 1);
-      } catch (e) {
-        console.error('Failed to parse presentation', e);
+
+      if (typeof content === 'object' && content.isBinary) {
+        try {
+          if (content.fileType === 'ppt') {
+            const p = PptxParser.parseLegacyPpt(content.base64, currentName, content.fallbackText);
+            applyPresentation(p);
+            return;
+          }
+          const p = await PptxParser.parse(content.base64, currentName);
+          applyPresentation(p);
+          return;
+        } catch (e) {
+          console.error('Failed to parse binary presentation', e);
+          if (content.fallbackText) {
+            applyPresentation(PptxParser.parseTextToPresentation(content.fallbackText, currentName));
+            return;
+          }
+          const fallback = new Presentation(currentName);
+          const s = fallback.addSlide('title');
+          if (s.shapes[0]) s.shapes[0].content = currentName;
+          if (s.shapes[1]) s.shapes[1].content = 'Không thể giải mã nội dung file trình chiếu này.';
+          applyPresentation(fallback);
+          return;
+        }
+      }
+
+      if (typeof content === 'string') {
+        const trimmed = content.trim();
+        if (trimmed.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && Array.isArray(parsed.slides)) {
+              const p = Presentation.deserialize(trimmed);
+              applyPresentation(p);
+              return;
+            }
+          } catch (e) {
+            console.error('Failed to parse JSON presentation', e);
+          }
+        }
+
+        // Fallback for plain text / markdown / outline files
+        applyPresentation(PptxParser.parseTextToPresentation(content, currentName));
       }
     });
-  }, [presentation, pushHistory]);
+  }, [presentation]);
 
   const activeSlide = presentation.getActiveSlide();
   const activeIndex = presentation.slides.findIndex(s => s.id === presentation.activeSlideId);
@@ -2030,16 +2108,16 @@ export const PPTApp = () => {
   const isTableSelected = selectedShape?.type === 'table';
 
   const ribbonTabs = [
-    { id: 'file', label: 'Tệp' },
-    { id: 'home', label: 'Trang đầu' },
-    { id: 'insert', label: 'Chèn' },
-    { id: 'design', label: 'Thiết kế' },
-    { id: 'transitions', label: 'Hiệu ứng chuyển tiếp' },
-    { id: 'animations', label: 'Hoạt hình' },
-    { id: 'slideshow', label: 'Trình chiếu' },
-    { id: 'view', label: 'Xem' },
-    { id: 'ai', label: '🤖 AI' },
-    ...(isTableSelected ? [{ id: 'table-design', label: 'Bảng' }] : []),
+    { id: 'file', label: 'Tệp', content: null },
+    { id: 'home', label: 'Trang đầu', content: null },
+    { id: 'insert', label: 'Chèn', content: null },
+    { id: 'design', label: 'Thiết kế', content: null },
+    { id: 'transitions', label: 'Hiệu ứng chuyển tiếp', content: null },
+    { id: 'animations', label: 'Hoạt hình', content: null },
+    { id: 'slideshow', label: 'Trình chiếu', content: null },
+    { id: 'view', label: 'Xem', content: null },
+    { id: 'ai', label: '🤖 AI', content: null },
+    ...(isTableSelected ? [{ id: 'table-design', label: 'Bảng', content: null }] : []),
   ];
 
   // Render SVG Path according to Shape Type
@@ -2524,10 +2602,10 @@ export const PPTApp = () => {
       >
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 bg-white/20 rounded flex items-center justify-center">
-            <IconPowerpoint size={16} className="text-white" />
+            <IconPowerpoint size={20} />
           </div>
           <span className="text-xs font-bold tracking-wide">
-            {presentation.title} - Workplace PowerPoint
+            {presentation.title} - Talos PowerPoint
           </span>
         </div>
 

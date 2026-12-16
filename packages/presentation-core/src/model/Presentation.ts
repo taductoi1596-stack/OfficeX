@@ -390,8 +390,11 @@ export class Presentation {
       if (data.slides && data.slides.length > 0) {
         p.slides = data.slides.map((sData: any) => {
           const slide = new Slide(sData.order, sData.layout || 'titleAndContent');
-          slide.id = sData.id;
+          slide.id = sData.id || slide.id;
           slide.background = sData.background || '#ffffff';
+          slide.isHidden = !!sData.isHidden;
+          slide.notes = sData.notes || '';
+          if (sData.transition) slide.transition = sData.transition;
           if (sData.shapes) {
             slide.shapes = sData.shapes.map((shapeData: any) => {
               const shape = new Shape(
@@ -401,9 +404,15 @@ export class Presentation {
                 shapeData.width, 
                 shapeData.height, 
                 shapeData.content,
-                shapeData.format || {}
+                shapeData.format || {},
+                shapeData.imageUrl,
+                shapeData.tableData,
+                shapeData.chartData
               );
-              shape.id = shapeData.id;
+              shape.id = shapeData.id || shape.id;
+              shape.videoUrl = shapeData.videoUrl;
+              shape.audioUrl = shapeData.audioUrl;
+              if (shapeData.animation) shape.animation = shapeData.animation;
               return shape;
             });
           }

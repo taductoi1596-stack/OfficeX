@@ -74,6 +74,19 @@ function resolveAppUrl(appId: string): string {
   const { pathToFileURL } = require('url');
   const fs = require('fs');
 
+  // 0. Hot-patched OTA apps in userData (higher version than installed base)
+  try {
+    const userData = _electronApp.getPath('userData');
+    const otaDir = path.join(userData, 'ota-apps');
+    const otaCandidates = [
+      path.join(otaDir, appId, 'dist', 'index.html'),
+      path.join(otaDir, appId, 'dist', 'renderer', 'index.html'),
+    ];
+    for (const p of otaCandidates) {
+      if (fs.existsSync(p)) return pathToFileURL(p).href;
+    }
+  } catch {}
+
   // 1. Packaged environment (.exe)
   if (_electronApp.isPackaged) {
     const packagedCandidates = [
@@ -127,13 +140,13 @@ async function openApp(appId: string, filePath?: string) {
       const { dialog } = require('electron');
       const msg = status.isPendingApproval
         ? `Tài khoản ${status.user?.email || ''} đang ở trạng thái CHỜ QUẢN TRỊ VIÊN PHÊ DUYỆT.\n\nVui lòng liên hệ Admin để được phê duyệt trước khi mở ứng dụng ${appId.toUpperCase()}!`
-        : `Bạn chưa đăng nhập hoặc bản quyền Workplace đã hết hạn.\n\nVui lòng đăng ký (3 ngày dùng thử miễn phí) hoặc đăng nhập trên Workplace Launcher để sử dụng ${appId.toUpperCase()}!`;
+        : `Bạn chưa đăng nhập hoặc bản quyền Talos Office đã hết hạn.\n\nVui lòng đăng ký (3 ngày dùng thử miễn phí) hoặc đăng nhập trên Talos Office để sử dụng ${appId.toUpperCase()}!`;
 
       dialog.showMessageBox({
         type: 'warning',
-        title: 'Workplace Suite - Yêu cầu Phê duyệt & Bản quyền',
+        title: 'Talos Office - Yêu cầu Phê duyệt & Bản quyền',
         message: msg,
-        buttons: ['Mở Workplace Launcher để Đăng nhập', 'Đóng'],
+        buttons: ['Mở Talos Office để Đăng nhập', 'Đóng'],
         defaultId: 0,
         cancelId: 1,
       }).then((res: any) => {
@@ -577,28 +590,66 @@ lifecycle.bootstrap(async () => {
           return { text, html, image };
         });
 
-        registerBoth('window-close', async () => {
+        const resolveEventWindow = (event?: any) => {
           const { BrowserWindow } = require('electron');
-          const focused = BrowserWindow.getFocusedWindow();
-          if (focused) {
-            (focused as any).__forceClose = true;
-            focused.close();
+          if (event?.sender) {
+            const win = BrowserWindow.fromWebContents(event.sender);
+            if (win && !win.isDestroyed()) return win;
+          }
+          return BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows().find((w: any) => !w.isDestroyed()) || null;
+        };
+
+        const closeTargetWindow = (event?: any) => {
+          const targetWin = resolveEventWindow(event);
+          if (targetWin && !targetWin.isDestroyed()) {
+            (targetWin as any).__forceClose = true;
+            targetWin.close();
+            setTimeout(() => {
+              try {
+                if (!targetWin.isDestroyed()) {
+                  targetWin.destroy();
+                }
+              } catch {}
+            }, 150);
+          }
+          return true;
+        };
+
+        ipcRouter.register('window-close', async () => closeTargetWindow());
+        try {
+          ipcMain.removeHandler('window-close');
+          ipcMain.handle('window-close', async (event: any) => closeTargetWindow(event));
+        } catch {}
+
+        ipcRouter.register('window-minimize', async () => {
+          resolveEventWindow()?.minimize();
+          return true;
+        });
+        try {
+          ipcMain.removeHandler('window-minimize');
+          ipcMain.handle('window-minimize', async (event: any) => {
+            resolveEventWindow(event)?.minimize();
+            return true;
+          });
+        } catch {}
+
+        ipcRouter.register('window-maximize', async () => {
+          const win = resolveEventWindow();
+          if (win) {
+            win.isMaximized() ? win.unmaximize() : win.maximize();
           }
           return true;
         });
-
-        registerBoth('window-minimize', async () => {
-          const { BrowserWindow } = require('electron');
-          BrowserWindow.getFocusedWindow()?.minimize();
-          return true;
-        });
-
-        registerBoth('window-maximize', async () => {
-          const { BrowserWindow } = require('electron');
-          const win = BrowserWindow.getFocusedWindow();
-          win?.isMaximized() ? win.unmaximize() : win?.maximize();
-          return true;
-        });
+        try {
+          ipcMain.removeHandler('window-maximize');
+          ipcMain.handle('window-maximize', async (event: any) => {
+            const win = resolveEventWindow(event);
+            if (win) {
+              win.isMaximized() ? win.unmaximize() : win.maximize();
+            }
+            return true;
+          });
+        } catch {}
 
         // Printer IPC Handlers
         ipcRouter.register('dialog:getPrinters', async () => {
@@ -656,13 +707,35 @@ lifecycle.bootstrap(async () => {
         });
 
         // Update
+        registerBoth('update:getStatus', async () => {
+          return await updateService.checkForUpdates();
+        });
+
+        registerBoth('update:setFeedUrl', async (payload: any) => {
+          const url = typeof payload === 'string' ? payload : payload?.url;
+          if (url && typeof url === 'string') {
+            updateService.setFeedUrl(url.trim());
+          }
+          return { feedUrl: updateService.getFeedUrl() };
+        });
+
         registerBoth('check-update', async () => {
-          const win = windowFactory.create({ type: 'launcher', url: resolveAppUrl('updater'), width: 500, height: 400, frame: false });
+          const win = windowFactory.create({ type: 'launcher', url: resolveAppUrl('updater'), width: 520, height: 440, frame: false });
+          const sendProgress = (progressData: any) => {
+            try {
+              if (!win.isDestroyed()) win.webContents.send('update-progress', progressData);
+              const { BrowserWindow } = require('electron');
+              BrowserWindow.getAllWindows().forEach((w: any) => {
+                if (!w.isDestroyed() && w.id !== win.id) {
+                  w.webContents.send('update-progress', progressData);
+                }
+              });
+            } catch {}
+          };
+
           setTimeout(async () => {
-            await updateService.checkAndDownload((progressData: any) => {
-              win.webContents.send('update-progress', progressData);
-            });
-          }, 1500);
+            await updateService.checkAndDownload(sendProgress);
+          }, 500);
           return true;
         });
 
@@ -804,7 +877,13 @@ lifecycle.bootstrap(async () => {
                 .map((c: string) => c.trim())
                 .filter((c: string) => c.length >= 4 && !c.includes('\0') && !/^[\x00-\x1F]+$/.test(c))
                 .join('\n');
-              return { isBinary: true, base64: buf.toString('base64'), fileType: ext === 'xls' ? 'xls' : 'doc', text: text16, size: buf.length };
+              return {
+                isBinary: true,
+                base64: buf.toString('base64'),
+                fileType: ext === 'xls' ? 'xls' : ext === 'ppt' ? 'ppt' : 'doc',
+                text: text16,
+                size: buf.length,
+              };
             }
             // 4. Check for UTF-16 LE BOM (0xFF, 0xFE)
             if (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE) {
@@ -979,7 +1058,7 @@ lifecycle.bootstrap(async () => {
           console.log(`[Ready] Opening Standalone Application: ${targetApp.toUpperCase()} (File: ${targetFile || 'None'})...`);
           await openApp(targetApp, targetFile || undefined);
         } else {
-          console.log('[Ready] Opening Workplace Suite Hub / Launcher...');
+          console.log('[Ready] Opening Talos Office Hub...');
           openLauncher();
         }
       },
@@ -1002,16 +1081,22 @@ lifecycle.bootstrap(async () => {
         const allWins = BrowserWindow.getAllWindows();
 
         const message = result?.hasUpdate
-          ? `Update available: v${result.latestVersion}`
-          : 'OfficeX is up to date';
+          ? `Có bản cập nhật mới: v${result.latestVersion}`
+          : `Talos Office v${result?.currentVersion || '1.0.0'} đang ở bản mới nhất`;
 
         if (result?.hasUpdate) {
-          notificationService.show('OfficeX Update Available', `Version ${result.latestVersion} is ready to download.`);
+          notificationService.show(
+            'Talos Office có bản cập nhật mới',
+            `Phiên bản v${result.latestVersion} đã sẵn sàng. Bấm Cập nhật trong Launcher để nâng cấp không cần cài lại!`
+          );
         }
 
         allWins.forEach((win: any) => {
           if (!win.isDestroyed()) {
             win.webContents.send('startup-status', { phase: 'Deferred', status: 'completed', message });
+            if (result?.hasUpdate) {
+              win.webContents.send('update-available', result);
+            }
           }
         });
       },

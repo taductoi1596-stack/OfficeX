@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Dialog, Button, Input } from '@officex/ui';
-import { CFRule, CFRuleType, CFOperator, ConditionalStyle } from 'spreadsheet-core/src/tooling/ConditionalFormattingEngine';
+import { CFRule, CFRuleType, CFOperator, ConditionalStyle } from '@officex/spreadsheet-core/src/tooling/ConditionalFormattingEngine';
 
 interface CFDialogProps {
   isOpen: boolean;

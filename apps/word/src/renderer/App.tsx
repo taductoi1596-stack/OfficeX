@@ -140,18 +140,25 @@ function useClipboardHistory() {
 }
 
 const ipc = (window as any).ipc;
-const closeWindow = () => {
-  if (ipc && typeof ipc.invoke === 'function') {
-    ipc.invoke('window-close');
-  } else {
-    try {
-      window.close();
-    } catch {}
-    FileEngine.close();
-  }
+const closeWindow = async () => {
+  const electronAPI = (window as any).electronAPI;
+  try {
+    if (electronAPI?.closeWindow) {
+      await electronAPI.closeWindow();
+      return;
+    }
+    if (ipc && typeof ipc.invoke === 'function') {
+      await ipc.invoke('window-close');
+      return;
+    }
+  } catch {}
+  try {
+    window.close();
+  } catch {}
+  FileEngine.close();
 };
-const minimizeWindow = () => ipc?.invoke('window-minimize');
-const maximizeWindow = () => ipc?.invoke('window-maximize');
+const minimizeWindow = () => (window as any).electronAPI?.minimizeWindow?.() ?? ipc?.invoke('window-minimize');
+const maximizeWindow = () => (window as any).electronAPI?.maximizeWindow?.() ?? ipc?.invoke('window-maximize');
 
 const ribbonTabs = [
   { id: 'file', label: 'File' },
@@ -584,7 +591,7 @@ function WordEditor() {
         style={{ WebkitAppRegion: 'drag' } as any}
       >
         <div className="flex items-center gap-2">
-          <IconWord size={15} />
+          <IconWord size={20} />
           <button
             onClick={() => promptFolderSave()}
             className="flex items-center gap-2 hover:bg-white/20 px-2 py-0.5 rounded transition-colors text-left"
@@ -595,7 +602,7 @@ function WordEditor() {
               📁 {docPath ? (docPath.length > 32 ? '...' + docPath.slice(-28) : docPath) : 'Chưa chọn thư mục'}
             </span>
           </button>
-          <span className="text-xs text-white/50">- OfficeX Word</span>
+          <span className="text-xs text-white/50">- Talos Word</span>
         </div>
         {/* Quick Access Toolbar */}
         <div className="flex items-center gap-1 ml-3" style={{ WebkitAppRegion: 'no-drag' } as any}>

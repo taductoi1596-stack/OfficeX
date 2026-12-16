@@ -4,34 +4,40 @@ import { motion } from 'framer-motion';
 
 export default function App() {
   const [progress, setProgress] = useState(0);
-  const [status, setStatus] = useState('Đang kiểm tra bản cập nhật...');
+  const [status, setStatus] = useState('Đang kiểm tra bản cập nhật từ máy chủ Talos Office...');
+  const [readyToRestart, setReadyToRestart] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const [upToDate, setUpToDate] = useState(false);
 
   useEffect(() => {
     const api = (window as any).electronAPI;
     const ipc = (window as any).ipc;
 
+    const handleProgress = (data: any) => {
+      if (typeof data?.progress === 'number') setProgress(data.progress);
+      if (data?.status) setStatus(data.status);
+      if (data?.readyToRestart) setReadyToRestart(true);
+      if (data?.upToDate) setUpToDate(true);
+      if (data?.error) setHasError(true);
+    };
+
     if (api?.onUpdateProgress) {
-      api.onUpdateProgress((data: any) => {
-        if (typeof data?.progress === 'number') setProgress(data.progress);
-        if (data?.status) setStatus(data.status);
-      });
+      return api.onUpdateProgress(handleProgress);
     } else if (ipc?.on) {
-      return ipc.on('update-progress', (data: any) => {
-        if (typeof data?.progress === 'number') setProgress(data.progress);
-        if (data?.status) setStatus(data.status);
-      });
+      return ipc.on('update-progress', handleProgress);
     } else {
       const interval = setInterval(() => {
         setProgress((p) => {
           if (p >= 100) {
             clearInterval(interval);
-            setStatus('Cập nhật hoàn tất! Đang khởi động lại...');
+            setStatus('Cập nhật hoàn tất! Sẵn sàng khởi động lại.');
+            setReadyToRestart(true);
             return 100;
           }
           setStatus('Đang tải xuống bản cập nhật...');
-          return p + 5;
+          return p + 10;
         });
-      }, 400);
+      }, 250);
       return () => clearInterval(interval);
     }
   }, []);
@@ -44,9 +50,16 @@ export default function App() {
     else window.close();
   };
 
+  const handleRestartNow = () => {
+    const api = (window as any).electronAPI;
+    const ipc = (window as any).ipc;
+    if (api?.quitAndInstall) api.quitAndInstall();
+    else if (ipc?.invoke) ipc.invoke('quit-and-install');
+  };
+
   return (
     <div
-      className="h-screen w-screen flex flex-col items-center justify-center bg-zinc-900 text-white font-sans overflow-hidden relative"
+      className="h-screen w-screen flex flex-col items-center justify-center bg-[#09090d] text-white font-sans overflow-hidden relative"
       style={{ WebkitAppRegion: 'drag' } as any}
     >
       <button
@@ -61,31 +74,51 @@ export default function App() {
       <motion.div
         initial={{ scale: 0.9, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
-        className="flex flex-col items-center gap-6 w-full max-w-md px-8"
+        className="flex flex-col items-center gap-5 w-full max-w-md px-8"
       >
-        <div className="p-4 bg-blue-500/20 text-blue-400 rounded-full">
-          {progress >= 100 ? (
-            <CheckCircle2 size={48} className="text-green-400" />
+        <div className="p-4 bg-cyan-500/15 text-cyan-400 rounded-full border border-cyan-500/30">
+          {readyToRestart || upToDate ? (
+            <CheckCircle2 size={48} className="text-emerald-400" />
           ) : (
             <DownloadCloud size={48} />
           )}
         </div>
 
         <div className="text-center">
-          <h1 className="text-2xl font-bold mb-2">OfficeX Updater</h1>
-          <p className="text-zinc-400 text-sm">{status}</p>
+          <h1 className="text-2xl font-bold mb-2">Talos Office Updater</h1>
+          <p className={`text-sm ${hasError ? 'text-rose-400' : 'text-zinc-300'}`}>{status}</p>
         </div>
 
-        <div className="w-full bg-zinc-800 rounded-full h-3 overflow-hidden mt-2">
+        <div className="w-full bg-zinc-800 rounded-full h-3 overflow-hidden mt-1">
           <motion.div
-            className="bg-blue-500 h-full rounded-full"
+            className="bg-gradient-to-r from-cyan-400 to-emerald-400 h-full rounded-full"
             initial={{ width: 0 }}
             animate={{ width: `${progress}%` }}
-            transition={{ ease: 'linear', duration: 0.3 }}
+            transition={{ ease: 'linear', duration: 0.25 }}
           />
         </div>
 
         <div className="text-sm font-medium text-zinc-400">{Math.round(progress)}%</div>
+
+        {readyToRestart && (
+          <button
+            onClick={handleRestartNow}
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-bold text-sm shadow-lg cursor-pointer transition-all"
+          >
+            🔄 Khởi động lại ngay để áp dụng
+          </button>
+        )}
+
+        {(upToDate || hasError) && !readyToRestart && (
+          <button
+            onClick={handleClose}
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+            className="px-5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold text-sm cursor-pointer transition-all"
+          >
+            Đóng
+          </button>
+        )}
       </motion.div>
     </div>
   );

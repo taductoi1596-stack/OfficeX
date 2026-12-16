@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Button, Card } from '@officex/ui';
 import { 
   IconWord, IconExcel, IconPowerpoint, IconSettings, IconFileText, 
-  IconPlus, IconFolderOpen, IconBot 
+  IconPlus, IconFolderOpen, IconBot, IconLauncher, IconTalosAI 
 } from '@officex/icons';
 import { 
   Search, Sparkles, Clock, Folder, HardDrive, FileSpreadsheet, 
@@ -52,10 +52,10 @@ const openNativeFileDialog = async () => {
   }
   try {
     const res = await ipc.invoke('dialog:showOpenDialog', {
-      title: 'Mở tệp tài liệu OfficeX',
+      title: 'Mở tệp tài liệu Talos Office',
       properties: ['openFile'],
       filters: [
-        { name: 'Tất cả tài liệu OfficeX', extensions: ['docx', 'xlsx', 'pptx', 'oxdoc', 'txt', 'json'] },
+        { name: 'Tất cả tài liệu Talos Office', extensions: ['docx', 'xlsx', 'pptx', 'oxdoc', 'txt', 'json'] },
         { name: 'Tài liệu Word (*.docx)', extensions: ['docx', 'doc'] },
         { name: 'Bảng tính Excel (*.xlsx)', extensions: ['xlsx', 'xls', 'csv'] },
         { name: 'Bài thuyết trình PowerPoint (*.pptx)', extensions: ['pptx', 'ppt'] },
@@ -135,7 +135,7 @@ const APPS_LIST: AppMetadata[] = [
   {
     id: 'word',
     name: 'Word',
-    title: 'Workplace Word',
+    title: 'Talos Word',
     ext: '.DOCX',
     desc: 'Soạn thảo văn bản, báo cáo và đề án chuyên nghiệp',
     color: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
@@ -149,7 +149,7 @@ const APPS_LIST: AppMetadata[] = [
   {
     id: 'excel',
     name: 'Excel',
-    title: 'Workplace Excel',
+    title: 'Talos Excel',
     ext: '.XLSX',
     desc: 'Bảng tính, công thức tự động và biểu đồ dữ liệu',
     color: 'bg-green-500/20 text-green-400 border-green-500/30',
@@ -163,7 +163,7 @@ const APPS_LIST: AppMetadata[] = [
   {
     id: 'powerpoint',
     name: 'PowerPoint',
-    title: 'Workplace PowerPoint',
+    title: 'Talos PowerPoint',
     ext: '.PPTX',
     desc: 'Thiết kế slide trình chiếu, hiệu ứng và AI Generator',
     color: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
@@ -177,14 +177,14 @@ const APPS_LIST: AppMetadata[] = [
   {
     id: 'ai',
     name: 'AI Assistant',
-    title: 'Workplace AI Assistant',
+    title: 'Talos AI',
     ext: 'AI BOT',
     desc: 'Trợ lý sáng tạo, phân tích tài liệu và viết nội dung',
     color: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
     badgeBg: 'bg-purple-500/10',
     badgeBorder: 'border-purple-500/20',
     textColor: 'text-purple-400',
-    icon: IconBot,
+    icon: IconTalosAI,
     size: '98 MB',
     fileExts: 'Tích hợp Copilot',
   },
@@ -278,6 +278,62 @@ export const App = () => {
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
   const [adminLoading, setAdminLoading] = useState<boolean>(false);
   const [adminFilter, setAdminFilter] = useState<'all' | 'pending' | 'approved' | 'blocked'>('all');
+  const [updateInfo, setUpdateInfo] = useState<{
+    currentVersion: string;
+    latestVersion?: string;
+    hasUpdate: boolean;
+    notes?: string;
+    checking?: boolean;
+  }>({ currentVersion: '1.0.0', hasUpdate: false });
+
+  const checkForUpdatesRemote = async (manual = false) => {
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    setUpdateInfo((prev) => ({ ...prev, checking: true }));
+    try {
+      const res = api?.getUpdateStatus
+        ? await api.getUpdateStatus()
+        : ipc?.invoke
+        ? await ipc.invoke('update:getStatus')
+        : null;
+      if (res) {
+        setUpdateInfo({
+          currentVersion: res.currentVersion || '1.0.0',
+          latestVersion: res.latestVersion,
+          hasUpdate: Boolean(res.hasUpdate),
+          notes: res.notes,
+          checking: false,
+        });
+        if (manual) {
+          if (res.hasUpdate) {
+            showToast(
+              `Có bản cập nhật mới v${res.latestVersion}`,
+              res.notes || 'Bấm nút Cập nhật để tự động nâng cấp không cần cài lại!',
+              'info'
+            );
+          } else if (res.error) {
+            showToast('Không thể kiểm tra cập nhật', res.error, 'error');
+          } else {
+            showToast('Đang ở bản mới nhất', `Talos Office v${res.currentVersion || '1.0.0'} đã được cập nhật mới nhất.`, 'success');
+          }
+        }
+        return;
+      }
+    } catch {}
+    setUpdateInfo((prev) => ({ ...prev, checking: false }));
+  };
+
+  const handleStartRemoteUpdate = async () => {
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    if (api?.checkForUpdates) {
+      await api.checkForUpdates();
+    } else if (ipc?.invoke) {
+      await ipc.invoke('check-update');
+    } else {
+      showToast('Chế độ Desktop', 'Chức năng cập nhật OTA chạy trên ứng dụng Windows Talos Office.', 'info');
+    }
+  };
 
   const fetchAdminUsers = async () => {
     const ipc = getIPC();
@@ -428,9 +484,23 @@ export const App = () => {
     const liveTimer = setInterval(fetchLicense, 1000);
     // App status update every 30s
     const statusTimer = setInterval(fetchStatus, 30000);
+    // Check remote OTA update on startup
+    void checkForUpdatesRemote(false);
+    const unsubUpdateAvail = (window as any).electronAPI?.onUpdateAvailable?.((info: any) => {
+      if (info?.hasUpdate) {
+        setUpdateInfo({
+          currentVersion: info.currentVersion || '1.0.0',
+          latestVersion: info.latestVersion,
+          hasUpdate: true,
+          notes: info.notes,
+          checking: false,
+        });
+      }
+    });
     return () => {
       clearInterval(liveTimer);
       clearInterval(statusTimer);
+      if (typeof unsubUpdateAvail === 'function') unsubUpdateAvail();
     };
   }, []);
 
@@ -578,7 +648,7 @@ export const App = () => {
     const ipc = getIPC();
     if (ipc) {
       await ipc.invoke('app-manager:openControlPanel');
-      showToast('Đã mở Windows Control Panel', 'Kiểm tra các ứng dụng Workplace trong danh sách Programs and Features', 'info');
+      showToast('Đã mở Windows Control Panel', 'Kiểm tra các ứng dụng Talos Office trong danh sách Programs and Features', 'info');
     }
   };
 
@@ -755,14 +825,12 @@ export const App = () => {
       <div className="w-64 bg-[#1e293b]/80 border-r border-slate-700/60 flex flex-col pt-6 pb-4 px-4 shadow-xl backdrop-blur-lg z-10">
         {/* Brand Logo */}
         <div className="flex items-center gap-3 px-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-purple-500 flex items-center justify-center text-white font-bold text-xl shadow-lg shadow-indigo-500/25">
-            WP
-          </div>
+          <IconLauncher size={42} className="drop-shadow-[0_2px_10px_rgba(56,189,248,0.35)]" />
           <div>
-            <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400">
-              Workplace
+            <h1 className="text-lg font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-cyan-400 via-sky-300 to-emerald-400">
+              Talos Office
             </h1>
-            <span className="text-[10px] text-slate-400 font-medium tracking-wider uppercase">Workplace Suite</span>
+            <span className="text-[10px] text-cyan-300/80 font-semibold tracking-wider uppercase">T&amp;L Ecosystem</span>
           </div>
         </div>
 
@@ -970,7 +1038,7 @@ export const App = () => {
           className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl font-medium text-xs text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all border border-transparent hover:border-slate-700/50"
         >
           <IconSettings size={16} />
-          <span>Cài đặt Workplace</span>
+          <span>Cài đặt Talos Office</span>
         </button>
       </div>
 
@@ -1029,6 +1097,27 @@ export const App = () => {
               </button>
             )}
 
+            {updateInfo.hasUpdate ? (
+              <button
+                onClick={handleStartRemoteUpdate}
+                className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 text-xs font-extrabold transition-all shadow-md shadow-cyan-500/25 flex items-center gap-1.5 animate-pulse"
+                title={updateInfo.notes || 'Bấm để tải và cập nhật tự động'}
+              >
+                <Download size={13} />
+                <span>Cập nhật v{updateInfo.latestVersion}</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => checkForUpdatesRemote(true)}
+                disabled={updateInfo.checking}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition-all border border-slate-700 flex items-center gap-1.5"
+                title="Kiểm tra phiên bản mới từ xa (OTA)"
+              >
+                <RefreshCw size={12} className={updateInfo.checking ? 'animate-spin text-cyan-400' : 'text-cyan-400'} />
+                <span>v{updateInfo.currentVersion}</span>
+              </button>
+            )}
+
             <button 
               onClick={handleOpenControlPanel}
               className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition-all border border-slate-700 flex items-center gap-1.5"
@@ -1046,6 +1135,27 @@ export const App = () => {
             </button>
           </div>
         </div>
+
+        {/* Remote OTA Update Banner */}
+        {updateInfo.hasUpdate && (
+          <div className="bg-gradient-to-r from-cyan-500/15 to-emerald-500/15 border-b border-cyan-500/35 px-8 py-3 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5 text-xs text-cyan-100">
+              <Download size={16} className="text-cyan-400 flex-shrink-0" />
+              <span>
+                <strong>Phiên bản mới v{updateInfo.latestVersion} đã sẵn sàng!</strong>{' '}
+                {updateInfo.notes ? `${updateInfo.notes} — ` : ''}
+                Bấm Cập nhật để nâng cấp trực tiếp, không cần cài lại Setup.exe.
+              </span>
+            </div>
+            <button
+              onClick={handleStartRemoteUpdate}
+              className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 text-xs font-extrabold transition-all shadow-sm flex items-center gap-1.5 shrink-0"
+            >
+              <Download size={13} />
+              <span>Cập nhật ngay</span>
+            </button>
+          </div>
+        )}
 
         {/* Pending Approval Warning Banner */}
         {licenseStatus?.isLoggedIn && licenseStatus?.isPendingApproval && (
@@ -1074,7 +1184,7 @@ export const App = () => {
             <div className="flex items-center gap-2.5 text-xs text-red-200">
               <ShieldAlert size={16} className="text-red-400 flex-shrink-0" />
               <span>
-                <strong>Bản quyền đã hết hạn:</strong> Các ứng dụng PC đã được tự động gỡ cài đặt. Vui lòng gia hạn gói để tiếp tục sử dụng Workplace Suite!
+                <strong>Bản quyền đã hết hạn:</strong> Các ứng dụng PC đã được tự động gỡ cài đặt. Vui lòng gia hạn gói để tiếp tục sử dụng Talos Office!
               </span>
             </div>
             <button
@@ -1094,7 +1204,7 @@ export const App = () => {
             <div className="flex items-end justify-between">
               <div>
                 <h2 className="text-3xl font-bold tracking-tight text-white">
-                  {getGreeting()}, <span className="text-blue-400 font-extrabold">{licenseStatus?.user?.fullName || 'Workplace Suite'}</span>
+                  {getGreeting()}, <span className="text-blue-400 font-extrabold">{licenseStatus?.user?.fullName || 'Talos Office'}</span>
                 </h2>
                 <p className="text-slate-400 text-sm mt-1">Cài đặt từng ứng dụng độc lập vào PC để sử dụng như phần mềm máy tính</p>
               </div>
@@ -1293,7 +1403,7 @@ export const App = () => {
                   <span>Quản lý Ứng dụng Máy tính & Control Panel</span>
                 </h2>
                 <p className="text-slate-400 text-sm mt-1">
-                  Cài đặt, quản lý và gỡ cài đặt các ứng dụng Workplace Suite như một phần mềm Windows chuẩn mực.
+                  Cài đặt, quản lý và gỡ cài đặt các ứng dụng Talos Office như một phần mềm Windows chuẩn mực.
                 </p>
               </div>
 
@@ -1544,7 +1654,7 @@ export const App = () => {
                   </div>
                   <div>
                     <h2 className="text-2xl font-bold text-white">Quản Trị Người Dùng & Phê Duyệt</h2>
-                    <p className="text-slate-400 text-xs mt-0.5">Duyệt tài khoản mới đăng ký, cấp quyền dùng thử, gia hạn và quản lý thành viên Workplace Suite.</p>
+                    <p className="text-slate-400 text-xs mt-0.5">Duyệt tài khoản mới đăng ký, cấp quyền dùng thử, gia hạn và quản lý thành viên Talos Office.</p>
                   </div>
                 </div>
               </div>
@@ -1834,7 +1944,7 @@ export const App = () => {
                     {authTab === 'upgrade' && 'Nâng cấp & Gia hạn Bản quyền'}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Trải nghiệm Workplace Suite đầy đủ trên PC với các gói thời hạn linh hoạt
+                    Trải nghiệm Talos Office đầy đủ trên PC với các gói thời hạn linh hoạt
                   </p>
                 </div>
               </div>
@@ -2015,7 +2125,7 @@ export const App = () => {
                   <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/60 text-[11px] text-slate-400 flex items-start gap-2">
                     <ShieldAlert size={15} className="text-amber-400 flex-shrink-0 mt-0.5" />
                     <span>
-                      <strong>Cơ chế tự động:</strong> Khi hết thời hạn gói (ví dụ sau 3 ngày dùng thử), các ứng dụng Workplace đã cài vào PC sẽ tự động được gỡ bỏ an toàn khỏi Desktop & Control Panel. Bạn có thể gia hạn bất kỳ lúc nào để kích hoạt lại!
+                      <strong>Cơ chế tự động:</strong> Khi hết thời hạn gói (ví dụ sau 3 ngày dùng thử), các ứng dụng Talos Office đã cài vào PC sẽ tự động được gỡ bỏ an toàn khỏi Desktop & Control Panel. Bạn có thể gia hạn bất kỳ lúc nào để kích hoạt lại!
                     </span>
                   </div>
 
@@ -2072,7 +2182,7 @@ export const App = () => {
                     className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all shadow-md shadow-blue-500/20 flex items-center justify-center gap-2"
                   >
                     {authLoading ? <RefreshCw size={14} className="animate-spin" /> : <User size={14} />}
-                    <span>Đăng nhập vào Workplace</span>
+                    <span>Đăng nhập vào Talos Office</span>
                   </button>
                 </form>
               )}
@@ -2185,7 +2295,7 @@ export const App = () => {
                   OFFICIAL SOFTWARE LICENSE & DIGITAL OWNERSHIP CERTIFICATE
                 </div>
                 <div className="inline-block mt-2 px-3 py-1 rounded-full bg-yellow-500/10 border border-yellow-500/30 text-yellow-300 text-xs font-semibold">
-                  Hệ sinh thái phần mềm: <strong className="text-white">WORKPLACE SUITE (Word • Excel • PowerPoint • AI)</strong>
+                  Hệ sinh thái phần mềm: <strong className="text-white">TALOS OFFICE (Word • Excel • PowerPoint • AI)</strong>
                 </div>
               </div>
 

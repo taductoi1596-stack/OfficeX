@@ -845,7 +845,7 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
 
   const handleOpenReadOnly = async () => {
     const path = await FileStorageEngine.showOpenDialog([
-      { name: 'PPT Presentations', extensions: ['docx', 'doc', 'odt', 'rtf'] },
+      { name: 'PowerPoint Presentations', extensions: ['pptx', 'ppt', 'potx', 'odp', 'txt'] },
       { name: 'All Files', extensions: ['*'] },
     ]);
     if (path) {

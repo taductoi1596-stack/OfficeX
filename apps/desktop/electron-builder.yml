@@ -1,6 +1,6 @@
-appId: com.workplace.suite
-productName: Workplace Launcher
-copyright: Copyright © 2026 Workplace Suite
+appId: com.talos.office
+productName: Talos Office
+copyright: Copyright © 2026 Talos Office
 
 # Thư mục đầu ra
 directories:
@@ -86,61 +86,61 @@ fileAssociations:
   # Word Document Formats
   - ext: "docx"
     name: "Word Document"
-    description: "Workplace Word Document"
+    description: "Talos Word Document"
     icon: "../../resources/icons/word.ico"
     role: "Editor"
   - ext: "doc"
     name: "Word 97-2003 Document"
-    description: "Workplace Word Document"
+    description: "Talos Word Document"
     icon: "../../resources/icons/word.ico"
     role: "Editor"
   - ext: "dotx"
     name: "Word Template"
-    description: "Workplace Word Template"
+    description: "Talos Word Template"
     icon: "../../resources/icons/word.ico"
     role: "Editor"
   - ext: "rtf"
     name: "Rich Text Format"
-    description: "Workplace Word Document"
+    description: "Talos Word Document"
     icon: "../../resources/icons/word.ico"
     role: "Editor"
 
   # Excel Spreadsheet Formats
   - ext: "xlsx"
     name: "Excel Workbook"
-    description: "Workplace Excel Spreadsheet"
+    description: "Talos Excel Spreadsheet"
     icon: "../../resources/icons/excel.ico"
     role: "Editor"
   - ext: "xls"
     name: "Excel 97-2003 Workbook"
-    description: "Workplace Excel Spreadsheet"
+    description: "Talos Excel Spreadsheet"
     icon: "../../resources/icons/excel.ico"
     role: "Editor"
   - ext: "csv"
     name: "CSV Document"
-    description: "Workplace Excel Spreadsheet"
+    description: "Talos Excel Spreadsheet"
     icon: "../../resources/icons/excel.ico"
     role: "Editor"
   - ext: "xltx"
     name: "Excel Template"
-    description: "Workplace Excel Template"
+    description: "Talos Excel Template"
     icon: "../../resources/icons/excel.ico"
     role: "Editor"
 
   # PowerPoint Presentation Formats
   - ext: "pptx"
     name: "PowerPoint Presentation"
-    description: "Workplace PowerPoint Presentation"
+    description: "Talos PowerPoint Presentation"
     icon: "../../resources/icons/powerpoint.ico"
     role: "Editor"
   - ext: "ppt"
     name: "PowerPoint 97-2003 Presentation"
-    description: "Workplace PowerPoint Presentation"
+    description: "Talos PowerPoint Presentation"
     icon: "../../resources/icons/powerpoint.ico"
     role: "Editor"
   - ext: "potx"
     name: "PowerPoint Template"
-    description: "Workplace PowerPoint Template"
+    description: "Talos PowerPoint Template"
     icon: "../../resources/icons/powerpoint.ico"
     role: "Editor"
 
@@ -155,10 +155,10 @@ nsis:
   installerHeaderIcon: "../../resources/icons/suite.ico"
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: "Workplace Launcher"
+  shortcutName: "Talos Office"
   deleteAppDataOnUninstall: false
   runAfterFinish: true
-  menuCategory: "Workplace Suite"
+  menuCategory: "Talos Office"
   include: null
 
 # Đừng publish lên github

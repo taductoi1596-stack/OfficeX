@@ -1,7 +1,15 @@
 import React, { useMemo } from 'react';
 import { CommandDispatcher } from '../CommandDispatcher';
-import { RGroup } from '../SharedComponents';
-import { IconPPT as IconFile, IconSave } from '@officex/icons';
+import { IconPowerpoint as IconFile, IconSave } from '@officex/icons';
+
+function RGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center border-r border-slate-200 px-2 last:border-r-0">
+      <div className="flex items-center">{children}</div>
+      <div className="text-[10px] text-slate-500 mt-0.5">{label}</div>
+    </div>
+  );
+}
 
 export function FileRibbon() {
   const commands = useMemo(() => CommandDispatcher.getAllCommands(), []);

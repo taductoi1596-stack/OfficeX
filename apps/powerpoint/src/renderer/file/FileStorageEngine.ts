@@ -22,7 +22,7 @@ export interface StorageFile {
 export interface StorageResult {
   success: boolean;
   file?: StorageFile;
-  data?: string;      // file content as string
+  data?: any;         // file content (string or binary payload)
   error?: string;
 }
 
@@ -38,7 +38,7 @@ class FileStorageEngineImpl {
   private recentFiles: StorageFile[] = [];
   private pinnedFiles: Set<string> = new Set();
   private cloudStatuses: Map<StorageProvider, CloudStatus> = new Map();
-  private _browserFileCache: Map<string, { file: File; text: string }> = new Map();
+  private _browserFileCache: Map<string, { file: File; text: string; binary?: { isBinary: true; base64: string; fileType: string; size?: number } }> = new Map();
   private autoSaveEnabled = true;
   private autoSaveIntervalMs = 30000; // 30 seconds
   private autoSaveTimer: ReturnType<typeof setInterval> | null = null;
@@ -88,7 +88,7 @@ class FileStorageEngineImpl {
         // Browser fallback: check memory cache or localStorage
         const cached = this._browserFileCache.get(path);
         const stored = localStorage.getItem(`officex_file_${path}`);
-        const content = cached?.text || stored || `[Presentation content of ${path}]`;
+        const content = cached?.binary || cached?.text || stored || `[Presentation content of ${path}]`;
         const fileObj = this.makeFileInfo(path, provider, content);
         this.addToRecent(fileObj);
         return {
@@ -149,13 +149,15 @@ class FileStorageEngineImpl {
         const [handle] = await (window as any).showOpenFilePicker({
           types: [{
             description: 'PPT Presentations',
-            accept: { 'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx', '.ppt', '.pdf', '.txt'] }
+            accept: {
+              'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx', '.potx', '.ppt', '.json', '.txt']
+            }
           }]
         });
         if (handle && handle.name) {
           const file = await handle.getFile();
-          const text = await file.text();
-          this._browserFileCache.set(handle.name, { file, text });
+          const entry = await this.readBrowserFile(file);
+          this._browserFileCache.set(handle.name, entry);
           return handle.name;
         }
       } catch (err: any) {
@@ -172,8 +174,8 @@ class FileStorageEngineImpl {
         const file = e.target?.files?.[0];
         if (file) {
           try {
-            const text = await file.text();
-            this._browserFileCache.set(file.name, { file, text });
+            const entry = await this.readBrowserFile(file);
+            this._browserFileCache.set(file.name, entry);
             resolve(file.name);
           } catch {
             resolve(file.name);
@@ -294,14 +296,44 @@ class FileStorageEngineImpl {
 
   // ── Helpers ────────────────────────────────────────────────────────
 
-  private makeFileInfo(path: string, provider: StorageProvider, content: string): StorageFile {
+  private async readBrowserFile(file: File): Promise<{ file: File; text: string; binary?: { isBinary: true; base64: string; fileType: string; size?: number } }> {
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+    const isOle2 = bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+
+    if (isZip || isOle2 || ext === 'pptx' || ext === 'potx' || ext === 'ppt') {
+      let binaryStr = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binaryStr += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+      }
+      const base64 = btoa(binaryStr);
+      const fileType = isZip ? (ext === 'potx' ? 'potx' : 'pptx') : isOle2 ? 'ppt' : ext;
+      return {
+        file,
+        text: '',
+        binary: { isBinary: true, base64, fileType, size: file.size },
+      };
+    }
+
+    const text = new TextDecoder('utf-8').decode(bytes);
+    return { file, text };
+  }
+
+  private makeFileInfo(path: string, provider: StorageProvider, content: any): StorageFile {
     const name = path.split(/[\\/]/).pop() ?? path;
+    const size =
+      typeof content === 'object' && content?.isBinary
+        ? content.size || (content.base64 ? Math.floor(content.base64.length * 0.75) : 0)
+        : new Blob([typeof content === 'string' ? content : '']).size;
     return {
       id: `${provider}:${path}`,
       name,
       path,
       provider,
-      size: new Blob([content]).size,
+      size,
       modified: new Date(),
       created: new Date(),
       mimeType: this.getMimeType(name),
@@ -311,9 +343,10 @@ class FileStorageEngineImpl {
   private getMimeType(name: string): string {
     const ext = name.split('.').pop()?.toLowerCase() ?? '';
     const mimes: Record<string, string> = {
-      docx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      doc: 'application/msPPT',
-      odt: 'application/vnd.oasis.opendocument.text',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      potx: 'application/vnd.openxmlformats-officedocument.presentationml.template',
+      ppt: 'application/vnd.ms-powerpoint',
+      odp: 'application/vnd.oasis.opendocument.presentation',
       pdf: 'application/pdf',
       txt: 'text/plain',
       html: 'text/html',

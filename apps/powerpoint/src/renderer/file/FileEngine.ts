@@ -45,13 +45,13 @@ class FileEngineImpl {
   private listeners: Map<FileEvent, Array<(data?: any) => void>> = new Map();
   private _docId = `doc_${Date.now()}`;
   private _dataProvider?: () => string;
-  private _onLoad?: (content: string) => void;
+  private _onLoad?: (content: any) => void;
 
   setDataProvider(provider: () => string) {
     this._dataProvider = provider;
   }
 
-  setOnLoad(callback: (content: string) => void) {
+  setOnLoad(callback: (content: any) => void) {
     this._onLoad = callback;
   }
 
@@ -164,7 +164,7 @@ class FileEngineImpl {
 
   async openLocal(): Promise<boolean> {
     const path = await FileStorageEngine.showOpenDialog([
-      { name: 'PPT Presentations', extensions: ['pptx', 'ppt', 'ods', 'csv'] },
+      { name: 'PowerPoint Presentations', extensions: ['pptx', 'ppt', 'potx', 'odp', 'txt', 'json'] },
       { name: 'All Files', extensions: ['*'] },
     ]);
     if (!path) return false;

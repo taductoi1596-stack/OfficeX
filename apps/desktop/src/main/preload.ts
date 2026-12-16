@@ -38,8 +38,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Updates
   checkForUpdates: () => ipcRenderer.invoke('check-update'),
+  getUpdateStatus: () => ipcRenderer.invoke('update:getStatus'),
+  setUpdateFeedUrl: (url: string) => ipcRenderer.invoke('update:setFeedUrl', url),
+  quitAndInstall: () => ipcRenderer.invoke('quit-and-install'),
   onUpdateProgress: (callback: (progress: any) => void) => {
-    ipcRenderer.on('update-progress', (event, data) => callback(data));
+    const sub = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('update-progress', sub);
+    return () => ipcRenderer.removeListener('update-progress', sub);
+  },
+  onUpdateAvailable: (callback: (info: any) => void) => {
+    const sub = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('update-available', sub);
+    return () => ipcRenderer.removeListener('update-available', sub);
   },
 
   // Recovery

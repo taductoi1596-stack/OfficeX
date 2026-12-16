@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Button } from '@officex/ui';
-import { IconSend, IconBot, IconUser } from '@officex/icons';
+import { IconSend, IconBot, IconTalosAI, IconUser } from '@officex/icons';
 import { aiGateway } from '@officex/ai-core';
 import '@officex/theme/dist/index.css';
 
@@ -46,9 +46,22 @@ const App = () => {
     }
   };
 
-  const closeWindow = () => ipc?.invoke('window-close');
-  const minimizeWindow = () => ipc?.invoke('window-minimize');
-  const maximizeWindow = () => ipc?.invoke('window-maximize');
+  const closeWindow = async () => {
+    const electronAPI = (window as any).electronAPI;
+    try {
+      if (electronAPI?.closeWindow) {
+        await electronAPI.closeWindow();
+        return;
+      }
+      if (ipc?.invoke) {
+        await ipc.invoke('window-close');
+        return;
+      }
+    } catch {}
+    try { window.close(); } catch {}
+  };
+  const minimizeWindow = () => (window as any).electronAPI?.minimizeWindow?.() ?? ipc?.invoke('window-minimize');
+  const maximizeWindow = () => (window as any).electronAPI?.maximizeWindow?.() ?? ipc?.invoke('window-maximize');
 
   useEffect(() => {
     const electronAPI = (window as any).electronAPI;
@@ -65,8 +78,8 @@ const App = () => {
       {/* Title Bar */}
       <div className="h-8 bg-purple-600 text-white flex items-center px-2 shadow-sm shrink-0" style={{ WebkitAppRegion: 'drag' } as any}>
         <div className="flex items-center gap-2">
-          <IconBot size={16} />
-          <span className="text-xs font-semibold">OfficeX AI Assistant</span>
+          <IconTalosAI size={20} />
+          <span className="text-xs font-semibold">Talos AI</span>
         </div>
         
         <div className="ml-auto flex items-center" style={{ WebkitAppRegion: 'no-drag' } as any}>

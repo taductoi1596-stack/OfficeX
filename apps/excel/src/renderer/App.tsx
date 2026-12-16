@@ -6,7 +6,6 @@ import { ExcelEngineProvider, useExcelEngines } from './ExcelEngineContext';
 import { CFDialog } from './CFDialogs';
 import { CFRule, ConditionalFormattingEngine, CFContext } from '@officex/spreadsheet-core/src/tooling/ConditionalFormattingEngine';
 import { FileMenu } from './file/FileMenu';
-import { SharedDataStore } from '@officex/desktop-runtime';
 import { FloatingShapesLayer } from './shapes/FloatingShapesLayer';
 import { FloatingChartLayer } from './charts/FloatingChartLayer';
 import { AIRibbon, AIPanel } from './ai/AIPanel';
@@ -33,10 +32,25 @@ import { ArrowUp, ArrowDown, ArrowRight, Circle, X, ChevronDown } from 'lucide-r
 import '@officex/theme/dist/index.css';
 
 const ipc = (window as any).ipc;
+const electronAPI = (window as any).electronAPI;
 
-const closeWindow = () => ipc?.invoke('window-close');
-const minimizeWindow = () => ipc?.invoke('window-minimize');
-const maximizeWindow = () => ipc?.invoke('window-maximize');
+const closeWindow = async () => {
+  try {
+    if (electronAPI?.closeWindow) {
+      await electronAPI.closeWindow();
+      return;
+    }
+    if (ipc?.invoke) {
+      await ipc.invoke('window-close');
+      return;
+    }
+  } catch {}
+  try {
+    window.close();
+  } catch {}
+};
+const minimizeWindow = () => (electronAPI?.minimizeWindow ? electronAPI.minimizeWindow() : ipc?.invoke('window-minimize'));
+const maximizeWindow = () => (electronAPI?.maximizeWindow ? electronAPI.maximizeWindow() : ipc?.invoke('window-maximize'));
 
 let sheetClipboard: any = null;
 
@@ -870,10 +884,10 @@ const ExcelApp = () => {
   }, [isSelecting, drawMode, selectionRange]);
 
   const ribbonTabs = [
-    { id: 'file', label: 'Tệp' },
-    { id: 'home', label: 'Trang chủ' },
-    { id: 'insert', label: 'Chèn' },
-    { id: 'ai', label: '✨ AI' },
+    { id: 'file', label: 'Tệp', content: null },
+    { id: 'home', label: 'Trang chủ', content: null },
+    { id: 'insert', label: 'Chèn', content: null },
+    { id: 'ai', label: '✨ AI', content: null },
   ];
 
   // Helper to get active cell formats for ribbon
@@ -1919,19 +1933,19 @@ const ExcelApp = () => {
       { id: 'EXCEL.CF.TOP_BOTTOM', name: 'Top/Bottom Rules', handler: () => setCfDialogState('topBottom') },
       {
         id: 'EXCEL.CF.DATA_BARS', name: 'Data Bars', handler: () => {
-          cfEngine.addRule({ id: 'cf_' + Date.now(), type: 'dataBar', priority: 1, appliesTo: 'A1:Z100', dataBar: { percent: 0, color: '#3b82f6' } });
+          cfEngine.addRule({ id: 'cf_' + Date.now(), type: 'dataBar', priority: 1, stopIfTrue: false, appliesTo: 'A1:Z100', dataBar: { color: '#3b82f6', showValue: true } });
           setVersion(v => v + 1);
         }
       },
       {
         id: 'EXCEL.CF.COLOR_SCALES', name: 'Color Scales', handler: () => {
-          cfEngine.addRule({ id: 'cf_' + Date.now(), type: 'colorScale', priority: 1, appliesTo: 'A1:Z100' });
+          cfEngine.addRule({ id: 'cf_' + Date.now(), type: 'colorScale', priority: 1, stopIfTrue: false, appliesTo: 'A1:Z100', colorScale: { type: '2-color', minColor: '#f8696b', maxColor: '#63be7b' } });
           setVersion(v => v + 1);
         }
       },
       {
         id: 'EXCEL.CF.ICON_SETS', name: 'Icon Sets', handler: () => {
-          cfEngine.addRule({ id: 'cf_' + Date.now(), type: 'iconSet', priority: 1, appliesTo: 'A1:Z100' });
+          cfEngine.addRule({ id: 'cf_' + Date.now(), type: 'iconSet', priority: 1, stopIfTrue: false, appliesTo: 'A1:Z100', iconSet: { iconSet: '3Arrows' } });
           setVersion(v => v + 1);
         }
       },
@@ -2436,9 +2450,9 @@ const ExcelApp = () => {
       {/* Title Bar */}
       <div className="h-8 bg-green-600 text-white flex items-center px-2 shadow-sm shrink-0" style={{ WebkitAppRegion: 'drag' } as any}>
         <div className="flex items-center gap-2">
-          <IconExcel size={16} />
+          <IconExcel size={20} />
           <span className="text-xs font-semibold">
-            {isModifiedIndicator ? `${workbookName}* - OfficeX Excel` : `${workbookName} - OfficeX Excel`}
+            {isModifiedIndicator ? `${workbookName}* - Talos Excel` : `${workbookName} - Talos Excel`}
           </span>
         </div>
         <div className="ml-4 flex items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as any}>
@@ -2751,7 +2765,7 @@ const ExcelApp = () => {
                       rangeCache.set(appliesTo, result);
                       return result;
                     },
-                    evalFormula: (f) => parser.evaluate(f, (ref) => engineRef.current.getCellValue(activeSheet, ref))
+                    evalFormula: (f) => parser.parseAndEvaluate(f, (ref) => engineRef.current.getCellValue(activeSheet, ref))
                   };
 
                   return Array.from({ length: rowCount }).map((_, rIndex) => {

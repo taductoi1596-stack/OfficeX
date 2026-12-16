@@ -112,6 +112,10 @@ class OneDriveEngineImpl extends SimpleEventEmitter {
     this.emit('status:changed', this.status);
     return true;
   }
+
+  async saveCurrentPresentation(filename: string, content: string): Promise<boolean> {
+    return this.saveCurrentWorkbook(filename, content);
+  }
 }
 
 export const OneDriveEngine = new OneDriveEngineImpl();

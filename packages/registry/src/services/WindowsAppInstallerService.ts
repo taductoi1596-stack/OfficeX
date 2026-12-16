@@ -23,10 +23,10 @@ export const WORKPLACE_APPS: Record<string, WorkplaceAppDefinition> = {
   word: {
     id: 'word',
     name: 'Word',
-    displayName: 'Workplace Word',
+    displayName: 'Talos Word',
     regKey: 'Workplace_Word',
     version: '1.0.0',
-    publisher: 'Workplace Suite Inc.',
+    publisher: 'Talos Office',
     description: 'Soạn thảo văn bản, báo cáo và tài liệu chuyên nghiệp (.docx, .doc)',
     fileExtensions: ['.docx', '.doc', '.dotx'],
     progId: 'Workplace.Word.Document',
@@ -38,10 +38,10 @@ export const WORKPLACE_APPS: Record<string, WorkplaceAppDefinition> = {
   excel: {
     id: 'excel',
     name: 'Excel',
-    displayName: 'Workplace Excel',
+    displayName: 'Talos Excel',
     regKey: 'Workplace_Excel',
     version: '1.0.0',
-    publisher: 'Workplace Suite Inc.',
+    publisher: 'Talos Office',
     description: 'Bảng tính chuyên nghiệp, hàm tính toán tự động và biểu đồ dữ liệu (.xlsx, .xls, .csv)',
     fileExtensions: ['.xlsx', '.xls', '.csv', '.xltx'],
     progId: 'Workplace.Excel.Sheet',
@@ -53,10 +53,10 @@ export const WORKPLACE_APPS: Record<string, WorkplaceAppDefinition> = {
   powerpoint: {
     id: 'powerpoint',
     name: 'PowerPoint',
-    displayName: 'Workplace PowerPoint',
+    displayName: 'Talos PowerPoint',
     regKey: 'Workplace_PowerPoint',
     version: '1.0.0',
-    publisher: 'Workplace Suite Inc.',
+    publisher: 'Talos Office',
     description: 'Thiết kế slide trình chiếu, hiệu ứng chuyển động và AI Generator (.pptx, .ppt)',
     fileExtensions: ['.pptx', '.ppt', '.potx'],
     progId: 'Workplace.PowerPoint.Presentation',
@@ -68,10 +68,10 @@ export const WORKPLACE_APPS: Record<string, WorkplaceAppDefinition> = {
   ai: {
     id: 'ai',
     name: 'AI Assistant',
-    displayName: 'Workplace AI Assistant',
+    displayName: 'Talos AI',
     regKey: 'Workplace_AI',
     version: '1.0.0',
-    publisher: 'Workplace Suite Inc.',
+    publisher: 'Talos Office',
     description: 'Trợ lý AI thông minh, phân tích dữ liệu, tự động hóa và viết nội dung',
     fileExtensions: [],
     progId: 'Workplace.AI.Bot',
@@ -83,11 +83,11 @@ export const WORKPLACE_APPS: Record<string, WorkplaceAppDefinition> = {
   suite: {
     id: 'suite',
     name: 'Suite',
-    displayName: 'Workplace Suite Hub',
+    displayName: 'Talos Office',
     regKey: 'Workplace_Suite',
     version: '1.0.0',
-    publisher: 'Workplace Suite Inc.',
-    description: 'Bộ ứng dụng văn phòng Workplace trọn bộ (Word, Excel, PowerPoint, AI)',
+    publisher: 'Talos Office',
+    description: 'Bộ ứng dụng văn phòng Talos Office trọn bộ (Word, Excel, PowerPoint, AI)',
     fileExtensions: [],
     progId: 'Workplace.Suite.Hub',
     iconColor: '#4f46e5',
@@ -226,7 +226,7 @@ export class WindowsAppInstallerService {
     const realDesktop = this.getWindowsDesktopPath();
     const desktopPath = path.join(realDesktop, `${appName}.lnk`);
 
-    const startMenuFolder = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Workplace Suite');
+    const startMenuFolder = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Talos Office');
     const startMenuPath = path.join(startMenuFolder, `${appName}.lnk`);
 
     return { desktopPath, startMenuFolder, startMenuPath, allDesktopPaths };
@@ -239,6 +239,8 @@ export class WindowsAppInstallerService {
    */
   private getExecutableTarget(): { exePath: string; appEntryArg: string; isPackaged: boolean } {
     const candidates = [
+      path.join(path.dirname(this.workspaceRoot), 'Talos Office.exe'),
+      path.join(this.workspaceRoot, 'Talos Office.exe'),
       path.join(path.dirname(this.workspaceRoot), 'Workplace Launcher.exe'),
       path.join(path.dirname(this.workspaceRoot), 'OfficeX.exe'),
       path.join(this.workspaceRoot, 'Workplace Launcher.exe'),
