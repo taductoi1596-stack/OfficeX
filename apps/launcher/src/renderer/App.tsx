@@ -278,62 +278,6 @@ export const App = () => {
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
   const [adminLoading, setAdminLoading] = useState<boolean>(false);
   const [adminFilter, setAdminFilter] = useState<'all' | 'pending' | 'approved' | 'blocked'>('all');
-  const [updateInfo, setUpdateInfo] = useState<{
-    currentVersion: string;
-    latestVersion?: string;
-    hasUpdate: boolean;
-    notes?: string;
-    checking?: boolean;
-  }>({ currentVersion: '1.0.0', hasUpdate: false });
-
-  const checkForUpdatesRemote = async (manual = false) => {
-    const api = (window as any).electronAPI;
-    const ipc = getIPC();
-    setUpdateInfo((prev) => ({ ...prev, checking: true }));
-    try {
-      const res = api?.getUpdateStatus
-        ? await api.getUpdateStatus()
-        : ipc?.invoke
-        ? await ipc.invoke('update:getStatus')
-        : null;
-      if (res) {
-        setUpdateInfo({
-          currentVersion: res.currentVersion || '1.0.0',
-          latestVersion: res.latestVersion,
-          hasUpdate: Boolean(res.hasUpdate),
-          notes: res.notes,
-          checking: false,
-        });
-        if (manual) {
-          if (res.hasUpdate) {
-            showToast(
-              `Có bản cập nhật mới v${res.latestVersion}`,
-              res.notes || 'Bấm nút Cập nhật để tự động nâng cấp không cần cài lại!',
-              'info'
-            );
-          } else if (res.error) {
-            showToast('Không thể kiểm tra cập nhật', res.error, 'error');
-          } else {
-            showToast('Đang ở bản mới nhất', `Talos Office v${res.currentVersion || '1.0.0'} đã được cập nhật mới nhất.`, 'success');
-          }
-        }
-        return;
-      }
-    } catch {}
-    setUpdateInfo((prev) => ({ ...prev, checking: false }));
-  };
-
-  const handleStartRemoteUpdate = async () => {
-    const api = (window as any).electronAPI;
-    const ipc = getIPC();
-    if (api?.checkForUpdates) {
-      await api.checkForUpdates();
-    } else if (ipc?.invoke) {
-      await ipc.invoke('check-update');
-    } else {
-      showToast('Chế độ Desktop', 'Chức năng cập nhật OTA chạy trên ứng dụng Windows Talos Office.', 'info');
-    }
-  };
 
   const fetchAdminUsers = async () => {
     const ipc = getIPC();
@@ -484,27 +428,13 @@ export const App = () => {
     const liveTimer = setInterval(fetchLicense, 1000);
     // App status update every 30s
     const statusTimer = setInterval(fetchStatus, 30000);
-    // Check remote OTA update on startup
-    void checkForUpdatesRemote(false);
     const unsubLicenseChanged = (window as any).electronAPI?.license?.onChanged?.(() => {
       void fetchLicense();
-    });
-    const unsubUpdateAvail = (window as any).electronAPI?.onUpdateAvailable?.((info: any) => {
-      if (info?.hasUpdate) {
-        setUpdateInfo({
-          currentVersion: info.currentVersion || '1.0.0',
-          latestVersion: info.latestVersion,
-          hasUpdate: true,
-          notes: info.notes,
-          checking: false,
-        });
-      }
     });
     return () => {
       clearInterval(liveTimer);
       clearInterval(statusTimer);
       if (typeof unsubLicenseChanged === 'function') unsubLicenseChanged();
-      if (typeof unsubUpdateAvail === 'function') unsubUpdateAvail();
     };
   }, []);
 
@@ -1101,27 +1031,6 @@ export const App = () => {
               </button>
             )}
 
-            {updateInfo.hasUpdate ? (
-              <button
-                onClick={handleStartRemoteUpdate}
-                className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 text-xs font-extrabold transition-all shadow-md shadow-cyan-500/25 flex items-center gap-1.5 animate-pulse"
-                title={updateInfo.notes || 'Bấm để tải và cập nhật tự động'}
-              >
-                <Download size={13} />
-                <span>Cập nhật v{updateInfo.latestVersion}</span>
-              </button>
-            ) : (
-              <button
-                onClick={() => checkForUpdatesRemote(true)}
-                disabled={updateInfo.checking}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition-all border border-slate-700 flex items-center gap-1.5"
-                title="Kiểm tra phiên bản mới từ xa (OTA)"
-              >
-                <RefreshCw size={12} className={updateInfo.checking ? 'animate-spin text-cyan-400' : 'text-cyan-400'} />
-                <span>v{updateInfo.currentVersion}</span>
-              </button>
-            )}
-
             <button 
               onClick={handleOpenControlPanel}
               className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition-all border border-slate-700 flex items-center gap-1.5"
@@ -1139,27 +1048,6 @@ export const App = () => {
             </button>
           </div>
         </div>
-
-        {/* Remote OTA Update Banner */}
-        {updateInfo.hasUpdate && (
-          <div className="bg-gradient-to-r from-cyan-500/15 to-emerald-500/15 border-b border-cyan-500/35 px-8 py-3 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 text-xs text-cyan-100">
-              <Download size={16} className="text-cyan-400 flex-shrink-0" />
-              <span>
-                <strong>Phiên bản mới v{updateInfo.latestVersion} đã sẵn sàng!</strong>{' '}
-                {updateInfo.notes ? `${updateInfo.notes} — ` : ''}
-                Bấm Cập nhật để nâng cấp trực tiếp, không cần cài lại Setup.exe.
-              </span>
-            </div>
-            <button
-              onClick={handleStartRemoteUpdate}
-              className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 text-xs font-extrabold transition-all shadow-sm flex items-center gap-1.5 shrink-0"
-            >
-              <Download size={13} />
-              <span>Cập nhật ngay</span>
-            </button>
-          </div>
-        )}
 
         {/* Pending Approval Warning Banner */}
         {licenseStatus?.isLoggedIn && licenseStatus?.isPendingApproval && (

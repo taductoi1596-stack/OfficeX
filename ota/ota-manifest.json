@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.1",
-    "releasedAt":  "2026-12-16T23:44:27Z",
-    "sha256":  "64796d0ee9aa317ada95c2441b9cead8049976db4cceb69c209014870eafd8bc",
-    "sizeBytes":  1361671,
+    "version":  "1.0.2",
+    "releasedAt":  "2026-12-16T23:51:25Z",
+    "sha256":  "6fb59162531015f8642973e346318c9c792426d8bfce7ae47b86219158ea99fc",
+    "sizeBytes":  1360732,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Dong bo tai khoan MongoDB va cap nhat OTA truc tiep trong Cai dat Talos Office"
+    "notes":  "Chuyen toan bo chuc nang kiem tra \u0026 cap nhat OTA vao muc Cai dat -\u003e Gioi thieu, dong bo Tai khoan"
 }
