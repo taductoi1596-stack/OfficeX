@@ -129,7 +129,22 @@ export const PPTApp = () => {
       }, 350);
     }
 
+    const electronAPI = (window as any).electronAPI;
+    let unsubClose: (() => void) | undefined;
+    const handleRequestClose = async () => {
+      try {
+        await FileEngine.saveIfDirty();
+      } catch {}
+      closeWindow();
+    };
+    if (electronAPI?.onRequestClose) {
+      unsubClose = electronAPI.onRequestClose(handleRequestClose);
+    } else if (ipc?.on) {
+      unsubClose = ipc.on('window:request-close', handleRequestClose);
+    }
+
     return () => {
+      unsubClose?.();
       FileEngine.dispose();
     };
   }, []);

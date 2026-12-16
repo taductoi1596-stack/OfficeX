@@ -676,12 +676,7 @@ lifecycle.bootstrap(async () => {
 
         registerBoth('resolve-recovery', async (_action: 'recover' | 'discard') => {
           recoveryManager.clearCrashState();
-          const { app: _appRef } = require('electron');
-          const _launcherHtml = require('path').join(process.resourcesPath, 'launcher', 'dist', 'index.html');
-          const _launcherUrl = _appRef.isPackaged
-            ? `file://${_launcherHtml}`
-            : 'http://localhost:5175';
-          windowFactory.create({ type: 'launcher', url: _launcherUrl, width: 900, height: 650, frame: false });
+          openLauncher();
           return true;
         });
 
@@ -877,21 +872,51 @@ lifecycle.bootstrap(async () => {
           return handleReadFile(filePathOrOpts);
         });
 
-        ipcMain.handle('fs:writeFile', async (_event: any, pathOrOpts: any, contentStr?: string) => {
+        const handleWriteFile = async (pathOrOpts: any, contentStr?: string) => {
           const targetPath = typeof pathOrOpts === 'string' ? pathOrOpts : pathOrOpts?.path;
-          const targetContent = typeof pathOrOpts === 'string' ? (contentStr !== undefined ? contentStr : '') : (pathOrOpts?.content !== undefined ? pathOrOpts.content : (contentStr || ''));
           if (!targetPath) return false;
           try {
+            if (pathOrOpts && typeof pathOrOpts === 'object' && pathOrOpts.isBinary && pathOrOpts.base64) {
+              const buffer = Buffer.from(pathOrOpts.base64, 'base64');
+              await fsPromises.writeFile(targetPath, buffer);
+              return true;
+            }
+            const targetContent = typeof pathOrOpts === 'string'
+              ? (contentStr !== undefined ? contentStr : '')
+              : (pathOrOpts?.content !== undefined ? pathOrOpts.content : (contentStr || ''));
             await fsPromises.writeFile(targetPath, targetContent, 'utf-8');
             return true;
           } catch (err) {
             console.error('[FS:writeFile Error]', err);
             return false;
           }
+        };
+
+        ipcMain.handle('fs:writeFile', async (_event: any, pathOrOpts: any, contentStr?: string) => {
+          return handleWriteFile(pathOrOpts, contentStr);
         });
 
         ipcMain.handle('fs:exists', async (_event: any, filePath: string) => {
           return fsSync.existsSync(filePath);
+        });
+
+        registerBoth('shell:showItemInFolder', async (targetPath: string) => {
+          if (!targetPath) return false;
+          try {
+            const { shell } = require('electron');
+            shell.showItemInFolder(targetPath);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+
+        registerBoth('app:getDesktopPath', async () => {
+          try {
+            return require('electron').app.getPath('desktop');
+          } catch {
+            return '';
+          }
         });
 
         // IPCRouter registrations
@@ -910,11 +935,7 @@ lifecycle.bootstrap(async () => {
         });
 
         ipcRouter.register('fs:writeFile', async (pathOrOpts: any, contentStr?: string) => {
-          const targetPath = typeof pathOrOpts === 'string' ? pathOrOpts : pathOrOpts?.path;
-          const targetContent = typeof pathOrOpts === 'string' ? (contentStr !== undefined ? contentStr : '') : (pathOrOpts?.content !== undefined ? pathOrOpts.content : (contentStr || ''));
-          if (!targetPath) return false;
-          await fsPromises.writeFile(targetPath, targetContent, 'utf-8');
-          return true;
+          return handleWriteFile(pathOrOpts, contentStr);
         });
       },
     },
@@ -925,7 +946,7 @@ lifecycle.bootstrap(async () => {
       task: async () => {
         if (recoveryManager.isCrashed()) {
           console.log('[Recovery] Crash detected! Launching Recovery Center...');
-          windowFactory.create({ type: 'launcher', url: 'http://localhost:5185', width: 600, height: 500, frame: false });
+          windowFactory.create({ type: 'launcher', url: resolveAppUrl('recovery-ui'), width: 600, height: 500, frame: false });
           throw new Error('RECOVERY_MODE');
         }
       },

@@ -1,114 +1,92 @@
-import React, { useState } from 'react';
-import { Settings as SettingsIcon, Palette, User, Info } from 'lucide-react';
-import { cn, Button } from '@officex/ui';
-import { useAuthStore, LoginForm } from '@officex/auth';
+import React, { useState, useEffect } from 'react';
+import { DownloadCloud, CheckCircle2, X } from 'lucide-react';
+import { motion } from 'framer-motion';
 
 export default function App() {
-  const { isAuthenticated, user, logout } = useAuthStore();
-  const [activeTab, setActiveTab] = useState('general');
+  const [progress, setProgress] = useState(0);
+  const [status, setStatus] = useState('Đang kiểm tra bản cập nhật...');
 
-  const tabs = [
-    { id: 'general', label: 'General', icon: SettingsIcon },
-    { id: 'appearance', label: 'Appearance', icon: Palette },
-    { id: 'account', label: 'Account', icon: User },
-    { id: 'about', label: 'About', icon: Info },
-  ];
+  useEffect(() => {
+    const api = (window as any).electronAPI;
+    const ipc = (window as any).ipc;
+
+    if (api?.onUpdateProgress) {
+      api.onUpdateProgress((data: any) => {
+        if (typeof data?.progress === 'number') setProgress(data.progress);
+        if (data?.status) setStatus(data.status);
+      });
+    } else if (ipc?.on) {
+      return ipc.on('update-progress', (data: any) => {
+        if (typeof data?.progress === 'number') setProgress(data.progress);
+        if (data?.status) setStatus(data.status);
+      });
+    } else {
+      const interval = setInterval(() => {
+        setProgress((p) => {
+          if (p >= 100) {
+            clearInterval(interval);
+            setStatus('Cập nhật hoàn tất! Đang khởi động lại...');
+            return 100;
+          }
+          setStatus('Đang tải xuống bản cập nhật...');
+          return p + 5;
+        });
+      }, 400);
+      return () => clearInterval(interval);
+    }
+  }, []);
+
+  const handleClose = () => {
+    const api = (window as any).electronAPI;
+    const ipc = (window as any).ipc;
+    if (api?.closeWindow) api.closeWindow();
+    else if (ipc?.invoke) ipc.invoke('window-close');
+    else window.close();
+  };
 
   return (
-    <div className="flex h-screen bg-background text-foreground">
-      {/* Sidebar */}
-      <div className="w-64 border-r border-border bg-card">
-        <div className="p-6">
-          <h1 className="text-2xl font-bold">Settings</h1>
-        </div>
-        <nav className="space-y-1 px-4">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  "w-full flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors",
-                  activeTab === tab.id
-                    ? "bg-primary text-primary-foreground"
-                    : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Icon className="w-5 h-5" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+    <div
+      className="h-screen w-screen flex flex-col items-center justify-center bg-zinc-900 text-white font-sans overflow-hidden relative"
+      style={{ WebkitAppRegion: 'drag' } as any}
+    >
+      <button
+        className="absolute top-4 right-4 p-2 hover:bg-white/10 rounded-full transition-colors cursor-pointer"
+        style={{ WebkitAppRegion: 'no-drag' } as any}
+        onClick={handleClose}
+        title="Đóng"
+      >
+        <X size={20} />
+      </button>
 
-      {/* Main Content */}
-      <div className="flex-1 p-8 overflow-y-auto">
-        <div className="max-w-2xl">
-          {activeTab === 'general' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-semibold">General Settings</h2>
-              <div className="space-y-4">
-                <div className="p-4 rounded-lg border border-border bg-card">
-                  <h3 className="font-medium">Language</h3>
-                  <p className="text-sm text-muted-foreground mt-1">Select your preferred language for the OfficeX Suite.</p>
-                  <select className="mt-4 w-full p-2 rounded-md bg-background border border-input text-sm">
-                    <option>English</option>
-                    <option>Vietnamese</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'appearance' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-semibold">Appearance</h2>
-              <div className="grid grid-cols-3 gap-4">
-                {['Light', 'Dark', 'System'].map((theme) => (
-                  <button key={theme} className="p-4 rounded-lg border border-border bg-card hover:bg-muted text-center">
-                    <span className="font-medium">{theme}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'account' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-semibold">Account</h2>
-              {isAuthenticated && user ? (
-                <div className="p-6 rounded-lg border border-border bg-card text-center">
-                  <div className="w-20 h-20 bg-primary/20 rounded-full mx-auto mb-4 flex items-center justify-center">
-                    <User className="w-10 h-10 text-primary" />
-                  </div>
-                  <h3 className="font-medium text-lg">{user.name}</h3>
-                  <p className="text-sm text-muted-foreground mt-1 mb-6">{user.email}</p>
-                  <Button variant="outline" onClick={logout}>
-                    Sign Out
-                  </Button>
-                </div>
-              ) : (
-                <LoginForm />
-              )}
-            </div>
-          )}
-
-          {activeTab === 'about' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-semibold">About OfficeX</h2>
-              <div className="p-6 rounded-lg border border-border bg-card">
-                <h3 className="font-bold text-xl text-primary mb-2">OfficeX Suite</h3>
-                <p className="text-muted-foreground mb-4">Version 1.0.0-beta</p>
-                <p className="text-sm text-muted-foreground leading-relaxed">
-                  A modern, offline-first productivity suite designed to be the next-generation alternative to traditional office software.
-                </p>
-              </div>
-            </div>
+      <motion.div
+        initial={{ scale: 0.9, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        className="flex flex-col items-center gap-6 w-full max-w-md px-8"
+      >
+        <div className="p-4 bg-blue-500/20 text-blue-400 rounded-full">
+          {progress >= 100 ? (
+            <CheckCircle2 size={48} className="text-green-400" />
+          ) : (
+            <DownloadCloud size={48} />
           )}
         </div>
-      </div>
+
+        <div className="text-center">
+          <h1 className="text-2xl font-bold mb-2">OfficeX Updater</h1>
+          <p className="text-zinc-400 text-sm">{status}</p>
+        </div>
+
+        <div className="w-full bg-zinc-800 rounded-full h-3 overflow-hidden mt-2">
+          <motion.div
+            className="bg-blue-500 h-full rounded-full"
+            initial={{ width: 0 }}
+            animate={{ width: `${progress}%` }}
+            transition={{ ease: 'linear', duration: 0.3 }}
+          />
+        </div>
+
+        <div className="text-sm font-medium text-zinc-400">{Math.round(progress)}%</div>
+      </motion.div>
     </div>
   );
 }

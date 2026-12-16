@@ -1,113 +1,127 @@
-import React, { useState } from 'react';
-import { Settings as SettingsIcon, Palette, User, Info } from 'lucide-react';
-import { cn, Button } from '@officex/ui';
-import { useAuthStore, LoginForm } from '@officex/auth';
+import React, { useState, useEffect } from 'react';
+import { AlertCircle, FileText, Check, Trash2, X } from 'lucide-react';
+
+interface RecoveryItem {
+  id: string;
+  appName: string;
+  fileName: string;
+  timestamp: number;
+}
 
 export default function App() {
-  const { isAuthenticated, user, logout } = useAuthStore();
-  const [activeTab, setActiveTab] = useState('general');
+  const [items, setItems] = useState<RecoveryItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const tabs = [
-    { id: 'general', label: 'General', icon: SettingsIcon },
-    { id: 'appearance', label: 'Appearance', icon: Palette },
-    { id: 'account', label: 'Account', icon: User },
-    { id: 'about', label: 'About', icon: Info },
-  ];
+  useEffect(() => {
+    const api = (window as any).electronAPI;
+    const ipc = (window as any).ipc;
+
+    if (api?.getRecoveryItems) {
+      api.getRecoveryItems()
+        .then((res: RecoveryItem[]) => setItems(Array.isArray(res) ? res : []))
+        .finally(() => setLoading(false));
+    } else if (ipc?.invoke) {
+      ipc.invoke('get-recovery-items')
+        .then((res: RecoveryItem[]) => setItems(Array.isArray(res) ? res : []))
+        .finally(() => setLoading(false));
+    } else {
+      setTimeout(() => {
+        setItems([]);
+        setLoading(false);
+      }, 300);
+    }
+  }, []);
+
+  const handleClose = () => {
+    const api = (window as any).electronAPI;
+    const ipc = (window as any).ipc;
+    if (api?.closeWindow) api.closeWindow();
+    else if (ipc?.invoke) ipc.invoke('window-close');
+    else window.close();
+  };
+
+  const handleResolve = async (action: 'recover' | 'discard') => {
+    const api = (window as any).electronAPI;
+    const ipc = (window as any).ipc;
+    if (api?.resolveRecovery) {
+      await api.resolveRecovery(action);
+      handleClose();
+    } else if (ipc?.invoke) {
+      await ipc.invoke('resolve-recovery', action);
+      handleClose();
+    } else {
+      window.close();
+    }
+  };
 
   return (
-    <div className="flex h-screen bg-background text-foreground">
-      {/* Sidebar */}
-      <div className="w-64 border-r border-border bg-card">
-        <div className="p-6">
-          <h1 className="text-2xl font-bold">Settings</h1>
+    <div
+      className="h-screen w-screen flex flex-col bg-zinc-950 text-white font-sans relative"
+      style={{ WebkitAppRegion: 'drag' } as any}
+    >
+      <button
+        className="absolute top-4 right-4 p-2 hover:bg-white/10 rounded-full transition-colors cursor-pointer"
+        style={{ WebkitAppRegion: 'no-drag' } as any}
+        onClick={() => handleResolve('discard')}
+        title="Đóng"
+      >
+        <X size={18} />
+      </button>
+
+      <div className="flex flex-col items-center justify-center p-8 border-b border-zinc-800">
+        <div className="w-12 h-12 bg-red-500/20 text-red-500 rounded-full flex items-center justify-center mb-4">
+          <AlertCircle size={28} />
         </div>
-        <nav className="space-y-1 px-4">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  "w-full flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors",
-                  activeTab === tab.id
-                    ? "bg-primary text-primary-foreground"
-                    : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Icon className="w-5 h-5" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
+        <h1 className="text-2xl font-bold">Trung tâm Khôi phục (Recovery Center)</h1>
+        <p className="text-zinc-400 mt-2 text-center text-sm">
+          OfficeX đã đóng đột ngột. Các tài liệu sau đã được tự động sao lưu cho bạn.
+        </p>
       </div>
 
-      {/* Main Content */}
-      <div className="flex-1 p-8 overflow-y-auto">
-        <div className="max-w-2xl">
-          {activeTab === 'general' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-semibold">General Settings</h2>
-              <div className="space-y-4">
-                <div className="p-4 rounded-lg border border-border bg-card">
-                  <h3 className="font-medium">Language</h3>
-                  <p className="text-sm text-muted-foreground mt-1">Select your preferred language for the OfficeX Suite.</p>
-                  <select className="mt-4 w-full p-2 rounded-md bg-background border border-input text-sm">
-                    <option>English</option>
-                    <option>Vietnamese</option>
-                  </select>
-                </div>
+      <div
+        className="flex-1 overflow-y-auto p-4 space-y-3"
+        style={{ WebkitAppRegion: 'no-drag' } as any}
+      >
+        {loading ? (
+          <div className="text-center text-zinc-500 mt-10">Đang quét dữ liệu khôi phục...</div>
+        ) : items.length === 0 ? (
+          <div className="text-center text-zinc-500 mt-10">Không có tài liệu nào cần khôi phục.</div>
+        ) : (
+          items.map((item) => (
+            <div
+              key={item.id}
+              className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg flex items-center gap-4 hover:border-zinc-700 transition-colors"
+            >
+              <div className="text-blue-400">
+                <FileText size={24} />
               </div>
-            </div>
-          )}
-
-          {activeTab === 'appearance' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-semibold">Appearance</h2>
-              <div className="grid grid-cols-3 gap-4">
-                {['Light', 'Dark', 'System'].map((theme) => (
-                  <button key={theme} className="p-4 rounded-lg border border-border bg-card hover:bg-muted text-center">
-                    <span className="font-medium">{theme}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'account' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-semibold">Account</h2>
-              {isAuthenticated && user ? (
-                <div className="p-6 rounded-lg border border-border bg-card text-center">
-                  <div className="w-20 h-20 bg-primary/20 rounded-full mx-auto mb-4 flex items-center justify-center">
-                    <User className="w-10 h-10 text-primary" />
-                  </div>
-                  <h3 className="font-medium text-lg">{user.name}</h3>
-                  <p className="text-sm text-muted-foreground mt-1 mb-6">{user.email}</p>
-                  <Button variant="outline" onClick={logout}>
-                    Sign Out
-                  </Button>
-                </div>
-              ) : (
-                <LoginForm />
-              )}
-            </div>
-          )}
-
-          {activeTab === 'about' && (
-            <div className="space-y-6">
-              <h2 className="text-2xl font-semibold">About OfficeX</h2>
-              <div className="p-6 rounded-lg border border-border bg-card">
-                <h3 className="font-bold text-xl text-primary mb-2">OfficeX Suite</h3>
-                <p className="text-muted-foreground mb-4">Version 1.0.0-beta</p>
-                <p className="text-sm text-muted-foreground leading-relaxed">
-                  A modern, offline-first productivity suite designed to be the next-generation alternative to traditional office software.
+              <div className="flex-1">
+                <h3 className="font-medium">{item.fileName}</h3>
+                <p className="text-sm text-zinc-500">
+                  {item.appName} • {new Date(item.timestamp).toLocaleTimeString('vi-VN')}
                 </p>
               </div>
             </div>
-          )}
-        </div>
+          ))
+        )}
+      </div>
+
+      <div
+        className="p-4 border-t border-zinc-800 flex justify-end gap-3 bg-zinc-950"
+        style={{ WebkitAppRegion: 'no-drag' } as any}
+      >
+        <button
+          onClick={() => handleResolve('discard')}
+          className="px-4 py-2 text-sm font-medium text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-lg transition-colors flex items-center gap-2 cursor-pointer"
+        >
+          <Trash2 size={16} /> Bỏ qua
+        </button>
+        <button
+          onClick={() => handleResolve('recover')}
+          className="px-4 py-2 text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors flex items-center gap-2 cursor-pointer"
+        >
+          <Check size={16} /> Khôi phục tất cả
+        </button>
       </div>
     </div>
   );

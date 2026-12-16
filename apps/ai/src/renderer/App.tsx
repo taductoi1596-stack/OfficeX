@@ -50,6 +50,16 @@ const App = () => {
   const minimizeWindow = () => ipc?.invoke('window-minimize');
   const maximizeWindow = () => ipc?.invoke('window-maximize');
 
+  useEffect(() => {
+    const electronAPI = (window as any).electronAPI;
+    if (electronAPI?.onRequestClose) {
+      return electronAPI.onRequestClose(() => closeWindow());
+    }
+    if (ipc?.on) {
+      return ipc.on('window:request-close', () => closeWindow());
+    }
+  }, []);
+
   return (
     <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden font-sans">
       {/* Title Bar */}
