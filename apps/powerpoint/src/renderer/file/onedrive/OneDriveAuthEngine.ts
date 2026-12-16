@@ -117,7 +117,7 @@ class OneDriveAuthEngineImpl {
       };
     }
 
-    if (passExcel !== undefined && passEXCEL.length < 6) {
+    if (passExcel !== undefined && passExcel.length < 6) {
       return {
         isValid: false,
         error: "Your Microsoft account passExcel must be at least 6 characters long."

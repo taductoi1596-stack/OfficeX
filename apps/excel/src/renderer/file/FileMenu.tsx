@@ -1111,7 +1111,7 @@ function SaveAsPanel({ onClose }: { onClose: () => void }) {
     setIsSaved(true);
     try {
       const cleanFileName = saveFileName.endsWith('.xlsx') ? saveFileName : `${saveFileName}.xlsx`;
-      const fullOneDrivePath = `C:\\Users\\taduc\\OneDrive\\${cleanFileName}`;
+      const fullOneDrivePath = cleanFileName;
       
       FileEngine.updateProperties({ title: cleanFileName, path: fullOneDrivePath });
       await FileEngine.save();

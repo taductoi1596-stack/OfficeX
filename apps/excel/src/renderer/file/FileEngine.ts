@@ -44,11 +44,16 @@ class FileEngineImpl {
   private currentFile: FileInfo | null = null;
   private listeners: Map<FileEvent, Array<(data?: any) => void>> = new Map();
   private _docId = `doc_${Date.now()}`;
-  private _dataProvider?: (targetPath?: string) => any | Promise<any>;
+  private _dataProvider?: (targetPath?: string) => string;
+  private _binaryExporter?: (targetPath?: string) => Promise<any>;
   private _onLoad?: (content: any) => void;
 
-  setDataProvider(provider: (targetPath?: string) => any | Promise<any>) {
+  setDataProvider(provider: (targetPath?: string) => string) {
     this._dataProvider = provider;
+  }
+
+  setBinaryExporter(exporter: (targetPath?: string) => Promise<any>) {
+    this._binaryExporter = exporter;
   }
 
   setOnLoad(callback: (content: any) => void) {
@@ -355,7 +360,7 @@ class FileEngineImpl {
     FilePermissionEngine.require('write', this.currentFile!.WorkbookId);
 
     const path = this.currentFile!.path!;
-    const content = await this.getWorkbookContent(path);
+    const content = await this.getWorkbookExportContent(path);
 
     const result = await FileStorageEngine.writeFile(path, content, this.currentFile!.provider);
     if (!result.success) {
@@ -389,7 +394,7 @@ class FileEngineImpl {
     ]);
     if (!path) return false;
 
-    const content = await this.getWorkbookContent(path);
+    const content = await this.getWorkbookExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
       this.emit('file:error', result.error);
@@ -416,7 +421,7 @@ class FileEngineImpl {
     const defaultName = `Copy_of_${this.currentFile?.name || 'Workbook_1.xlsx'}`;
     const path = await FileStorageEngine.showSaveDialog(defaultName);
     if (!path) return false;
-    const content = await this.getWorkbookContent(path);
+    const content = await this.getWorkbookExportContent(path);
     await FileStorageEngine.writeFile(path, content, 'local');
     return true;
   }
@@ -464,7 +469,7 @@ class FileEngineImpl {
     
     if (!path) return false;
     
-    const content = await this.getWorkbookContent(path);
+    const content = await this.getWorkbookExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
       this.emit('file:error', result.error);
@@ -481,20 +486,18 @@ class FileEngineImpl {
 
   async saveVersion(label?: string, comment?: string): Promise<void> {
     if (!this.currentFile) return;
-    const content = await this.getWorkbookContent(this.currentFile.path || 'recovery.json');
-    const serialized = typeof content === 'string' ? content : JSON.stringify(content);
-    const version = FileRecoveryEngine.createVersion(this.currentFile.WorkbookId, serialized, label, comment);
+    const content = this.getWorkbookContent(this.currentFile.path || 'recovery.json');
+    const version = FileRecoveryEngine.createVersion(this.currentFile.WorkbookId, content, label, comment);
     this.emit('version:created', version);
   }
 
   private async autoSave() {
     if (!this.currentFile || !this.currentFile.isModified) return;
-    const content = await this.getWorkbookContent('recovery.json');
-    const serialized = typeof content === 'string' ? content : JSON.stringify(content);
+    const content = this.getWorkbookContent('recovery.json');
     FileRecoveryEngine.saveRecoveryPoint(
       this.currentFile.WorkbookId,
       this.currentFile.name,
-      serialized,
+      content,
       'autosave'
     );
     this.emit('autosave:triggered', this.currentFile);
@@ -532,7 +535,7 @@ class FileEngineImpl {
     );
     if (!path) return false;
 
-    const content = await this.getWorkbookContent(path);
+    const content = await this.getWorkbookExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (result.success) this.emit('file:exported', { path, format });
     return result.success;
@@ -772,16 +775,24 @@ class FileEngineImpl {
 
   // ── Helpers ──────────────────────────────────────────────────────────
 
-  async getWorkbookContent(targetPath?: string): Promise<any> {
+  getWorkbookContent(targetPath?: string): string {
     const target = targetPath || this.currentFile?.path || '';
     if (this._dataProvider) {
-      return await this._dataProvider(target);
+      return this._dataProvider(target);
     }
     const legacy = EditorAPI.getLegacy();
     if (legacy?.getFullWorkbookText) {
       return legacy.getFullWorkbookText();
     }
     return legacy?.getSelectedText?.() ?? '';
+  }
+
+  async getWorkbookExportContent(targetPath?: string): Promise<any> {
+    const target = targetPath || this.currentFile?.path || '';
+    if (target.toLowerCase().endsWith('.xlsx') && this._binaryExporter) {
+      return await this._binaryExporter(target);
+    }
+    return this.getWorkbookContent(target);
   }
 
   getPagesData(): { doc: any, layout: any, pages: any[] } | null {

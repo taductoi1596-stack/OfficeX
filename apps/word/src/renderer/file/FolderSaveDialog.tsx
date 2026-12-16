@@ -9,10 +9,10 @@ export interface FolderOption {
 }
 
 export const PRESET_FOLDERS: FolderOption[] = [
-  { id: 'desktop', icon: '🖥️', label: 'Desktop', desc: 'Màn hình chính', path: 'C:\\Users\\taduc\\Desktop' },
-  { id: 'documents', icon: '📄', label: 'Documents', desc: 'Thư mục Tài liệu', path: 'C:\\Users\\taduc\\Documents' },
-  { id: 'downloads', icon: '📥', label: 'Downloads', desc: 'Thư mục Tải về', path: 'C:\\Users\\taduc\\Downloads' },
-  { id: 'officex', icon: '💼', label: 'OfficeX Docs', desc: 'Thư mục tài liệu OfficeX', path: 'C:\\Users\\taduc\\Documents\\OfficeX' },
+  { id: 'desktop', icon: '🖥️', label: 'Desktop', desc: 'Màn hình chính', path: 'Desktop' },
+  { id: 'documents', icon: '📄', label: 'Documents', desc: 'Thư mục Tài liệu', path: 'Documents' },
+  { id: 'downloads', icon: '📥', label: 'Downloads', desc: 'Thư mục Tải về', path: 'Downloads' },
+  { id: 'officex', icon: '💼', label: 'OfficeX Docs', desc: 'Thư mục tài liệu OfficeX', path: 'Documents\\OfficeX' },
 ];
 
 interface FolderSaveDialogProps {
@@ -31,28 +31,49 @@ export const FolderSaveDialog: React.FC<FolderSaveDialogProps> = ({
   title = 'Chọn Thư Mục Lưu Tài Liệu',
   subtitle = 'Tài liệu chưa được đặt tên hoặc chọn vị trí lưu. Hãy chọn thư mục lưu trữ:',
   initialFileName = 'Document 1.docx',
-  initialFolder = 'C:\\Users\\taduc\\Desktop',
+  initialFolder = '',
   onSave,
   onDismiss,
   onCancel,
 }) => {
-  const [selectedFolder, setSelectedFolder] = useState<string>(initialFolder);
+  const [folders, setFolders] = useState<FolderOption[]>(PRESET_FOLDERS);
+  const [selectedFolder, setSelectedFolder] = useState<string>(initialFolder || PRESET_FOLDERS[0].path);
   const [fileName, setFileName] = useState<string>(initialFileName);
   const [isCustomFolder, setIsCustomFolder] = useState(false);
   const [customPath, setCustomPath] = useState('D:\\OfficeX_Docs');
+
+  useEffect(() => {
+    const ipc = (window as any).ipc || (window as any).electronAPI;
+    if (ipc && typeof ipc.invoke === 'function') {
+      ipc.invoke('app:getUserFolders').then((res: any) => {
+        if (res && res.desktop) {
+          const nextFolders: FolderOption[] = [
+            { id: 'desktop', icon: '🖥️', label: 'Desktop', desc: 'Màn hình chính', path: res.desktop },
+            { id: 'documents', icon: '📄', label: 'Documents', desc: 'Thư mục Tài liệu', path: res.documents },
+            { id: 'downloads', icon: '📥', label: 'Downloads', desc: 'Thư mục Tải về', path: res.downloads },
+            { id: 'officex', icon: '💼', label: 'OfficeX Docs', desc: 'Thư mục tài liệu OfficeX', path: res.officex },
+          ];
+          setFolders(nextFolders);
+          if (!initialFolder) setSelectedFolder(res.desktop);
+        }
+      }).catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
       setFileName(initialFileName || 'Document 1.docx');
       if (initialFolder) {
         setSelectedFolder(initialFolder);
+      } else if (folders[0]?.path) {
+        setSelectedFolder(folders[0].path);
       }
     }
-  }, [isOpen, initialFileName, initialFolder]);
+  }, [isOpen, initialFileName, initialFolder, folders]);
 
   if (!isOpen) return null;
 
-  const currentFolder = isCustomFolder ? (customPath.trim() || 'C:\\Users\\taduc\\Desktop') : selectedFolder;
+  const currentFolder = isCustomFolder ? (customPath.trim() || folders[0]?.path || 'Desktop') : selectedFolder;
   const cleanName = fileName.trim() || 'Document 1';
   const finalFileName = cleanName.includes('.') ? cleanName : `${cleanName}.docx`;
   const fullPath = `${currentFolder.replace(/[\\/]+$/, '')}\\${finalFileName}`;
@@ -163,7 +184,7 @@ export const FolderSaveDialog: React.FC<FolderSaveDialogProps> = ({
               📂 Chọn thư mục lưu:
             </label>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
-              {PRESET_FOLDERS.map((f) => {
+              {folders.map((f) => {
                 const isSelected = !isCustomFolder && selectedFolder === f.path;
                 return (
                   <button

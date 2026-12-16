@@ -919,6 +919,21 @@ lifecycle.bootstrap(async () => {
           }
         });
 
+        registerBoth('app:getUserFolders', async () => {
+          try {
+            const elApp = require('electron').app;
+            const docs = elApp.getPath('documents');
+            return {
+              desktop: elApp.getPath('desktop'),
+              documents: docs,
+              downloads: elApp.getPath('downloads'),
+              officex: path.join(docs, 'OfficeX'),
+            };
+          } catch {
+            return null;
+          }
+        });
+
         // IPCRouter registrations
         ipcRouter.register('dialog:showSaveDialog', async (opts: any) => {
           const win = BrowserWindow.getFocusedWindow();

@@ -96,7 +96,7 @@ export function InsertRibbon() {
               { 
                 id: 'header', 
                 label: <div className="text-[12px] font-semibold text-[#B95B14] pb-1 mb-1 cursor-default">Chèn Hình ảnh Từ</div>, 
-                onClick: (e) => { e.stopPropagation(); } 
+                onClick: (e?: any) => { e?.stopPropagation?.(); } 
               },
               { 
                 id: 'from_pc', 

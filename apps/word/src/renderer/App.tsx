@@ -528,7 +528,7 @@ function WordEditor() {
     return new Promise((resolve) => {
       const cur = FileEngine.getCurrentFile();
       const currentPath = cur?.path;
-      let folderPart = 'C:\\Users\\taduc\\Desktop';
+      let folderPart = '';
       if (currentPath && (currentPath.includes('\\') || currentPath.includes('/'))) {
         const sep = currentPath.includes('/') ? '/' : '\\';
         folderPart = currentPath.substring(0, currentPath.lastIndexOf(sep));

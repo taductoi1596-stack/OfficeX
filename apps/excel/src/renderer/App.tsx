@@ -193,7 +193,7 @@ const ExcelApp = () => {
   const [sheetsVersion, setSheetsVersion] = useState(0);
 
   useEffect(() => {
-    FileEngine.setDataProvider(async (targetPath?: string) => {
+    FileEngine.setDataProvider((targetPath?: string) => {
       const p = targetPath || FileEngine.getCurrentFile()?.path || '';
       const lower = p.toLowerCase();
       const currentSheet = workbook.sheets.find(sheet => sheet.id === activeSheetId) || workbook.sheets[0];
@@ -203,11 +203,12 @@ const ExcelApp = () => {
       if (lower.endsWith('.tsv') && currentSheet) {
         return CsvParser.stringifyWorksheet(currentSheet, '\t');
       }
-      if (lower.endsWith('.xlsx')) {
-        const base64 = await XlsxExporter.exportToBase64(workbook);
-        return { isBinary: true, base64, fileType: 'xlsx' };
-      }
       return workbook.serialize();
+    });
+
+    FileEngine.setBinaryExporter(async () => {
+      const base64 = await XlsxExporter.exportToBase64(workbook);
+      return { isBinary: true, base64, fileType: 'xlsx' };
     });
 
     FileEngine.setOnLoad(async (content: any) => {
@@ -2750,7 +2751,7 @@ const ExcelApp = () => {
                       rangeCache.set(appliesTo, result);
                       return result;
                     },
-                    evalFormula: (f, row, col) => calcEngine.evaluateFormula(f, row, col)
+                    evalFormula: (f) => parser.evaluate(f, (ref) => engineRef.current.getCellValue(activeSheet, ref))
                   };
 
                   return Array.from({ length: rowCount }).map((_, rIndex) => {
@@ -3102,16 +3103,17 @@ const ExcelApp = () => {
             initialMessage={aiInitialMessage}
             getSheetContext={() => {
               const sheet = activeSheetRef.current;
-              if (!sheet || !sheet.cells) return 'Bảng tính trống.';
+              const cellsMap = sheet?.getCellsMap();
+              if (!sheet || !cellsMap || cellsMap.size === 0) return 'Bảng tính trống.';
               
-              // Extract a simplified context of the current data range (first 10 rows, first 5 cols max)
+              // Extract a simplified context of the current data range (rows 1..10, cols 1..5)
               let context = `Tên bảng: ${sheet.name}\n`;
-              let dataRows = [];
-              for (let r = 0; r < 10; r++) {
-                let rowData = [];
-                for (let c = 0; c < 5; c++) {
-                  const cell = sheet.getCell(r, c);
-                  rowData.push(cell.value || cell.formula || '');
+              const dataRows = [];
+              for (let r = 1; r <= 10; r++) {
+                const rowData = [];
+                for (let c = 1; c <= 5; c++) {
+                  const cell = cellsMap.get(`${r},${c}`);
+                  rowData.push(cell?.value ?? cell?.formula ?? '');
                 }
                 if (rowData.some(v => v !== '')) {
                   dataRows.push(rowData.join(' | '));
