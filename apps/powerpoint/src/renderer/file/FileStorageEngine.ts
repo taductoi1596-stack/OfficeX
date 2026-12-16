@@ -43,6 +43,7 @@ class FileStorageEngineImpl {
   private autoSaveIntervalMs = 30000; // 30 seconds
   private autoSaveTimer: ReturnType<typeof setInterval> | null = null;
   private autoSaveCallback: (() => void) | null = null;
+  private _cachedDesktopPath: string | null = null;
 
   constructor() {
     this.cloudStatuses.set('local', { provider: 'local', connected: true });
@@ -50,18 +51,22 @@ class FileStorageEngineImpl {
     this.cloudStatuses.set('google_drive', { provider: 'google_drive', connected: false });
     this.cloudStatuses.set('dropbox', { provider: 'dropbox', connected: false });
     this.cloudStatuses.set('network', { provider: 'network', connected: false });
+  }
 
-    // Desktop test file ready in Recent List for quick opening
-    const desktopTestFile: StorageFile = {
-      id: 'recent_desktop_test',
-      name: 'KiemTra_ToiTa_2026.pptx',
-      path: 'C:\\Users\\taduc\\Desktop\\KiemTra_ToiTa_2026.pptx',
-      provider: 'local',
-      size: 512,
-      created: new Date(),
-      modified: new Date(),
-    };
-    this.recentFiles.unshift(desktopTestFile);
+  private async getDesktopPath(): Promise<string> {
+    if (this._cachedDesktopPath !== null) return this._cachedDesktopPath;
+    const ipc = (window as any).ipc || (window as any).electronAPI;
+    if (ipc && typeof ipc.invoke === 'function') {
+      try {
+        const res = await ipc.invoke('app:getDesktopPath');
+        if (typeof res === 'string' && res.trim()) {
+          this._cachedDesktopPath = res.trim();
+          return this._cachedDesktopPath;
+        }
+      } catch {}
+    }
+    this._cachedDesktopPath = '';
+    return '';
   }
 
   // ── File I/O ───────────────────────────────────────────────────────
@@ -101,7 +106,10 @@ class FileStorageEngineImpl {
   async writeFile(path: string, content: string, provider: StorageProvider = 'local'): Promise<StorageResult> {
     try {
       if (provider === 'local') {
-        const fullPath = (path.includes('\\') || path.includes('/')) ? path : `C:\\Users\\taduc\\Desktop\\${path}`;
+        const desktop = await this.getDesktopPath();
+        const fullPath = (path.includes('\\') || path.includes('/'))
+          ? path
+          : (desktop ? `${desktop}\\${path}` : path);
 
         // Cache in memory and localStorage for instant opening
         this._browserFileCache.set(fullPath, { file: new File([content], fullPath), text: content });
@@ -124,11 +132,13 @@ class FileStorageEngineImpl {
   }
 
   async showOpenDialog(filters?: Array<{ name: string; extensions: string[] }>): Promise<string | null> {
-    const desktopPath = 'C:\\Users\\taduc\\Desktop';
+    const desktopPath = await this.getDesktopPath();
     const ipc = (window as any).ipc || (window as any).electronAPI;
     if (ipc && typeof ipc.invoke === 'function') {
       try {
-        const result = await ipc.invoke('dialog:showOpenDialog', { defaultPath: desktopPath, filters, properties: ['openFile'] });
+        const opts: any = { filters, properties: ['openFile'] };
+        if (desktopPath) opts.defaultPath = desktopPath;
+        const result = await ipc.invoke('dialog:showOpenDialog', opts);
         if (result?.filePaths?.[0]) return result.filePaths[0];
         if (result?.canceled) return null;
       } catch {}
@@ -139,15 +149,14 @@ class FileStorageEngineImpl {
         const [handle] = await (window as any).showOpenFilePicker({
           types: [{
             description: 'PPT Presentations',
-            accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.pptx', '.doc', '.pdf', '.txt'] }
+            accept: { 'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx', '.ppt', '.pdf', '.txt'] }
           }]
         });
         if (handle && handle.name) {
           const file = await handle.getFile();
           const text = await file.text();
-          const fullPath = `C:\\Users\\taduc\\Desktop\\${handle.name}`;
-          this._browserFileCache.set(fullPath, { file, text });
-          return fullPath;
+          this._browserFileCache.set(handle.name, { file, text });
+          return handle.name;
         }
       } catch (err: any) {
         if (err.name === 'AbortError') return null;
@@ -179,12 +188,13 @@ class FileStorageEngineImpl {
 
   async showSaveDialog(defaultName?: string, filters?: Array<{ name: string; extensions: string[] }>): Promise<string | null> {
     const defaultFileName = defaultName || 'Presentation_1.pptx';
-    const desktopPath = `C:\\Users\\taduc\\Desktop\\${defaultFileName}`;
+    const desktop = await this.getDesktopPath();
+    const defaultPath = desktop ? `${desktop}\\${defaultFileName}` : defaultFileName;
 
     const ipc = (window as any).ipc || (window as any).electronAPI;
     if (ipc && typeof ipc.invoke === 'function') {
       try {
-        const result = await ipc.invoke('dialog:showSaveDialog', { defaultPath: desktopPath, filters });
+        const result = await ipc.invoke('dialog:showSaveDialog', { defaultPath, filters });
         if (result?.filePath) return result.filePath;
         if (result?.canceled) return null;
       } catch {}
@@ -196,11 +206,11 @@ class FileStorageEngineImpl {
           suggestedName: defaultFileName,
           types: [{
             description: 'PPT Presentation (*.pptx)',
-            accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.pptx'] }
+            accept: { 'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx'] }
           }]
         });
         if (handle && handle.name) {
-          return `C:\\Users\\taduc\\Desktop\\${handle.name}`;
+          return handle.name;
         }
       } catch (err: any) {
         if (err.name === 'AbortError') return null;
@@ -208,13 +218,13 @@ class FileStorageEngineImpl {
     }
 
     // Interactive prompt fallback allowing custom path and file renaming
-    const chosen = window.prompt('📁 Save As — Choose folder path and file name:', desktopPath);
+    const chosen = window.prompt('Save As — Choose folder path and file name:', defaultPath);
     if (!chosen || !chosen.trim()) return null;
     return chosen.trim();
   }
 
   async revealInExplorer(path: string): Promise<void> {
-    const ipc = (window as any).ipc;
+    const ipc = (window as any).ipc || (window as any).electronAPI;
     if (ipc) await ipc.invoke('shell:showItemInFolder', path);
   }
 

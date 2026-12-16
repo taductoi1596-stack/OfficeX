@@ -111,13 +111,19 @@ export interface AppInstallStatus {
 
 export class WindowsAppInstallerService {
   private workspaceRoot: string;
+  private writableRoot: string;
   private binDir: string;
   private downloadsDir: string;
 
   constructor(workspaceRoot?: string) {
     this.workspaceRoot = workspaceRoot || process.cwd();
-    this.binDir = path.join(this.workspaceRoot, 'bin');
-    this.downloadsDir = path.join(this.workspaceRoot, 'downloads');
+    const isProgramFiles = /Program Files/i.test(this.workspaceRoot);
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    this.writableRoot = isProgramFiles
+      ? path.join(localAppData, 'WorkplaceSuite')
+      : this.workspaceRoot;
+    this.binDir = path.join(this.writableRoot, 'bin');
+    this.downloadsDir = path.join(this.writableRoot, 'downloads');
     this.ensureDirectories();
   }
 
@@ -286,7 +292,11 @@ if "%~1"=="" (
     // VBS script for silent windowless launch from shortcuts
     const vbsContent = `Set WshShell = CreateObject("WScript.Shell")
 WshShell.CurrentDirectory = "${this.workspaceRoot.replace(/\\/g, '\\\\')}"
-WshShell.Run """${cmdPath.replace(/\\/g, '\\\\')}"" " & WScript.Arguments(0), 0, False
+If WScript.Arguments.Count > 0 Then
+  WshShell.Run """${cmdPath.replace(/\\/g, '\\\\')}"" """ & WScript.Arguments(0) & """", 0, False
+Else
+  WshShell.Run """${cmdPath.replace(/\\/g, '\\\\')}""", 0, False
+End If
 `;
     fs.writeFileSync(vbsPath, vbsContent, 'utf-8');
 
@@ -297,7 +307,7 @@ WshShell.Run """${cmdPath.replace(/\\/g, '\\\\')}"" " & WScript.Arguments(0), 0,
    * Create uninstaller script for an app
    */
   public createUninstallScript(appDef: WorkplaceAppDefinition): string {
-    const scriptsDir = path.join(this.workspaceRoot, 'scripts');
+    const scriptsDir = path.join(this.writableRoot, 'scripts');
     if (!fs.existsSync(scriptsDir)) fs.mkdirSync(scriptsDir, { recursive: true });
 
     const uninstallerBatPath = path.join(scriptsDir, `uninstall-${appDef.id}.cmd`);
