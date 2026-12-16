@@ -495,8 +495,8 @@ function applyCell(
 
     const font = fonts[xf.fontIdx];
     if (font) {
-      if (font.bold) cell.format.bold = true;
-      if (font.italic) cell.format.italic = true;
+      if (font.bold) cell.format.fontWeight = 'bold';
+      if (font.italic) cell.format.fontStyle = 'italic';
       if (font.sizePt) cell.format.fontSize = font.sizePt;
       if (font.name) cell.format.fontFamily = font.name;
     }
@@ -504,18 +504,18 @@ function applyCell(
 
   // Header / Title auto-enhancement for feedback forms and banners
   if (typeof value === 'string') {
-    const norm = value.replace(/\s+/g, ' ').trim().toLowerCase();
-    if (norm.includes('feedback form') || norm.includes('status report')) {
+    const compact = value.replace(/\s+/g, '').trim().toLowerCase();
+    if (compact.includes('feedbackform') || compact.includes('statusreport')) {
       cell.format = cell.format || {};
-      cell.format.bold = true;
+      cell.format.fontWeight = 'bold';
       cell.format.fontSize = Math.max(cell.format.fontSize || 0, 14);
       if (!cell.format.backgroundColor) {
         cell.format.backgroundColor = '#1E3A8A'; // Navy banner
         cell.format.color = '#FFFFFF';
       }
-    } else if (norm.includes('student details') || norm.includes('eproject details')) {
+    } else if (compact.includes('studentdetails') || compact.includes('eprojectdetails') || compact.includes('eprojectsdetails')) {
       cell.format = cell.format || {};
-      cell.format.bold = true;
+      cell.format.fontWeight = 'bold';
       if (!cell.format.backgroundColor) {
         cell.format.backgroundColor = '#E2E8F0';
       }

@@ -19,6 +19,7 @@ import {
   SUPPORTED_LANGUAGES,
   TranslateResult
 } from './TranslateEngine';
+import { getColName } from '@officex/spreadsheet-core';
 
 interface AITranslatePaneProps {
   isOpen: boolean;
@@ -71,12 +72,15 @@ export function AITranslatePane({
 
   // Sync activeCellRefText when active cell changes
   useEffect(() => {
-    if (activeCellRefText) {
-      setSourceText(activeCellRefText);
+    setSourceText(activeCellRefText || '');
+    if (activeCellRefText && activeCellRefText.trim().length > 0) {
       // Auto translate when cell has text and panel is open
-      if (isOpen && activeCellRefText.trim().length > 0) {
+      if (isOpen) {
         doTranslate(activeCellRefText, sourceLang, targetLang);
       }
+    } else {
+      setTranslatedText('');
+      setDetectedLang('');
     }
   }, [activeCellRefText, activeCellCoord.row, activeCellCoord.col]);
 
@@ -159,7 +163,7 @@ export function AITranslatePane({
     }
   };
 
-  const colLetter = String.fromCharCode(64 + activeCellCoord.col);
+  const colLetter = getColName(activeCellCoord.col);
 
   if (!isOpen) return null;
 

@@ -18,6 +18,7 @@ import { CommandDispatcher } from './CommandDispatcher';
 import { CsvParser } from './file/CsvParser';
 import { XlsxParser } from './file/XlsxParser';
 import { XlsParser } from './file/XlsParser';
+import { XlsxExporter } from './file/XlsxExporter';
 import { HomeRibbon } from './ribbons/HomeRibbon';
 import { InsertRibbon } from './ribbons/InsertRibbon';
 import { FormatCellsSidebar } from './FormatCellsSidebar';
@@ -192,14 +193,19 @@ const ExcelApp = () => {
   const [sheetsVersion, setSheetsVersion] = useState(0);
 
   useEffect(() => {
-    FileEngine.setDataProvider((targetPath?: string) => {
+    FileEngine.setDataProvider(async (targetPath?: string) => {
       const p = targetPath || FileEngine.getCurrentFile()?.path || '';
+      const lower = p.toLowerCase();
       const currentSheet = workbook.sheets.find(sheet => sheet.id === activeSheetId) || workbook.sheets[0];
-      if (p.toLowerCase().endsWith('.csv') && currentSheet) {
+      if (lower.endsWith('.csv') && currentSheet) {
         return CsvParser.stringifyWorksheet(currentSheet, ',');
       }
-      if (p.toLowerCase().endsWith('.tsv') && currentSheet) {
+      if (lower.endsWith('.tsv') && currentSheet) {
         return CsvParser.stringifyWorksheet(currentSheet, '\t');
+      }
+      if (lower.endsWith('.xlsx')) {
+        const base64 = await XlsxExporter.exportToBase64(workbook);
+        return { isBinary: true, base64, fileType: 'xlsx' };
       }
       return workbook.serialize();
     });
@@ -261,6 +267,13 @@ const ExcelApp = () => {
           if (newColWidths && Object.keys(newColWidths).length > 0) {
             setColWidths(prev => ({ ...prev, ...newColWidths }));
           }
+          const loadedSheet = loadedWb.sheets.find(sh => sh.id === firstSheetId) || loadedWb.sheets[0];
+          if (loadedSheet) {
+            const cellsMap = loadedSheet.getCellsMap();
+            const entries = Array.from(cellsMap.entries()).map(([k, v]) => [k, { ...v, format: { ...v.format } }]);
+            const initSnapshot = JSON.stringify({ cells: entries, mergedCells: loadedSheet.mergedCells });
+            setHistoryState({ stack: [initSnapshot], index: 0 });
+          }
           setSheetsVersion(v => v + 1);
           setVersion(v => v + 1);
         }
@@ -274,6 +287,27 @@ const ExcelApp = () => {
   // ── File name / modified tracking (giống Excel thật) ─────────────────────
   const [workbookName, setWorkbookName] = useState('Workbook 1');
   const [isModifiedIndicator, setIsModifiedIndicator] = useState(false);
+  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
+  const isModifiedRef = useRef(false);
+  isModifiedRef.current = isModifiedIndicator;
+
+  const handleRequestClose = useCallback(() => {
+    if (isModifiedRef.current || FileEngine.getCurrentFile()?.isModified) {
+      setShowUnsavedDialog(true);
+    } else {
+      closeWindow();
+    }
+  }, []);
+
+  useEffect(() => {
+    const electronAPI = (window as any).electronAPI;
+    if (electronAPI?.onRequestClose) {
+      return electronAPI.onRequestClose(() => handleRequestClose());
+    }
+    if (ipc?.on) {
+      return ipc.on('window:request-close', () => handleRequestClose());
+    }
+  }, [handleRequestClose]);
 
   useEffect(() => {
     const unsubRename  = FileEngine.on('file:renamed', (data) => {
@@ -300,6 +334,7 @@ const ExcelApp = () => {
   const [aiInitialMessage, setAiInitialMessage] = useState<string | undefined>(undefined);
 
   const [dismissTooltip, setDismissTooltip] = useState(false);
+  const [formulaBarVisible, setFormulaBarVisible] = useState(true);
   const [promptDialog, setPromptDialog] = useState<{ title: string, defaultValue: string, onConfirm: (val: string) => void, isConfirm?: boolean } | null>(null);
   const activeSheet = useMemo(() => workbook.sheets.find(s => s.id === activeSheetId) || workbook.sheets[0], [workbook, activeSheetId, sheetsVersion]);
 
@@ -411,7 +446,7 @@ const ExcelApp = () => {
     setFormulaBarText(cell.formula || cell.value || '');
   };
 
-  const saveSnapshot = useCallback(() => {
+  const saveSnapshot = useCallback((markDirty: boolean = true) => {
     const sheet = activeSheetRef.current;
     const cellsMap = (sheet as any).cells as Map<string, any>;
     const entries = Array.from(cellsMap.entries()).map(([k, v]) => [k, { ...v, format: { ...v.format } }]);
@@ -426,9 +461,11 @@ const ExcelApp = () => {
       }
       return { stack: newStack, index: prev.index + 1 };
     });
-    // Mark workbook as modified (giống Excel: hiện dấu * trên title bar)
-    setIsModifiedIndicator(true);
-    FileEngine.markModified();
+    if (markDirty) {
+      // Mark workbook as modified (giống Excel: hiện dấu * trên title bar)
+      setIsModifiedIndicator(true);
+      FileEngine.markModified();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -474,17 +511,11 @@ const ExcelApp = () => {
 
   useEffect(() => {
     if (historyState.stack.length === 0) {
-      saveSnapshot();
+      saveSnapshot(false);
     }
   }, [historyState.stack.length, saveSnapshot]);
 
-    // ── AI Translation Handlers ────────────────────────────────────────────────
-  useEffect(() => {
-    const unsubTranslate = CommandDispatcher.subscribe('EXCEL.AI.TRANSLATE', () => {
-      setIsTranslateOpen(prev => !prev);
-    });
-    return () => unsubTranslate();
-  }, []);
+  // ── AI Translation Handlers ────────────────────────────────────────────────
 
   const handleReplaceCell = useCallback((translatedText: string) => {
     const cell = activeSheet.getCell(activeCell.row, activeCell.col);
@@ -973,6 +1004,7 @@ const ExcelApp = () => {
       { id: 'EXCEL.CELL.UNMERGE', name: 'Unmerge', handler: unmergeCells },
       { id: 'EXCEL.CELL.TOGGLE_WRAP', name: 'Wrap Text', handler: () => toggleFormat('whiteSpace', currentFormat?.whiteSpace === 'normal' ? 'nowrap' : 'normal') },
       { id: 'EXCEL.VIEW.HIDE_FORMULA_BAR', name: 'Hide Formula Bar', handler: () => setFormulaBarVisible(false) },
+      { id: 'EXCEL.AI.TRANSLATE', name: 'AI Translate', handler: () => setIsTranslateOpen(prev => !prev) },
 
       // ── Edit & Select ─────────────────────────────────────────
       {
@@ -2415,7 +2447,6 @@ const ExcelApp = () => {
             className="h-6 w-6 p-0 hover:bg-white/20"
             title="Lưu (Ctrl+S)"
             onClick={() => {
-              setIsModifiedIndicator(false);
               CommandDispatcher.dispatch('EXCEL.FILE.SAVE');
             }}
           >
@@ -2426,7 +2457,7 @@ const ExcelApp = () => {
         <div className="ml-auto flex items-center" style={{ WebkitAppRegion: 'no-drag' } as any}>
           <button className="h-8 w-10 hover:bg-white/20 flex items-center justify-center transition-colors" onClick={minimizeWindow}>—</button>
           <button className="h-8 w-10 hover:bg-white/20 flex items-center justify-center transition-colors" onClick={maximizeWindow}>□</button>
-          <button className="h-8 w-10 hover:bg-red-500 flex items-center justify-center transition-colors" onClick={closeWindow}>✕</button>
+          <button className="h-8 w-10 hover:bg-red-500 flex items-center justify-center transition-colors" onClick={handleRequestClose}>✕</button>
         </div>
       </div>
 
@@ -2473,30 +2504,34 @@ const ExcelApp = () => {
       </div>
 
       {/* Formula Bar */}
-      <div className="h-8 border-b border-border bg-card flex items-center px-2 shrink-0">
-        <div className="w-20 border border-border px-2 text-sm h-6 flex items-center bg-background">{getCellRef(activeCell.row, activeCell.col)}</div>
-        <div 
-          className="w-8 flex justify-center text-slate-700 hover:text-green-700 hover:bg-slate-100 cursor-pointer border-r border-border pr-2 mx-2 italic font-serif transition-colors"
-          onClick={() => CommandDispatcher.dispatch('EXCEL.VIEW.OPEN_INSERT_FUNCTION')}
-          title="Chèn hàm"
-        >
-          fx
+      {formulaBarVisible && (
+        <div className="h-8 border-b border-border bg-card flex items-center px-2 shrink-0">
+          <div className="w-20 border border-border px-2 text-sm h-6 flex items-center bg-background">{getCellRef(activeCell.row, activeCell.col)}</div>
+          <div 
+            className="w-8 flex justify-center text-slate-700 hover:text-green-700 hover:bg-slate-100 cursor-pointer border-r border-border pr-2 mx-2 italic font-serif transition-colors"
+            onClick={() => CommandDispatcher.dispatch('EXCEL.VIEW.OPEN_INSERT_FUNCTION')}
+            title="Chèn hàm"
+          >
+            fx
+          </div>
+          <input
+            type="text"
+            value={formulaBarText}
+            onChange={handleFormulaBarChange}
+            onFocus={() => setIsEditing(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setIsEditing(false);
+                const nextRow = Math.min(rowCount, activeCell.row + 1);
+                handleCellClickWithFont(nextRow, activeCell.col);
+              }
+            }}
+            className="flex-1 bg-background border border-border h-6 px-2 text-sm outline-none focus:border-green-500"
+          />
         </div>
-        <input
-          type="text"
-          value={formulaBarText}
-          onChange={handleFormulaBarChange}
-          onFocus={() => setIsEditing(true)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              setIsEditing(false);
-              const nextRow = Math.min(rowCount, activeCell.row + 1);
-              handleCellClickWithFont(nextRow, activeCell.col);
-            }
-          }}
-          className="flex-1 bg-background border border-border h-6 px-2 text-sm outline-none focus:border-green-500"
-        />
+      )}
+      <div>
 
         {insertTableState.show && (() => {
           const r = insertTableState.range;
@@ -2768,6 +2803,7 @@ const ExcelApp = () => {
                             if (c + colSpan - 1 === maxC) boxShadow += 'inset -2px 0 0 0 #22c55e, ';
                           }
 
+                          let formulaHighlightBg: string | undefined;
                           // Highlight formula ranges
                           if (isActive && formulaRanges.length > 0 && !(r === activeCell.row && c === activeCell.col)) {
                             for (const fr of formulaRanges) {
@@ -2776,8 +2812,7 @@ const ExcelApp = () => {
                                 if (r === fr.maxR) boxShadow += `inset 0 -2px 0 0 ${fr.color}, `;
                                 if (c === fr.minC) boxShadow += `inset 2px 0 0 0 ${fr.color}, `;
                                 if (c === fr.maxC) boxShadow += `inset -2px 0 0 0 ${fr.color}, `;
-                                // Add a slightly visible background color matching the border
-                                cellStyle.backgroundColor = `${fr.color}15`;
+                                formulaHighlightBg = `${fr.color}15`;
                                 break;
                               }
                             }
@@ -2795,7 +2830,7 @@ const ExcelApp = () => {
                             fontFamily: cell.format?.fontFamily || 'Calibri, sans-serif',
                             fontSize: cell.format?.fontSize ? `${cell.format?.fontSize}pt` : '11pt',
                             color: cfStyleResult?.fontColor || cell.format?.color || '#000000',
-                            backgroundColor: cfStyleResult?.backgroundColor || (cell.format?.backgroundColor && cell.format.backgroundColor !== 'transparent' ? cell.format.backgroundColor : undefined),
+                            backgroundColor: formulaHighlightBg || cfStyleResult?.backgroundColor || (cell.format?.backgroundColor && cell.format.backgroundColor !== 'transparent' ? cell.format.backgroundColor : undefined),
                             whiteSpace: cell.format?.whiteSpace || 'nowrap',
                             wordWrap: cell.format?.whiteSpace === 'normal' ? 'break-word' : 'normal',
                           };
@@ -3182,6 +3217,44 @@ const ExcelApp = () => {
             // TODO: Wire to ConditionalFormattingEngine instance and re-render grid
           }}
         />
+      )}
+
+      {/* Unsaved Changes Confirmation Dialog */}
+      {showUnsavedDialog && (
+        <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-md shadow-xl w-96 overflow-hidden flex flex-col">
+            <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 font-semibold text-sm text-slate-800">
+              Lưu thay đổi?
+            </div>
+            <div className="p-4 text-sm text-slate-700">
+              Bạn có muốn lưu thay đổi vào <strong>{workbookName}</strong> trước khi đóng không?
+            </div>
+            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setShowUnsavedDialog(false)}>Hủy</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setShowUnsavedDialog(false);
+                  closeWindow();
+                }}
+              >
+                Không lưu
+              </Button>
+              <Button
+                size="sm"
+                className="bg-green-600 hover:bg-green-700 text-white"
+                onClick={async () => {
+                  const saved = await FileEngine.save();
+                  setShowUnsavedDialog(false);
+                  if (saved) closeWindow();
+                }}
+              >
+                Lưu
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Custom Prompt Dialog */}
