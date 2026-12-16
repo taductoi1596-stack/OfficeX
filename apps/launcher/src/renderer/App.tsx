@@ -979,8 +979,8 @@ export const App = () => {
       {/* ── Main Content Area ────────────────────────────────────────────── */}
       <div className="flex-1 flex flex-col bg-gradient-to-br from-[#0f172a] via-[#131d35] to-[#0b1120] overflow-y-auto">
         {/* Top Header */}
-        <div className="h-14 border-b border-slate-800/80 flex items-center justify-between px-8 backdrop-blur-md sticky top-0 z-20 bg-[#0f172a]/70">
-          <div className="flex items-center gap-3 w-80">
+        <div className="min-h-[56px] py-2 border-b border-slate-800/80 flex items-center justify-between gap-4 px-6 backdrop-blur-md sticky top-0 z-20 bg-[#0f172a]/70">
+          <div className="flex items-center gap-3 flex-1 min-w-[160px] max-w-xs">
             <div className="relative w-full">
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
@@ -993,27 +993,27 @@ export const App = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Header License Pill */}
             {licenseStatus?.isLoggedIn ? (
               <>
                 <button
                   onClick={() => setShowCertificateModal(true)}
-                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500/15 to-yellow-500/15 hover:from-amber-500/25 hover:to-yellow-500/25 border border-yellow-500/40 text-yellow-300 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm shadow-amber-500/10"
+                  className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500/15 to-yellow-500/15 hover:from-amber-500/25 hover:to-yellow-500/25 border border-yellow-500/40 text-yellow-300 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm shadow-amber-500/10 whitespace-nowrap shrink-0"
                   title="Xem Giấy Chứng Nhận Bản Quyền - Tác giả Tạ Đức Tới"
                 >
-                  <Award size={14} className="text-yellow-400" />
+                  <Award size={14} className="text-yellow-400 shrink-0" />
                   <span>Giấy Phép: TẠ ĐỨC TỚI</span>
                 </button>
 
                 <div 
                   onClick={() => { setAuthTab('upgrade'); setShowAuthModal(true); }}
-                  className="cursor-pointer px-3 py-1 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-700 flex items-center gap-2 text-xs transition-all"
-                  title="Bấm để xem chi tiết hoặc gia hạn gói"
+                  className="cursor-pointer px-3 py-1.5 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-700 flex items-center gap-1.5 text-xs transition-all whitespace-nowrap shrink-0"
+                  title={`${licenseStatus.user?.planName || ''} • ${licenseStatus.timeRemaining?.formatted || ''}`}
                 >
-                  <Crown size={13} className={licenseStatus.isExpired ? 'text-red-400' : 'text-yellow-400'} />
-                  <span className="font-semibold text-slate-200">{licenseStatus.user?.planName}</span>
-                  <span className="text-slate-500">•</span>
+                  <Crown size={13} className={`shrink-0 ${licenseStatus.isExpired ? 'text-red-400' : 'text-yellow-400'}`} />
+                  <span className="font-semibold text-slate-200 hidden xl:inline">{licenseStatus.user?.planName}</span>
+                  <span className="text-slate-500 hidden xl:inline">•</span>
                   <span className={`font-mono text-[11px] font-bold ${
                     licenseStatus.isExpired ? 'text-red-400' : 'text-emerald-400'
                   }`}>
@@ -1024,26 +1024,26 @@ export const App = () => {
             ) : (
               <button
                 onClick={() => { setAuthTab('register'); setShowAuthModal(true); }}
-                className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-bold hover:from-emerald-500 hover:to-teal-500 transition-all shadow-md shadow-emerald-500/20 flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-bold hover:from-emerald-500 hover:to-teal-500 transition-all shadow-md shadow-emerald-500/20 flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
-                <Sparkles size={13} />
+                <Sparkles size={13} className="shrink-0" />
                 <span>Đăng ký Dùng thử 3 Ngày</span>
               </button>
             )}
 
             <button 
               onClick={handleOpenControlPanel}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition-all border border-slate-700 flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition-all border border-slate-700 flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <Monitor size={13} className="text-blue-400" />
+              <Monitor size={13} className="text-blue-400 shrink-0" />
               <span>Control Panel</span>
             </button>
 
             <button 
               onClick={() => handleLaunchApp('ai')}
-              className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-xs font-semibold hover:from-purple-500 hover:to-indigo-500 transition-all shadow-md shadow-purple-500/20 flex items-center gap-2"
+              className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-xs font-semibold hover:from-purple-500 hover:to-indigo-500 transition-all shadow-md shadow-purple-500/20 flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <Sparkles size={13} />
+              <Sparkles size={13} className="shrink-0" />
               <span>Copilot AI</span>
             </button>
           </div>
