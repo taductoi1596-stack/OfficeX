@@ -1,8 +1,8 @@
 ﻿{
-    "version":  "1.0.0",
-    "releasedAt":  "2026-12-16T23:21:36Z",
-    "sha256":  "6ae977f586499f75f73d034f738fe3632011ec5586c3eff535523c66644a2039",
-    "sizeBytes":  1358788,
+    "version":  "1.0.1",
+    "releasedAt":  "2026-12-16T23:38:09Z",
+    "sha256":  "cea05737b7abdc4ed3c45613e140cc0ff17ce011ed389cf424ef5261ee26c077",
+    "sizeBytes":  1361640,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Phat hanh Talos Office v1.0.0 voi logo T\u0026L va tinh nang cap nhat OTA tu xa"
+    "notes":  "Dong bo tai khoan MongoDB va cap nhat OTA truc tiep trong Cai dat Talos Office"
 }

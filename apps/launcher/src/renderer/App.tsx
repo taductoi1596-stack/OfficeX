@@ -486,6 +486,9 @@ export const App = () => {
     const statusTimer = setInterval(fetchStatus, 30000);
     // Check remote OTA update on startup
     void checkForUpdatesRemote(false);
+    const unsubLicenseChanged = (window as any).electronAPI?.license?.onChanged?.(() => {
+      void fetchLicense();
+    });
     const unsubUpdateAvail = (window as any).electronAPI?.onUpdateAvailable?.((info: any) => {
       if (info?.hasUpdate) {
         setUpdateInfo({
@@ -500,6 +503,7 @@ export const App = () => {
     return () => {
       clearInterval(liveTimer);
       clearInterval(statusTimer);
+      if (typeof unsubLicenseChanged === 'function') unsubLicenseChanged();
       if (typeof unsubUpdateAvail === 'function') unsubUpdateAvail();
     };
   }, []);

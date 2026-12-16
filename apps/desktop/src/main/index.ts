@@ -411,6 +411,14 @@ lifecycle.bootstrap(async () => {
 
         // ── License, User Auth & Subscription IPC Handlers ───────────────────
         const licenseService = new LicenseService(workspaceRoot);
+        const broadcastLicenseChanged = () => {
+          try {
+            const { BrowserWindow } = require('electron');
+            BrowserWindow.getAllWindows().forEach((win: any) => {
+              if (!win.isDestroyed()) win.webContents.send('license:changed');
+            });
+          } catch {}
+        };
 
         registerBoth('license:getStatus', async () => {
           return await licenseService.getStatus();
@@ -424,6 +432,7 @@ lifecycle.bootstrap(async () => {
           const result = await licenseService.register(payload);
           if (result.success) {
             notificationService.show('Đăng ký thành công', result.message);
+            broadcastLicenseChanged();
           }
           return result;
         });
@@ -432,6 +441,7 @@ lifecycle.bootstrap(async () => {
           const result = await licenseService.login(payload?.email, payload?.password);
           if (result.success) {
             notificationService.show('Đăng nhập thành công', result.message);
+            broadcastLicenseChanged();
           }
           return result;
         });
@@ -441,12 +451,15 @@ lifecycle.bootstrap(async () => {
           const result = await licenseService.upgradePlan(planId);
           if (result.success) {
             notificationService.show('Gia hạn thành công', result.message);
+            broadcastLicenseChanged();
           }
           return result;
         });
 
         registerBoth('license:logout', async () => {
-          return licenseService.logout();
+          const result = await licenseService.logout();
+          broadcastLicenseChanged();
+          return result;
         });
 
         // ── Admin Management IPC Handlers ────────────────────────────────────
@@ -460,6 +473,7 @@ lifecycle.bootstrap(async () => {
           const result = await licenseService.approveUser(userId, planId);
           if (result.success) {
             notificationService.show('Đã phê duyệt người dùng', result.message);
+            broadcastLicenseChanged();
           }
           return result;
         });
@@ -469,6 +483,7 @@ lifecycle.bootstrap(async () => {
           const result = await licenseService.rejectUser(userId);
           if (result.success) {
             notificationService.show('Đã từ chối', result.message);
+            broadcastLicenseChanged();
           }
           return result;
         });
@@ -478,13 +493,16 @@ lifecycle.bootstrap(async () => {
           const result = await licenseService.blockUser(userId);
           if (result.success) {
             notificationService.show('Đã khóa tài khoản', result.message);
+            broadcastLicenseChanged();
           }
           return result;
         });
 
         registerBoth('license:admin:deleteUser', async (payload: any) => {
           const userId = typeof payload === 'string' ? payload : payload?.userId;
-          return await licenseService.deleteUser(userId);
+          const result = await licenseService.deleteUser(userId);
+          if (result.success) broadcastLicenseChanged();
+          return result;
         });
 
         registerBoth('license:admin:extendUser', async (payload: any) => {
@@ -493,6 +511,7 @@ lifecycle.bootstrap(async () => {
           const result = await licenseService.extendUserExpiry(userId, days);
           if (result.success) {
             notificationService.show('Gia hạn thành công', result.message);
+            broadcastLicenseChanged();
           }
           return result;
         });

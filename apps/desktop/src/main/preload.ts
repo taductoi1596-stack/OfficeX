@@ -96,6 +96,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     checkAndEnforce: () => ipcRenderer.invoke('license:checkAndEnforce'),
     canInstall: () => ipcRenderer.invoke('license:canInstall'),
     resetInstallBlock: (userId?: string) => ipcRenderer.invoke('license:resetInstallBlock', userId ? { userId } : undefined),
+    onChanged: (callback: () => void) => {
+      const sub = () => callback();
+      ipcRenderer.on('license:changed', sub);
+      return () => ipcRenderer.removeListener('license:changed', sub);
+    },
     admin: {
       getUsers: () => ipcRenderer.invoke('license:admin:getUsers'),
       approveUser: (userId: string, planId?: string) => ipcRenderer.invoke('license:admin:approveUser', { userId, planId }),

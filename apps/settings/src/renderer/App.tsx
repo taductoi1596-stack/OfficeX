@@ -2,7 +2,7 @@ import React, { useState, useEffect, createContext, useContext, useCallback } fr
 import { 
   Settings as SettingsIcon, Palette, User, Info, Sun, Moon, Monitor, 
   Bell, Shield, Cpu, Check, ChevronRight, LogIn, LogOut, Mail, Lock, 
-  UserPlus, KeyRound, AlertCircle, RefreshCw, Sparkles, UserCheck 
+  UserPlus, KeyRound, AlertCircle, RefreshCw, Sparkles, UserCheck, ShieldCheck, Copy, Crown, Download, ArrowUpCircle 
 } from 'lucide-react';
 
 // ─── Translations ─────────────────────────────────────────────────────────────
@@ -38,9 +38,9 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     analytics: 'Usage Analytics', analytics_desc: 'Share anonymous data.',
     crash_reports: 'Crash Reports', crash_reports_desc: 'Send crash reports.',
     data_mgmt: 'Data Management', clear_data: 'Clear Local Data', export_data: 'Export My Data',
-    about_title: 'About OfficeX', about_desc: 'A modern, offline-first productivity suite.',
+    about_title: 'About Talos Office', about_desc: 'Modern, offline-first AI productivity suite.',
     software_updates: 'Software Updates', check_updates: 'Check for Updates',
-    checking: 'Checking...', up_to_date: '✓ You are on the latest version (1.0.0)',
+    checking: 'Checking...', up_to_date: '✓ You are on the latest version',
     minutes: 'minutes', copied: '✓ Copied to clipboard!',
     min: 'minute', error_fields: 'Please fill in all required fields.',
     error_password_match: 'Passwords do not match.',
@@ -78,9 +78,9 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     analytics: 'Phân tích sử dụng', analytics_desc: 'Chia sẻ dữ liệu ẩn danh.',
     crash_reports: 'Báo cáo sự cố', crash_reports_desc: 'Gửi báo cáo lỗi tự động.',
     data_mgmt: 'Quản lý dữ liệu', clear_data: 'Xóa dữ liệu cục bộ', export_data: 'Xuất dữ liệu',
-    about_title: 'Giới thiệu OfficeX', about_desc: 'Bộ phần mềm năng suất hiện đại, hoạt động offline.',
+    about_title: 'Giới thiệu Talos Office', about_desc: 'Bộ phần mềm văn phòng thông minh hiện đại, hoạt động offline và cập nhật OTA từ xa.',
     software_updates: 'Cập nhật phần mềm', check_updates: 'Kiểm tra cập nhật',
-    checking: 'Đang kiểm tra...', up_to_date: '✓ Bạn đang dùng phiên bản mới nhất (1.0.0)',
+    checking: 'Đang kiểm tra...', up_to_date: '✓ Bạn đang dùng phiên bản mới nhất',
     minutes: 'phút', copied: '✓ Đã sao chép vào clipboard!',
     min: 'phút', error_fields: 'Vui lòng nhập đầy đủ các trường thông tin.',
     error_password_match: 'Mật khẩu xác nhận không khớp!',
@@ -403,8 +403,8 @@ const SelEl = ({ value, options, onChange }: { value: string; options: { value: 
   </select>
 );
 
-const Btn = ({ children, onClick, variant = 'primary', disabled = false, loading = false, className = '' }:
-  { children: React.ReactNode; onClick?: () => void; variant?: 'primary' | 'outline' | 'danger' | 'ghost'; disabled?: boolean; loading?: boolean; className?: string }) => {
+const Btn = ({ children, onClick, type = 'button', variant = 'primary', disabled = false, loading = false, className = '' }:
+  { children: React.ReactNode; onClick?: () => void; type?: 'button' | 'submit'; variant?: 'primary' | 'outline' | 'danger' | 'ghost'; disabled?: boolean; loading?: boolean; className?: string }) => {
   const cls = { 
     primary: 'bg-blue-500 hover:bg-blue-600 text-white shadow-sm hover:shadow', 
     outline: 'border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100', 
@@ -412,7 +412,7 @@ const Btn = ({ children, onClick, variant = 'primary', disabled = false, loading
     ghost: 'hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300' 
   }[variant];
   return (
-    <button onClick={onClick} disabled={disabled || loading}
+    <button type={type} onClick={onClick} disabled={disabled || loading}
       className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${cls} ${(disabled || loading) ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}>
       {loading && <span className="animate-spin rounded-full h-3 w-3 border-b-2 border-current" />}
       {children}
@@ -618,102 +618,150 @@ const AppearancePanel = () => {
   );
 };
 
-// ─── Account Panel (With Complete Login, Register, Forgot Password) ───────────
-interface RegisteredUser {
+// ─── Account Panel (Synced with Desktop LicenseService / MongoDB via IPC) ────
+interface LicenseUser {
   id: string;
-  name: string;
   email: string;
-  password?: string;
-  avatar?: string;
+  fullName: string;
+  role: 'admin' | 'user';
+  status: 'pending' | 'approved' | 'rejected' | 'blocked';
+  planId: 'trial_3d' | '1m' | '3m' | '6m' | '1y';
+  planName: string;
   registeredAt: number;
+  registeredAtFormatted?: string;
+  expiresAt: number;
+  expiresAtFormatted?: string;
+  licenseKey?: string;
+  issuedBy?: string;
+}
+
+interface LicenseStatus {
+  isLoggedIn: boolean;
+  user: LicenseUser | null;
+  isAdmin: boolean;
+  isPendingApproval: boolean;
+  canAccessApps: boolean;
+  isExpired: boolean;
+  isTrial: boolean;
+  timeRemaining?: {
+    formatted: string;
+  };
+  deviceInfo?: {
+    hostname: string;
+    primaryIp: string;
+    deviceId: string;
+  };
 }
 
 const AccountPanel = () => {
   const { t } = useI18n();
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot'>('login');
-  
+
   // Form fields
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  
+  const [planId, setPlanId] = useState<'trial_3d' | '1m' | '3m' | '6m' | '1y'>('trial_3d');
+
   const [loading, setLoading] = useState(false);
+  const [statusLoading, setStatusLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  
-  // Current logged in user
-  const [loggedIn, setLoggedIn] = useState(() => !!localStorage.getItem('officex.user'));
-  const [user, setUser] = useState<RegisteredUser | null>(() => {
-    try { return JSON.parse(localStorage.getItem('officex.user') || 'null'); } catch { return null; }
-  });
+  const [copiedKey, setCopiedKey] = useState(false);
 
-  // Get list of registered users from storage
-  const getRegisteredUsers = (): RegisteredUser[] => {
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
+
+  const fetchAccountStatus = useCallback(async () => {
+    const licenseApi = (window as any).electronAPI?.license;
     try {
-      return JSON.parse(localStorage.getItem('officex.registered_users') || '[]');
-    } catch {
-      return [];
+      const status = licenseApi?.getStatus
+        ? await licenseApi.getStatus()
+        : await invoke('license:getStatus');
+      if (status && typeof status === 'object') {
+        setLicenseStatus(status);
+      }
+    } catch (err) {
+      console.warn('Could not fetch account license status:', err);
+    } finally {
+      setStatusLoading(false);
     }
-  };
+  }, []);
 
-  // Save registered users list
-  const saveRegisteredUsers = (users: RegisteredUser[]) => {
-    localStorage.setItem('officex.registered_users', JSON.stringify(users));
-  };
+  useEffect(() => {
+    localStorage.removeItem('officex.user');
+    void fetchAccountStatus();
+
+    const licenseApi = (window as any).electronAPI?.license;
+    const ipc = (window as any).ipc;
+    const unsubChanged = typeof licenseApi?.onChanged === 'function'
+      ? licenseApi.onChanged(() => { void fetchAccountStatus(); })
+      : typeof ipc?.on === 'function'
+        ? ipc.on('license:changed', () => { void fetchAccountStatus(); })
+        : undefined;
+
+    const handleFocus = () => { void fetchAccountStatus(); };
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      if (typeof unsubChanged === 'function') unsubChanged();
+    };
+  }, [fetchAccountStatus]);
 
   // ── Handle Registration ────────────────────────────────────────────────────
   const handleRegister = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    setError(''); setSuccess('');
+    setError('');
+    setSuccess('');
 
     if (!name.trim() || !email.trim() || !password) {
       setError(t('error_fields'));
       return;
     }
-
+    if (password.length < 6) {
+      setError('Mật khẩu phải có ít nhất 6 ký tự.');
+      return;
+    }
     if (password !== confirmPassword) {
       setError(t('error_password_match'));
       return;
     }
 
     setLoading(true);
-    await new Promise(r => setTimeout(r, 600));
+    try {
+      const licenseApi = (window as any).electronAPI?.license;
+      const payload = {
+        fullName: name.trim(),
+        email: email.trim().toLowerCase(),
+        password,
+        planId,
+      };
+      const res = licenseApi?.register
+        ? await licenseApi.register(payload)
+        : await invoke('license:register', payload);
 
-    const users = getRegisteredUsers();
-    const existing = users.find(u => u.email.toLowerCase() === email.toLowerCase().trim());
-    if (existing) {
-      setError(t('error_user_exists'));
+      if (!res?.success) {
+        setError(res?.message || 'Đăng ký thất bại.');
+      } else {
+        setSuccess(res.message || t('success_registered'));
+        setPassword('');
+        setConfirmPassword('');
+        setAuthMode('login');
+        await fetchAccountStatus();
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Không thể kết nối dịch vụ tài khoản.');
+    } finally {
       setLoading(false);
-      return;
     }
-
-    const newUser: RegisteredUser = {
-      id: 'usr_' + Math.random().toString(36).substr(2, 9),
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      password,
-      avatar: name.trim().charAt(0).toUpperCase() || 'U',
-      registeredAt: Date.now()
-    };
-
-    users.push(newUser);
-    saveRegisteredUsers(users);
-
-    // Auto login
-    const sessionUser = { ...newUser };
-    delete sessionUser.password;
-    localStorage.setItem('officex.user', JSON.stringify(sessionUser));
-    setUser(sessionUser);
-    setLoggedIn(true);
-    setSuccess(t('success_registered'));
-    setLoading(false);
   };
 
   // ── Handle Login ───────────────────────────────────────────────────────────
   const handleLogin = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    setError(''); setSuccess('');
+    setError('');
+    setSuccess('');
 
     if (!email.trim() || !password) {
       setError(t('error_fields'));
@@ -721,116 +769,200 @@ const AccountPanel = () => {
     }
 
     setLoading(true);
-    await new Promise(r => setTimeout(r, 500));
+    try {
+      const licenseApi = (window as any).electronAPI?.license;
+      const payload = {
+        email: email.trim().toLowerCase(),
+        password,
+      };
+      const res = licenseApi?.login
+        ? await licenseApi.login(payload)
+        : await invoke('license:login', payload);
 
-    const users = getRegisteredUsers();
-    const found = users.find(u => u.email.toLowerCase() === email.toLowerCase().trim());
-
-    if (found) {
-      if (found.password && found.password !== password) {
-        setError(t('error_invalid_login'));
-        setLoading(false);
-        return;
+      if (!res?.success) {
+        setError(res?.message || t('error_invalid_login'));
+      } else {
+        setSuccess(res.message || '');
+        setPassword('');
+        await fetchAccountStatus();
       }
-      const sessionUser = { ...found };
-      delete sessionUser.password;
-      localStorage.setItem('officex.user', JSON.stringify(sessionUser));
-      setUser(sessionUser);
-      setLoggedIn(true);
+    } catch (err: any) {
+      setError(err?.message || 'Không thể kết nối dịch vụ tài khoản.');
+    } finally {
       setLoading(false);
-      return;
     }
-
-    // Default fallback demo login
-    const demoUser: RegisteredUser = {
-      id: 'demo_' + Math.random().toString(36).substr(2, 9),
-      name: email.split('@')[0] || 'User',
-      email: email.trim().toLowerCase(),
-      avatar: (email.charAt(0) || 'U').toUpperCase(),
-      registeredAt: Date.now()
-    };
-    users.push({ ...demoUser, password });
-    saveRegisteredUsers(users);
-
-    localStorage.setItem('officex.user', JSON.stringify(demoUser));
-    setUser(demoUser);
-    setLoggedIn(true);
-    setLoading(false);
   };
 
   // ── Handle Reset Password ──────────────────────────────────────────────────
   const handleForgot = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    setError('');
+    setSuccess('');
     if (!email.trim()) {
       setError(t('error_fields'));
       return;
     }
-    setLoading(true);
-    await new Promise(r => setTimeout(r, 600));
-    setSuccess('✓ Hướng dẫn đặt lại mật khẩu đã được gửi đến: ' + email);
-    setLoading(false);
+    setSuccess(`Vui lòng liên hệ Quản trị viên để đặt lại mật khẩu cho tài khoản: ${email.trim()}`);
   };
 
   // ── Handle Logout ──────────────────────────────────────────────────────────
-  const handleLogout = () => {
-    localStorage.removeItem('officex.user');
-    setUser(null);
-    setLoggedIn(false);
-    setEmail('');
-    setPassword('');
-    setConfirmPassword('');
-    setName('');
-    setError('');
-    setSuccess('');
-    setAuthMode('login');
+  const handleLogout = async () => {
+    setLoading(true);
+    try {
+      const licenseApi = (window as any).electronAPI?.license;
+      if (licenseApi?.logout) {
+        await licenseApi.logout();
+      } else {
+        await invoke('license:logout');
+      }
+      localStorage.removeItem('officex.user');
+      setEmail('');
+      setPassword('');
+      setConfirmPassword('');
+      setName('');
+      setError('');
+      setSuccess('');
+      setAuthMode('login');
+      await fetchAccountStatus();
+    } finally {
+      setLoading(false);
+    }
   };
+
+  const handleCopyLicenseKey = async (key: string) => {
+    const a = getAPI();
+    if (typeof a?.copyToClipboard === 'function') {
+      await a.copyToClipboard(key);
+    } else {
+      await invoke('copy-clipboard', key);
+    }
+    try {
+      await navigator.clipboard.writeText(key);
+    } catch {}
+    setCopiedKey(true);
+    setTimeout(() => setCopiedKey(false), 2000);
+  };
+
+  const user = licenseStatus?.user || null;
+  const loggedIn = Boolean(licenseStatus?.isLoggedIn && user);
+
+  const statusBadge = (() => {
+    if (!licenseStatus || !user) return null;
+    if (licenseStatus.isPendingApproval) {
+      return {
+        label: 'Chờ Admin duyệt',
+        cls: 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300',
+      };
+    }
+    if (user.status === 'blocked') {
+      return {
+        label: 'Đã bị khóa',
+        cls: 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300',
+      };
+    }
+    if (licenseStatus.isExpired && !licenseStatus.isAdmin) {
+      return {
+        label: 'Đã hết hạn',
+        cls: 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300',
+      };
+    }
+    return {
+      label: 'Đã xác thực',
+      cls: 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300',
+    };
+  })();
 
   return (
     <div className="space-y-6">
-      <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('account')}</h2>
-      
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('account')}</h2>
+        <Btn variant="ghost" onClick={() => void fetchAccountStatus()} disabled={statusLoading}>
+          <RefreshCw size={14} className={statusLoading ? 'animate-spin' : ''} />
+          <span>Làm mới</span>
+        </Btn>
+      </div>
+
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden shadow-sm">
-        {loggedIn && user ? (
+        {statusLoading ? (
+          <div className="p-10 flex items-center justify-center gap-3 text-sm text-gray-500 dark:text-gray-400">
+            <RefreshCw size={18} className="animate-spin text-blue-500" />
+            <span>Đang đồng bộ thông tin tài khoản...</span>
+          </div>
+        ) : loggedIn && user ? (
           /* ── User Profile View ── */
           <div className="p-8">
             <div className="flex flex-col md:flex-row items-center gap-6 pb-8 border-b border-gray-200 dark:border-gray-700">
               <div className="w-24 h-24 rounded-2xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white text-4xl font-bold shadow-lg ring-4 ring-blue-500/20">
-                {user.avatar || user.name?.charAt(0) || 'U'}
+                {(user.fullName || user.email || 'U').trim().charAt(0).toUpperCase()}
               </div>
               <div className="text-center md:text-left flex-1">
-                <div className="flex items-center justify-center md:justify-start gap-2">
-                  <h3 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{user.name}</h3>
-                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 flex items-center gap-1">
-                    <UserCheck size={12} /> Đã xác thực
-                  </span>
+                <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
+                  <h3 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{user.fullName}</h3>
+                  {licenseStatus?.isAdmin && (
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                      <Crown size={12} /> Admin VIP
+                    </span>
+                  )}
+                  {statusBadge && (
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold flex items-center gap-1 ${statusBadge.cls}`}>
+                      <UserCheck size={12} /> {statusBadge.label}
+                    </span>
+                  )}
                 </div>
                 <p className="text-gray-500 dark:text-gray-400 mt-1">{user.email}</p>
                 <p className="text-xs text-gray-400 dark:text-gray-500 mt-2">
-                  Thành viên OfficeX từ: {new Date(user.registeredAt || Date.now()).toLocaleDateString('vi-VN')}
+                  Thành viên từ: {user.registeredAtFormatted || new Date(user.registeredAt || Date.now()).toLocaleDateString('vi-VN')}
                 </p>
               </div>
               <div className="flex flex-col gap-2 w-full md:w-auto">
-                <Btn variant="danger" onClick={handleLogout}>
+                <Btn variant="danger" onClick={handleLogout} loading={loading} disabled={loading}>
                   <LogOut size={15} /> {t('logout')}
                 </Btn>
               </div>
             </div>
 
-            {/* Account Quick Stats */}
+            {/* Real License & Subscription Info */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-6">
               <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200/60 dark:border-gray-700/60 text-center">
-                <div className="text-xs text-gray-500 dark:text-gray-400 uppercase font-semibold">Tài liệu đã lưu</div>
-                <div className="text-2xl font-bold text-blue-500 mt-1">12</div>
-              </div>
-              <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200/60 dark:border-gray-700/60 text-center">
-                <div className="text-xs text-gray-500 dark:text-gray-400 uppercase font-semibold">Đồng bộ Cloud</div>
-                <div className="text-2xl font-bold text-green-500 mt-1">Bật</div>
-              </div>
-              <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200/60 dark:border-gray-700/60 text-center">
                 <div className="text-xs text-gray-500 dark:text-gray-400 uppercase font-semibold">Gói bản quyền</div>
-                <div className="text-2xl font-bold text-purple-500 mt-1">OfficeX Pro</div>
+                <div className="text-lg font-bold text-purple-500 mt-1">
+                  {licenseStatus?.isAdmin ? 'Admin VIP Vĩnh Viễn' : (user.planName || user.planId)}
+                </div>
+              </div>
+              <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200/60 dark:border-gray-700/60 text-center">
+                <div className="text-xs text-gray-500 dark:text-gray-400 uppercase font-semibold">Thời hạn</div>
+                <div className="text-lg font-bold text-green-500 mt-1">
+                  {licenseStatus?.timeRemaining?.formatted || user.expiresAtFormatted || '—'}
+                </div>
+              </div>
+              <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200/60 dark:border-gray-700/60 text-center">
+                <div className="text-xs text-gray-500 dark:text-gray-400 uppercase font-semibold">Đơn vị cấp</div>
+                <div className="text-lg font-bold text-blue-500 mt-1">{user.issuedBy || 'Talos Office'}</div>
               </div>
             </div>
+
+            {user.licenseKey && (
+              <div className="mt-4 p-3.5 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200/60 dark:border-gray-700/60 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs text-gray-500 dark:text-gray-400 font-semibold uppercase flex items-center gap-1.5">
+                    <ShieldCheck size={13} className="text-blue-500" />
+                    <span>Mã bản quyền</span>
+                  </div>
+                  <div className="font-mono text-xs text-gray-700 dark:text-gray-200 truncate mt-0.5">{user.licenseKey}</div>
+                </div>
+                <Btn variant="outline" onClick={() => void handleCopyLicenseKey(user.licenseKey!)}>
+                  {copiedKey ? <><Check size={13} /> Đã sao chép</> : <><Copy size={13} /> Sao chép</>}
+                </Btn>
+              </div>
+            )}
+
+            {licenseStatus?.deviceInfo && (
+              <div className="mt-3 text-xs text-gray-400 dark:text-gray-500 flex flex-wrap gap-x-4 gap-y-1">
+                <span>Thiết bị: {licenseStatus.deviceInfo.hostname}</span>
+                <span>ID: {licenseStatus.deviceInfo.deviceId}</span>
+                <span>IP: {licenseStatus.deviceInfo.primaryIp}</span>
+              </div>
+            )}
           </div>
         ) : (
           /* ── Login / Register / Forgot Password View ── */
@@ -940,7 +1072,22 @@ const AccountPanel = () => {
                   </div>
                 </div>
 
-                <Btn onClick={handleRegister} loading={loading} disabled={loading} className="w-full justify-center py-3 mt-2 text-base font-semibold shadow-md">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wider mb-1.5">Gói đăng ký</label>
+                  <select
+                    value={planId}
+                    onChange={e => setPlanId(e.target.value as any)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                  >
+                    <option value="trial_3d">Dùng thử 3 Ngày (Miễn phí)</option>
+                    <option value="1m">Gói 1 Tháng (99.000đ)</option>
+                    <option value="3m">Gói 3 Tháng (279.000đ)</option>
+                    <option value="6m">Gói 6 Tháng (530.000đ)</option>
+                    <option value="1y">Gói VIP 1 Năm (890.000đ)</option>
+                  </select>
+                </div>
+
+                <Btn type="submit" loading={loading} disabled={loading} className="w-full justify-center py-3 mt-2 text-base font-semibold shadow-md">
                   <UserPlus size={16} /> {t('register')}
                 </Btn>
 
@@ -993,7 +1140,7 @@ const AccountPanel = () => {
                   </div>
                 </div>
 
-                <Btn onClick={handleLogin} loading={loading} disabled={loading} className="w-full justify-center py-3 mt-2 text-base font-semibold shadow-md">
+                <Btn type="submit" loading={loading} disabled={loading} className="w-full justify-center py-3 mt-2 text-base font-semibold shadow-md">
                   <LogIn size={16} /> {t('login')}
                 </Btn>
 
@@ -1023,7 +1170,7 @@ const AccountPanel = () => {
                   </div>
                 </div>
 
-                <Btn onClick={handleForgot} loading={loading} disabled={loading} className="w-full justify-center py-2.5">
+                <Btn type="submit" loading={loading} disabled={loading} className="w-full justify-center py-2.5">
                   <KeyRound size={16} /> {t('reset_password')}
                 </Btn>
 
@@ -1085,35 +1232,181 @@ const PrivacyPanel = () => {
 };
 
 // ─── About Panel ──────────────────────────────────────────────────────────────
-const AboutPanel = () => {
+interface UpdateStatusInfo {
+  currentVersion: string;
+  latestVersion?: string;
+  hasUpdate: boolean;
+  notes?: string;
+  error?: string;
+}
+
+const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) => void }) => {
   const { t } = useI18n();
   const [checking, setChecking] = useState(false);
-  const [updateStatus, setUpdateStatus] = useState('');
-  const checkUpdates = async () => { setChecking(true); setUpdateStatus(''); await new Promise(r => setTimeout(r, 1500)); setChecking(false); setUpdateStatus(t('up_to_date')); };
+  const [updating, setUpdating] = useState(false);
+  const [checkedOnce, setCheckedOnce] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateStatusInfo>({
+    currentVersion: '1.0.0',
+    hasUpdate: false,
+  });
+  const [progressText, setProgressText] = useState('');
+
+  const checkUpdates = useCallback(async (manual = false) => {
+    const api = (window as any).electronAPI;
+    setChecking(true);
+    if (manual) setProgressText('');
+    try {
+      const res = api?.getUpdateStatus
+        ? await api.getUpdateStatus()
+        : await invoke('update:getStatus');
+      if (res && typeof res === 'object') {
+        const currentVersion = res.currentVersion || '1.0.0';
+        setUpdateInfo({
+          currentVersion,
+          latestVersion: res.latestVersion,
+          hasUpdate: Boolean(res.hasUpdate),
+          notes: res.notes,
+          error: res.error,
+        });
+        onVersionChange?.(currentVersion);
+        setCheckedOnce(true);
+      } else if (manual) {
+        setUpdateInfo((prev) => ({ ...prev, error: 'Không kết nối được dịch vụ cập nhật OTA.' }));
+        setCheckedOnce(true);
+      }
+    } catch (err: any) {
+      if (manual) {
+        setUpdateInfo((prev) => ({ ...prev, error: err?.message || 'Lỗi kiểm tra cập nhật.' }));
+        setCheckedOnce(true);
+      }
+    } finally {
+      setChecking(false);
+    }
+  }, [onVersionChange]);
+
+  useEffect(() => {
+    void checkUpdates(false);
+    const api = (window as any).electronAPI;
+    const unsubAvail = api?.onUpdateAvailable?.((info: any) => {
+      if (!info) return;
+      const currentVersion = info.currentVersion || '1.0.0';
+      setUpdateInfo({
+        currentVersion,
+        latestVersion: info.latestVersion,
+        hasUpdate: Boolean(info.hasUpdate),
+        notes: info.notes,
+        error: info.error,
+      });
+      onVersionChange?.(currentVersion);
+      setCheckedOnce(true);
+    });
+    const unsubProgress = api?.onUpdateProgress?.((data: any) => {
+      if (!data) return;
+      if (data.status === 'downloading') {
+        setUpdating(true);
+        setProgressText(`Đang tải bản cập nhật${data.percent ? ` (${data.percent}%)` : '...'}`);
+      } else if (data.status === 'downloaded' || data.status === 'installed') {
+        setUpdating(false);
+        setProgressText('✓ Đã cài xong bản cập nhật mới! Đang áp dụng...');
+        void checkUpdates(false);
+      } else if (data.status === 'error') {
+        setUpdating(false);
+        setUpdateInfo((prev) => ({ ...prev, error: data.message || 'Cập nhật thất bại.' }));
+        setProgressText('');
+      }
+    });
+    return () => {
+      if (typeof unsubAvail === 'function') unsubAvail();
+      if (typeof unsubProgress === 'function') unsubProgress();
+    };
+  }, [checkUpdates, onVersionChange]);
+
+  const startUpdate = async () => {
+    const api = (window as any).electronAPI;
+    setUpdating(true);
+    setProgressText('Đang khởi chạy trình cập nhật Talos Office...');
+    try {
+      if (api?.checkForUpdates) {
+        await api.checkForUpdates();
+      } else {
+        await invoke('check-update');
+      }
+    } catch (err: any) {
+      setUpdating(false);
+      setUpdateInfo((prev) => ({ ...prev, error: err?.message || 'Không thể khởi chạy trình cập nhật.' }));
+      setProgressText('');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('about_title')}</h2>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 space-y-4">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white text-2xl font-bold shadow-lg">WP</div>
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white text-xl font-extrabold shadow-lg">T&amp;L</div>
           <div>
-            <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100">Workplace Suite</h3>
-            <p className="text-gray-500 dark:text-gray-400 text-sm">{t('version')}</p>
+            <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100">Talos Office</h3>
+            <p className="text-gray-500 dark:text-gray-400 text-sm">Phiên bản v{updateInfo.currentVersion} • T&amp;L Ecosystem</p>
           </div>
         </div>
         <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed">{t('about_desc')}</p>
         <div className="grid grid-cols-2 gap-3 text-sm">
-          {[['Electron', '28.x'], ['React', '18.x'], ['TypeScript', '5.x'], ['Vite', '5.x']].map(([n, v]) => (
+          {[['Electron', '30.x'], ['React', '18.x'], ['TypeScript', '5.x'], ['Vite', '5.x']].map(([n, v]) => (
             <div key={n} className="flex justify-between px-3 py-2 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
               <span className="text-gray-500 dark:text-gray-400">{n}</span>
               <span className="font-mono text-xs text-gray-700 dark:text-gray-300">{v}</span>
             </div>
           ))}
         </div>
-        <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
-          <h4 className="font-medium text-gray-700 dark:text-gray-300 mb-3">{t('software_updates')}</h4>
-          {updateStatus && <p className="text-sm text-green-600 dark:text-green-400 mb-3">{updateStatus}</p>}
-          <Btn onClick={checkUpdates} loading={checking} variant="outline">{checking ? t('checking') : t('check_updates')}</Btn>
+        <div className="pt-4 border-t border-gray-200 dark:border-gray-700 space-y-3">
+          <div className="flex items-center justify-between">
+            <h4 className="font-medium text-gray-700 dark:text-gray-300">{t('software_updates')}</h4>
+            {updateInfo.hasUpdate && (
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 flex items-center gap-1">
+                <ArrowUpCircle size={12} /> Có bản mới v{updateInfo.latestVersion}
+              </span>
+            )}
+          </div>
+
+          {updateInfo.hasUpdate ? (
+            <div className="p-4 rounded-xl bg-blue-50 dark:bg-blue-900/25 border border-blue-200 dark:border-blue-800 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-blue-800 dark:text-blue-200">
+                    Phiên bản mới v{updateInfo.latestVersion} đã sẵn sàng
+                  </p>
+                  {updateInfo.notes && (
+                    <p className="text-xs text-blue-700/80 dark:text-blue-300/80 mt-1">{updateInfo.notes}</p>
+                  )}
+                </div>
+              </div>
+              {progressText && (
+                <p className="text-xs font-medium text-blue-700 dark:text-blue-300">{progressText}</p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Btn onClick={() => void startUpdate()} loading={updating} disabled={updating} variant="primary">
+                  <Download size={15} /> {updating ? 'Đang cập nhật...' : `Cập nhật lên v${updateInfo.latestVersion}`}
+                </Btn>
+                <Btn onClick={() => void checkUpdates(true)} loading={checking} disabled={checking || updating} variant="outline">
+                  <RefreshCw size={14} /> {checking ? t('checking') : t('check_updates')}
+                </Btn>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {updateInfo.error ? (
+                <p className="text-sm text-amber-600 dark:text-amber-400">⚠ {updateInfo.error}</p>
+              ) : checkedOnce ? (
+                <p className="text-sm text-green-600 dark:text-green-400">
+                  {t('up_to_date')} (v{updateInfo.currentVersion})
+                </p>
+              ) : null}
+              {progressText && <p className="text-xs text-blue-600 dark:text-blue-400">{progressText}</p>}
+              <Btn onClick={() => void checkUpdates(true)} loading={checking} variant="outline">
+                <RefreshCw size={14} /> {checking ? t('checking') : t('check_updates')}
+              </Btn>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -1126,6 +1419,25 @@ type Tab = 'general' | 'appearance' | 'account' | 'notifications' | 'privacy' | 
 const AppInner = () => {
   const { t } = useI18n();
   const [active, setActive] = useState<Tab>('general');
+  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [hasUpdateBadge, setHasUpdateBadge] = useState(false);
+
+  useEffect(() => {
+    const api = (window as any).electronAPI;
+    const syncVer = async () => {
+      try {
+        const res = api?.getUpdateStatus ? await api.getUpdateStatus() : await invoke('update:getStatus');
+        if (res?.currentVersion) setAppVersion(res.currentVersion);
+        if (typeof res?.hasUpdate === 'boolean') setHasUpdateBadge(res.hasUpdate);
+      } catch {}
+    };
+    void syncVer();
+    const unsub = api?.onUpdateAvailable?.((info: any) => {
+      if (info?.currentVersion) setAppVersion(info.currentVersion);
+      if (typeof info?.hasUpdate === 'boolean') setHasUpdateBadge(info.hasUpdate);
+    });
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
 
   const tabs: { id: Tab; labelKey: string; icon: React.ReactNode }[] = [
     { id: 'general', labelKey: 'general', icon: <SettingsIcon size={18} /> },
@@ -1142,7 +1454,7 @@ const AppInner = () => {
     account: <AccountPanel />, 
     notifications: <NotificationsPanel />,
     privacy: <PrivacyPanel />, 
-    about: <AboutPanel />,
+    about: <AboutPanel onVersionChange={setAppVersion} />,
   };
 
   return (
@@ -1157,11 +1469,14 @@ const AppInner = () => {
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${active === tab.id ? 'bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/60 hover:text-gray-900 dark:hover:text-gray-100'}`}>
               <span>{tab.icon}</span>
               <span className="flex-1 text-left">{t(tab.labelKey)}</span>
+              {tab.id === 'about' && hasUpdateBadge && (
+                <span className="w-2 h-2 rounded-full bg-blue-500" title="Có bản cập nhật mới" />
+              )}
               {active === tab.id && <ChevronRight size={14} className="text-blue-400" />}
             </button>
           ))}
         </nav>
-        <div className="p-4 text-xs text-center text-gray-400 dark:text-gray-600">Workplace Suite v1.0.0</div>
+        <div className="p-4 text-xs text-center text-gray-400 dark:text-gray-600">Talos Office v{appVersion}</div>
       </aside>
       <main className="flex-1 overflow-y-auto p-8">
         <div className="max-w-2xl mx-auto">{panels[active]}</div>
