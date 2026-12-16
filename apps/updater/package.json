@@ -4,7 +4,7 @@
     "main":  "dist/main/index.js",
     "scripts":  {
                     "dev":  "vite --port 5184",
-                    "build":  "vite build \u0026\u0026 tsc --project tsconfig.main.json",
+                    "build":  "vite build",
                     "lint":  "eslint src/",
                     "typecheck":  "tsc --noEmit"
                 },
