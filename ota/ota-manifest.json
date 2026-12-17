@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.7",
-    "releasedAt":  "2026-12-17T14:40:05Z",
-    "sha256":  "d7854848d64282694171dc33274786530c9dcc0ff2a5aacfe0e2089d606a391b",
-    "sizeBytes":  1378454,
+    "version":  "1.0.8",
+    "releasedAt":  "2026-12-17T14:52:14Z",
+    "sha256":  "7738f294a2317dc31e0bd5dee1d4f1555035f51be7e360a09d6b5c66645065b6",
+    "sizeBytes":  1378585,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Cau hinh Model AI trong Admin (Mau 01), test ket noi AI ra ngoai mang xanh/do, dong bo MongoDB \u0026 proxy cho 4 app"
+    "notes":  "Sua loi tu xoa o nhap URL Domain AI trong tab Admin"
 }

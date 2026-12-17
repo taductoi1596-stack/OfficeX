@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Button, Card } from '@officex/ui';
 import { 
   IconWord, IconExcel, IconPowerpoint, IconSettings, IconFileText, 
@@ -333,6 +333,17 @@ export const App = () => {
   const [aiTesting, setAiTesting] = useState(false);
   const [aiChatTesting, setAiChatTesting] = useState(false);
   const [aiSaving, setAiSaving] = useState(false);
+  const aiConfigInitializedRef = useRef<boolean>(false);
+  const aiConfigDirtyRef = useRef<boolean>(false);
+
+  const updateAiConfig = (
+    updater:
+      | typeof aiConfig
+      | ((prev: typeof aiConfig) => typeof aiConfig)
+  ) => {
+    aiConfigDirtyRef.current = true;
+    setAiConfig(updater);
+  };
   const [aiTestResult, setAiTestResult] = useState<{
     tested: boolean;
     reachable: boolean;
@@ -439,7 +450,8 @@ export const App = () => {
     }
   };
 
-  const fetchAiConfig = async () => {
+  const fetchAiConfig = async (force = false) => {
+    if (!force && aiConfigDirtyRef.current) return;
     const api = (window as any).electronAPI;
     const ipc = getIPC();
     try {
@@ -449,6 +461,9 @@ export const App = () => {
         ? await ipc.invoke('ai:getConfig')
         : null;
       if (cfg && typeof cfg === 'object') {
+        if (!force && aiConfigDirtyRef.current) return;
+        aiConfigInitializedRef.current = true;
+        if (force) aiConfigDirtyRef.current = false;
         setAiConfig({
           publicOllamaUrl: cfg.publicOllamaUrl || '',
           fallbackOllamaUrl: cfg.fallbackOllamaUrl || 'http://127.0.0.1:11434',
@@ -554,6 +569,8 @@ export const App = () => {
         ? await ipc.invoke('ai:saveConfig', aiConfig)
         : null;
       if (res?.success) {
+        aiConfigDirtyRef.current = false;
+        aiConfigInitializedRef.current = true;
         showToast('Đã lưu cấu hình AI!', res.message || 'Đã đồng bộ cho toàn bộ ứng dụng.', 'success');
       } else {
         showToast('Không thể lưu cấu hình AI', res?.message || 'Có lỗi xảy ra', 'error');
@@ -590,7 +607,10 @@ export const App = () => {
           setLicenseStatus(res);
           if (res.isAdmin) {
             fetchAdminUsers();
-            void fetchAiConfig();
+            if (!aiConfigInitializedRef.current) {
+              aiConfigInitializedRef.current = true;
+              void fetchAiConfig();
+            }
           }
           // If expired, trigger auto-uninstall check
           if (res.isExpired && res.isLoggedIn && !res.isAdmin) {
@@ -1879,7 +1899,12 @@ export const App = () => {
                 <span>Người dùng &amp; Phê duyệt ({adminUsers.length})</span>
               </button>
               <button
-                onClick={() => { setAdminSubTab('ai'); void fetchAiConfig(); }}
+                onClick={() => {
+                  setAdminSubTab('ai');
+                  if (!aiConfigDirtyRef.current) {
+                    void fetchAiConfig();
+                  }
+                }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
                   adminSubTab === 'ai'
                     ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md'
@@ -1935,8 +1960,8 @@ export const App = () => {
                         type="text"
                         placeholder="https://ai.ten-mien-cua-ban.com"
                         value={aiConfig.publicOllamaUrl}
-                        onChange={(e) => setAiConfig({ ...aiConfig, publicOllamaUrl: e.target.value })}
-                        className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
+                        onChange={(e) => updateAiConfig((prev) => ({ ...prev, publicOllamaUrl: e.target.value }))}
+                        className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border text-xs text-white placeholder-slate-500 select-text focus:outline-none focus:ring-2 ${
                           aiTestResult && !aiTestResult.externalReachable
                             ? 'border-red-500/60 focus:ring-red-500/40'
                             : 'border-slate-700 focus:ring-cyan-500/40'
@@ -1952,8 +1977,8 @@ export const App = () => {
                         type="password"
                         placeholder="Để trống nếu Tunnel không khóa token"
                         value={aiConfig.accessToken}
-                        onChange={(e) => setAiConfig({ ...aiConfig, accessToken: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
+                        onChange={(e) => updateAiConfig((prev) => ({ ...prev, accessToken: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-xs text-white placeholder-slate-500 select-text focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
                       />
                     </div>
 
@@ -1987,8 +2012,8 @@ export const App = () => {
                       <input
                         type="text"
                         value={aiConfig.fallbackOllamaUrl}
-                        onChange={(e) => setAiConfig({ ...aiConfig, fallbackOllamaUrl: e.target.value })}
-                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700/70 text-[11px] text-slate-300 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                        onChange={(e) => updateAiConfig((prev) => ({ ...prev, fallbackOllamaUrl: e.target.value }))}
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700/70 text-[11px] text-slate-300 select-text focus:outline-none focus:ring-1 focus:ring-cyan-500"
                       />
                     </div>
                     <div>
@@ -1999,7 +2024,7 @@ export const App = () => {
                         {aiConfig.availableModels.slice(0, 6).map((m) => (
                           <button
                             key={m}
-                            onClick={() => setAiConfig((prev) => ({
+                            onClick={() => updateAiConfig((prev) => ({
                               ...prev,
                               models: { word: m, excel: m, ai: m, powerpoint: m },
                             }))}
@@ -2083,7 +2108,7 @@ export const App = () => {
                           <div className="col-span-9">
                             <select
                               value={currentModel}
-                              onChange={(e) => setAiConfig((prev) => ({
+                              onChange={(e) => updateAiConfig((prev) => ({
                                 ...prev,
                                 models: { ...prev.models, [id]: e.target.value },
                               }))}
@@ -2101,7 +2126,7 @@ export const App = () => {
                               min="0"
                               max="1"
                               value={aiConfig.temperatures[id]}
-                              onChange={(e) => setAiConfig((prev) => ({
+                              onChange={(e) => updateAiConfig((prev) => ({
                                 ...prev,
                                 temperatures: { ...prev.temperatures, [id]: Number(e.target.value) },
                               }))}
