@@ -1954,11 +1954,11 @@ export const App = () => {
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                     <div className="md:col-span-5">
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                        Public Ollama Domain (Cloudflare / HTTPS)
+                        Public AI Domain (Ollama hoặc OpenAI /v1)
                       </label>
                       <input
                         type="text"
-                        placeholder="https://ai.ten-mien-cua-ban.com"
+                        placeholder="https://downloadtainguyen.com/v1"
                         value={aiConfig.publicOllamaUrl}
                         onChange={(e) => updateAiConfig((prev) => ({ ...prev, publicOllamaUrl: e.target.value }))}
                         className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border text-xs text-white placeholder-slate-500 select-text focus:outline-none focus:ring-2 ${
@@ -1971,11 +1971,11 @@ export const App = () => {
 
                     <div className="md:col-span-4">
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                        Access Token (Bearer - tùy chọn)
+                        Access Token / API Key (talos_... · Bearer)
                       </label>
                       <input
                         type="password"
-                        placeholder="Để trống nếu Tunnel không khóa token"
+                        placeholder="Dán API Key (vd: talos_...) nếu dùng /v1"
                         value={aiConfig.accessToken}
                         onChange={(e) => updateAiConfig((prev) => ({ ...prev, accessToken: e.target.value }))}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-xs text-white placeholder-slate-500 select-text focus:outline-none focus:ring-2 focus:ring-cyan-500/40"

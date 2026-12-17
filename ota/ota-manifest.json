@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.8",
-    "releasedAt":  "2026-12-17T14:52:14Z",
-    "sha256":  "7738f294a2317dc31e0bd5dee1d4f1555035f51be7e360a09d6b5c66645065b6",
-    "sizeBytes":  1378585,
+    "version":  "1.0.9",
+    "releasedAt":  "2026-12-17T16:57:48Z",
+    "sha256":  "e3da774baf325dd7b02233a585ad92ce5fce41c2b8c53ef038eba51c0c876e7d",
+    "sizeBytes":  1378593,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Sua loi tu xoa o nhap URL Domain AI trong tab Admin"
+    "notes":  "Ho tro Gateway OpenAI /v1 + Access Token talos_... va sua nhan dien IPv6 Cloudflare"
 }
