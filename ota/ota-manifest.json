@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.5",
-    "releasedAt":  "2026-12-17T00:12:42Z",
-    "sha256":  "6a8a9fd40a24f58e884b72c6a2c3f4323f190a3f705464b7f60d7afc9e008ff6",
-    "sizeBytes":  1373021,
+    "version":  "1.0.6",
+    "releasedAt":  "2026-12-17T00:25:46Z",
+    "sha256":  "887e0241b9435b9d7cd6349fdd593cafc16acea738f744a3610d205100e3fbd1",
+    "sizeBytes":  1373479,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Ghi nhan tai lieu mo gan day tu Explorer, Launcher va trong ung dung"
+    "notes":  "Hien thi Live Preview that cho danh sach trang chieu (Thumbnail Sidebar \u0026 Slide Sorter) trong Talos PowerPoint"
 }

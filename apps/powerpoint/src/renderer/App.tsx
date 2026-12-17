@@ -74,6 +74,115 @@ const maximizeWindow = () => {
   return ipc?.invoke('window-maximize');
 };
 
+interface SlideLivePreviewProps {
+  slide: Slide;
+  dim: { width: number; height: number; ratio: string };
+  renderShapeGraphic: (shape: Shape) => React.ReactNode;
+  fixedWidth?: number;
+  className?: string;
+}
+
+const SlideLivePreview: React.FC<SlideLivePreviewProps> = ({
+  slide,
+  dim,
+  renderShapeGraphic,
+  fixedWidth,
+  className = '',
+}) => {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number>(fixedWidth || 144);
+
+  useEffect(() => {
+    if (fixedWidth) {
+      setMeasuredWidth(fixedWidth);
+      return;
+    }
+    const el = hostRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      if (el.clientWidth > 0) setMeasuredWidth(el.clientWidth);
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fixedWidth]);
+
+  const width = fixedWidth || measuredWidth;
+  const scale = width / dim.width;
+
+  return (
+    <div
+      ref={hostRef}
+      className={`relative overflow-hidden select-none pointer-events-none ${className}`}
+      style={{
+        aspectRatio: dim.ratio,
+        background: slide.background || '#ffffff',
+        contain: 'layout style paint',
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: `${dim.width}px`,
+          height: `${dim.height}px`,
+          transform: `scale(${scale})`,
+          transformOrigin: 'top left',
+          background: slide.background || '#ffffff',
+          pointerEvents: 'none',
+        }}
+      >
+        {slide.shapes.map((shape) => (
+          <div
+            key={shape.id}
+            style={{
+              position: 'absolute',
+              left: `${shape.x}px`,
+              top: `${shape.y}px`,
+              width: `${shape.width}px`,
+              height: `${shape.height}px`,
+              zIndex: shape.format.zIndex || 1,
+            }}
+          >
+            {shape.type === 'video' ? (
+              <div className="absolute inset-0 bg-slate-900 rounded-xl flex items-center justify-center text-white text-2xl">
+                🎬
+              </div>
+            ) : shape.type === 'audio' ? (
+              <div className="absolute inset-0 bg-indigo-50 rounded-xl border border-indigo-400 flex items-center justify-center text-indigo-700 text-xl">
+                🔊
+              </div>
+            ) : (
+              renderShapeGraphic(shape)
+            )}
+            {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.content && (
+              <div
+                className="absolute inset-0 p-2 flex flex-col justify-center overflow-hidden whitespace-pre-wrap break-words"
+                style={{
+                  fontFamily: shape.format.fontFamily || 'Inter',
+                  fontSize: `${shape.format.fontSize || 18}px`,
+                  fontWeight: shape.format.bold ? 'bold' : 'normal',
+                  fontStyle: shape.format.italic ? 'italic' : 'normal',
+                  textDecoration: shape.format.underline ? 'underline' : shape.format.strikethrough ? 'line-through' : 'none',
+                  color: shape.format.color || '#0f172a',
+                  backgroundColor: shape.format.highlightColor || 'transparent',
+                  textAlign: shape.format.textAlign || 'left',
+                  lineHeight: shape.format.lineHeight || 1.25,
+                }}
+              >
+                {shape.content}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const PPTApp = () => {
   const [activeTab, setActiveTab] = useState('home');
   const [version, setVersion] = useState(0);
@@ -3141,34 +3250,14 @@ export const PPTApp = () => {
                   )}
                 </div>
 
-                {/* Mini Slide Preview */}
-                <div 
-                  className={`w-36 rounded relative overflow-hidden shadow-sm transition-all ${isActive ? 'ring-2 ring-orange-500 shadow-md' : 'border border-border'}`}
-                  style={{ 
-                    aspectRatio: (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).ratio,
-                    background: slide.background 
-                  }}
-                >
-                  {/* Miniature Shapes */}
-                  {slide.shapes.map(s => {
-                    const dim = SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen;
-                    return (
-                      <div
-                        key={s.id}
-                        style={{
-                          position: 'absolute',
-                          left: `${(s.x / dim.width) * 100}%`,
-                          top: `${(s.y / dim.height) * 100}%`,
-                          width: `${(s.width / dim.width) * 100}%`,
-                          height: `${(s.height / dim.height) * 100}%`,
-                          backgroundColor: s.format.fillColor && s.format.fillColor !== 'transparent' ? s.format.fillColor : (s.format.isTitle ? '#ea580c' : '#94a3b8'),
-                          borderRadius: s.type === 'circle' ? '50%' : '1px',
-                          opacity: 0.8,
-                        }}
-                      />
-                    );
-                  })}
-                </div>
+                {/* Mini Slide Live Preview */}
+                <SlideLivePreview
+                  slide={slide}
+                  dim={SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen}
+                  renderShapeGraphic={renderShapeGraphic}
+                  fixedWidth={144}
+                  className={`w-36 rounded shadow-sm transition-all ${isActive ? 'ring-2 ring-orange-500 shadow-md' : 'border border-border'}`}
+                />
               </div>
             );
           })}
@@ -3196,31 +3285,12 @@ export const PPTApp = () => {
                     <span>Trang {idx + 1}</span>
                     {slide.isHidden && <span className="text-[10px] text-red-500 font-bold">🙈 Đã ẩn</span>}
                   </div>
-                  <div 
-                    className="w-full rounded relative overflow-hidden border border-border"
-                    style={{ 
-                      aspectRatio: (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).ratio,
-                      background: slide.background 
-                    }}
-                  >
-                    {slide.shapes.map(s => {
-                      const dim = SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen;
-                      return (
-                        <div
-                          key={s.id}
-                          style={{
-                            position: 'absolute',
-                            left: `${(s.x / dim.width) * 100}%`,
-                            top: `${(s.y / dim.height) * 100}%`,
-                            width: `${(s.width / dim.width) * 100}%`,
-                            height: `${(s.height / dim.height) * 100}%`,
-                            backgroundColor: s.format.fillColor && s.format.fillColor !== 'transparent' ? s.format.fillColor : (s.format.isTitle ? '#ea580c' : '#94a3b8'),
-                            borderRadius: s.type === 'circle' ? '50%' : '1px',
-                          }}
-                        />
-                      );
-                    })}
-                  </div>
+                  <SlideLivePreview
+                    slide={slide}
+                    dim={SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen}
+                    renderShapeGraphic={renderShapeGraphic}
+                    className="w-full rounded border border-border"
+                  />
                 </div>
               ))}
             </div>
