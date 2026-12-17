@@ -213,18 +213,15 @@ export const TableEngine = {
     return { doc: { ...doc, paras: resultParas }, caret: { paraIdx: newCaretIdx, charOffset: 0 } };
   },
 
-  deleteTable(doc: DocModel, caret: Caret): { doc: DocModel; caret: Caret } | null {
-    const para = doc.paras[caret.paraIdx];
-    if (!para || !para.fmt?.tableId) return null;
+  deleteTable(doc: DocModel, caret: Caret, tableId?: string): { doc: DocModel; caret: Caret } | null {
+    const targetTableId = tableId ?? doc.paras[caret.paraIdx]?.fmt?.tableId;
+    if (!targetTableId) return null;
 
-    const { tableId } = para.fmt;
-    
     // Find the first paragraph before the table, or the first after the table to place the caret
-    let newCaretParaIdx = 0;
-    const tableFirstIdx = doc.paras.findIndex(p => p.fmt?.tableId === tableId);
-    if (tableFirstIdx > 0) newCaretParaIdx = tableFirstIdx - 1;
+    const tableFirstIdx = doc.paras.findIndex(p => p.fmt?.tableId === targetTableId);
+    if (tableFirstIdx === -1) return null;
 
-    const resultParas = doc.paras.filter(p => p.fmt?.tableId !== tableId);
+    const resultParas = doc.paras.filter(p => p.fmt?.tableId !== targetTableId);
 
     // If doc becomes empty, ensure at least one para
     if (resultParas.length === 0) {
@@ -233,8 +230,9 @@ export const TableEngine = {
         runs: [{ id: crypto.randomUUID(), text: '', fmt: {} }],
         fmt: { spaceAfter: 0, spaceBefore: 0, align: 'left' }
       });
-      newCaretParaIdx = 0;
     }
+
+    const newCaretParaIdx = Math.max(0, Math.min(tableFirstIdx > 0 ? tableFirstIdx - 1 : 0, resultParas.length - 1));
 
     return {
       doc: { ...doc, paras: resultParas },
@@ -320,15 +318,14 @@ export const TableEngine = {
     return { doc: { ...doc, paras: resultParas }, caret };
   },
 
-  selectTable(doc: DocModel, caret: Caret): SelRange | null {
-    const para = doc.paras[caret.paraIdx];
-    if (!para || !para.fmt?.tableId) return null;
-    const { tableId } = para.fmt;
+  selectTable(doc: DocModel, caret: Caret, tableId?: string): SelRange | null {
+    const targetTableId = tableId ?? doc.paras[caret.paraIdx]?.fmt?.tableId;
+    if (!targetTableId) return null;
 
     let firstIdx = -1;
     let lastIdx = -1;
     for (let i = 0; i < doc.paras.length; i++) {
-      if (doc.paras[i].fmt?.tableId === tableId) {
+      if (doc.paras[i].fmt?.tableId === targetTableId) {
         if (firstIdx === -1) firstIdx = i;
         lastIdx = i;
       }

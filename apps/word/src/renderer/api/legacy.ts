@@ -114,7 +114,7 @@ export interface IEditorAPI {
   insertColumn(position: 'left' | 'right'): void;
   deleteRow(): void;
   deleteColumn(): void;
-  deleteTable(): void;
+  deleteTable(tableId?: string): void;
   setTableOption?(option: Record<string, boolean>): void;
   setTableStyle?(styleId: string): void;
   setTableShading?(color: string): void;

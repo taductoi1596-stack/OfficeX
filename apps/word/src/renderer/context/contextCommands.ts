@@ -53,14 +53,22 @@ export class ContextCommandRegistry {
 
       // TABLE
       cmd('WORD.CONTEXT.TABLE', 'Table Menu', () => ContextEngine.Open('Table')),
-      cmd('WORD.CONTEXT.TABLE.INSERTROW', 'Insert Row', () => ContextEngine.Table('insertrow')),
-      cmd('WORD.CONTEXT.TABLE.DELETE', 'Delete Row', () => ContextEngine.Table('delete')),
-      cmd('WORD.CONTEXT.TABLE.COLUMN', 'Insert Column', () => ContextEngine.Table('column')),
-      cmd('WORD.CONTEXT.TABLE.MERGE', 'Merge Cells', () => ContextEngine.Table('merge')),
-      cmd('WORD.CONTEXT.TABLE.SPLIT', 'Split Cells', () => ContextEngine.Table('split')),
+      cmd('WORD.CONTEXT.TABLE.INSERTROW', 'Insert Row', (api) => api?.getLegacy?.()?.insertRow?.('below')),
+      cmd('WORD.CONTEXT.TABLE.DELETE', 'Delete Row', (api) => api?.getLegacy?.()?.deleteRow?.()),
+      cmd('WORD.CONTEXT.TABLE.COLUMN', 'Insert Column', (api) => api?.getLegacy?.()?.insertColumn?.('right')),
+      cmd('WORD.CONTEXT.TABLE.MERGE', 'Merge Cells', (api) => api?.getLegacy?.()?.mergeCells?.()),
+      cmd('WORD.CONTEXT.TABLE.SPLIT', 'Split Cells', (api) => api?.getLegacy?.()?.splitCell?.(2, 1)),
       cmd('WORD.CONTEXT.TABLE.PROPERTIES', 'Table Properties', () => ContextEngine.Table('properties')),
-      cmd('WORD.CONTEXT.TABLE.SORT', 'Sort', () => ContextEngine.Table('sort')),
+      cmd('WORD.CONTEXT.TABLE.SORT', 'Sort', (api) => api?.getLegacy?.()?.sortRowsAscending?.()),
       cmd('WORD.CONTEXT.TABLE.FORMULA', 'Formula', () => ContextEngine.Table('formula')),
+      cmd('WORD.TABLE.INSERT.ROW', 'Insert Row', (api) => api?.getLegacy?.()?.insertRow?.('below')),
+      cmd('WORD.TABLE.INSERT.COL', 'Insert Column', (api) => api?.getLegacy?.()?.insertColumn?.('right')),
+      cmd('WORD.TABLE.DELETE.ROW', 'Delete Row', (api) => api?.getLegacy?.()?.deleteRow?.()),
+      cmd('WORD.TABLE.DELETE.COL', 'Delete Column', (api) => api?.getLegacy?.()?.deleteColumn?.()),
+      cmd('WORD.TABLE.DELETE.TABLE', 'Delete Table', (api) => api?.getLegacy?.()?.deleteTable?.()),
+      cmd('WORD.TABLE.MERGE', 'Merge Cells', (api) => api?.getLegacy?.()?.mergeCells?.()),
+      cmd('WORD.TABLE.SPLIT', 'Split Cells', (api) => api?.getLegacy?.()?.splitCell?.(2, 1)),
+      cmd('WORD.TABLE.PROPERTIES', 'Table Properties', () => ContextEngine.Table('properties')),
 
       // SHAPE
       cmd('WORD.CONTEXT.SHAPE', 'Shape Menu', () => ContextEngine.Open('Shape')),

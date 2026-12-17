@@ -53,6 +53,7 @@ export function registerDefaultContextMenus() {
       { id: 'insert_col', type: 'Item', label: 'Insert Column', commandId: 'WORD.TABLE.INSERT.COL' },
       { id: 'delete_row', type: 'Item', label: 'Delete Row', commandId: 'WORD.TABLE.DELETE.ROW', icon: IconCut },
       { id: 'delete_col', type: 'Item', label: 'Delete Column', commandId: 'WORD.TABLE.DELETE.COL', icon: IconCut },
+      { id: 'delete_table', type: 'Item', label: 'Delete Table', commandId: 'WORD.TABLE.DELETE.TABLE', icon: IconCut },
       { id: 'div1', type: 'Divider' },
       { id: 'merge_cells', type: 'Item', label: 'Merge Cells', commandId: 'WORD.TABLE.MERGE' },
       { id: 'split_cells', type: 'Item', label: 'Split Cells', commandId: 'WORD.TABLE.SPLIT' },

@@ -270,12 +270,35 @@ export function deleteSelection(doc: DocModel, sel: SelRange): { doc: DocModel; 
   const differentCells = firstPara.fmt?.tableCellId !== lastPara.fmt?.tableCellId || firstPara.fmt?.tableId !== lastPara.fmt?.tableId;
 
   if (hasTableParas && differentCells) {
-    // Preserve table cell structure! Clear content inside cells instead of deleting cell paragraphs.
+    // Identify any tables completely enclosed by the selection (e.g. Select Table handle or Ctrl+A)
+    const tableBounds = new Map<string, { firstIdx: number; lastIdx: number }>();
+    for (let i = 0; i < doc.paras.length; i++) {
+      const tId = doc.paras[i].fmt?.tableId;
+      if (!tId) continue;
+      const existing = tableBounds.get(tId);
+      if (!existing) tableBounds.set(tId, { firstIdx: i, lastIdx: i });
+      else existing.lastIdx = i;
+    }
+
+    const fullySelectedTableIds = new Set<string>();
+    for (const [tId, { firstIdx, lastIdx }] of tableBounds.entries()) {
+      const coversStart = startPara < firstIdx || (startPara === firstIdx && startChar === 0);
+      const coversEnd = endPara > lastIdx || (endPara === lastIdx && endChar >= paraLen(doc.paras[lastIdx]));
+      const spansMultipleParas = firstIdx < lastIdx || (startPara < firstIdx && endPara > lastIdx);
+      if (coversStart && coversEnd && spansMultipleParas) {
+        fullySelectedTableIds.add(tId);
+      }
+    }
+
+    // Remove fully selected tables, while preserving cell structure for partial table selections.
     const newParas = doc.paras.map((p, i) => {
       if (i < startPara || i > endPara) return p;
 
       if (p.fmt?.tableId) {
-        // It's a table cell paragraph: preserve fmt and structure, clear text appropriately
+        if (fullySelectedTableIds.has(p.fmt.tableId)) {
+          return null;
+        }
+        // Partial table selection: preserve cell fmt and structure, clear selected text
         const fullText = paraText(p);
         let remainingText = '';
         if (i === startPara) {
@@ -305,7 +328,22 @@ export function deleteSelection(doc: DocModel, sel: SelRange): { doc: DocModel; 
       }
     }).filter(Boolean) as DocPara[];
 
-    return { doc: { ...doc, paras: newParas }, caret: { paraIdx: startPara, charOffset: startChar } };
+    if (newParas.length === 0) {
+      newParas.push({
+        id: uid(),
+        runs: [{ id: uid(), text: '', fmt: {} }],
+        fmt: { spaceAfter: 0, spaceBefore: 0, align: 'left' }
+      });
+      return { doc: { ...doc, paras: newParas }, caret: { paraIdx: 0, charOffset: 0 } };
+    }
+
+    const firstWasDeletedTable = !!(firstPara.fmt?.tableId && fullySelectedTableIds.has(firstPara.fmt.tableId));
+    const safeCaretPara = firstWasDeletedTable
+      ? Math.max(0, Math.min(startPara > 0 && startPara >= newParas.length ? newParas.length - 1 : startPara, newParas.length - 1))
+      : Math.max(0, Math.min(startPara, newParas.length - 1));
+    const safeChar = firstWasDeletedTable ? 0 : Math.min(startChar, paraLen(newParas[safeCaretPara]));
+
+    return { doc: { ...doc, paras: newParas }, caret: { paraIdx: safeCaretPara, charOffset: safeChar } };
   }
 
   const firstTxt  = paraText(firstPara).slice(0, startChar);

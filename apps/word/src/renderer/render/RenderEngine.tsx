@@ -9,6 +9,8 @@ import { paraLen, normalizeSel } from '../document/DocumentEngine';
 import { SmartArtRenderer } from '../document/smartart/SmartArtRenderer';
 import { Measurer, DEF_FONT, DEF_SIZE, PT_PX, BULLET_INDENT } from '../layout/Measurer';
 import { MiniToolbar } from '../MiniToolbar';
+import { EditorAPI } from '../editorApi';
+import { ContextEngine } from '../context/ContextEngine';
 
 const LIST_BULLETS = ['•', '◦', '▪'];
 
@@ -280,6 +282,19 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                   : 0;
                 const left = 0; // The table starts at left=0
 
+                const isThisTableSelected = (() => {
+                  if (!sel) return false;
+                  const ns = normalizeSel(sel);
+                  let firstIdx = -1, lastIdx = -1;
+                  for (let idx = 0; idx < doc.paras.length; idx++) {
+                    if (doc.paras[idx].fmt?.tableId === tId) {
+                      if (firstIdx === -1) firstIdx = idx;
+                      lastIdx = idx;
+                    }
+                  }
+                  return firstIdx !== -1 && ns.startPara <= firstIdx && ns.endPara >= lastIdx;
+                })();
+
                 return (
                   <div key={`th-${tId}`} 
                     style={{
@@ -288,23 +303,25 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                       left: left - 14,
                       width: 14,
                       height: 14,
-                      background: '#fff',
-                      border: '1px solid #ccc',
+                      background: isThisTableSelected ? '#dbeafe' : '#fff',
+                      border: `1px solid ${isThisTableSelected ? '#2563eb' : '#ccc'}`,
+                      color: isThisTableSelected ? '#1d4ed8' : undefined,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      cursor: 'move',
+                      cursor: 'pointer',
                       zIndex: 10
                     }}
-                    title="Select/Move Table"
+                    title="Chọn bảng (Click để chọn, Delete/Backspace để xóa, Chuột phải để mở menu)"
                     onMouseDown={e => {
-                      // Trigger table selection
+                      // Trigger table selection synchronously (works for both left and right click)
                       e.stopPropagation();
                       e.preventDefault();
-                      import('../editorApi').then(({ EditorAPI }) => {
-                        const legacy = EditorAPI.getLegacy() as any;
-                        legacy?.selectTable?.(tId);
-                      });
+                      if (e.button === 2) {
+                        ContextEngine.Open('Table');
+                      }
+                      const legacy = EditorAPI.getLegacy() as any;
+                      legacy?.selectTable?.(tId);
                     }}
                   >
                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12H3M12 3v18M16 8l-4-4-4 4M8 16l4 4 4-4"/></svg>
@@ -562,7 +579,7 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                    const startP = doc.paras[ns.startPara];
                    const endP = doc.paras[ns.endPara];
 
-                   if ((startP?.fmt || {}).tableId && (endP?.fmt || {}).tableId && (startP.fmt || {}).tableId === fmt.tableId) {
+                   if ((startP?.fmt || {}).tableId === fmt.tableId && (endP?.fmt || {}).tableId === fmt.tableId) {
                      const startRow = (startP.fmt || {}).tableRowIdx ?? 0;
                      const endRow = (endP.fmt || {}).tableRowIdx ?? 0;
                      const startCol = (startP.fmt || {}).tableColIdx ?? 0;

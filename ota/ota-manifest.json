@@ -1,8 +1,8 @@
 {
-    "version":  "1.1.1",
-    "releasedAt":  "2026-12-17T17:50:07Z",
-    "sha256":  "1bc6c15aefda3625661024eae746224ae27ad05fec63bce3a409995a81bdf49e",
-    "sizeBytes":  1398362,
+    "version":  "1.1.2",
+    "releasedAt":  "2026-12-17T23:24:20Z",
+    "sha256":  "d4d3242346c27825269399bca10b71403e1342044d764c94985d806f31d061c3",
+    "sizeBytes":  1398821,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Dong bo Word sat ban goc: kho Landscape, headerDist/footerDist, dong 1.16x, mau/chu trang header bang tblStyle, dem tren/duoi va can doc o bang, tab phai"
+    "notes":  "Talos Word v1.1.2: Chon dung bang qua nut handle, xoa bang bang Delete/Backspace/Ctrl+X va them menu chuot phai Delete Table"
 }

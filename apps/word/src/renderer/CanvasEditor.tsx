@@ -38,6 +38,8 @@ import { MiniToolbar } from './MiniToolbar';
 import { DrawingModal } from './insert/DrawingModal';
 import { FileEngine } from './file/FileEngine';
 import { detectTableFromClipboard, parseHtmlMixedContent, ParsedTableData, MixedContentBlock } from './table/TableParser';
+import { TableEngine } from './table/TableEngine';
+import { ContextEngine } from './context/ContextEngine';
 
 // ╔══════════════════════════════════════════════════════════════╗
 // ║  A. DOCUMENT MODEL                                           ║
@@ -112,6 +114,7 @@ export function CanvasEditor() {
   const [livePreviewParaFmt, setLivePreviewParaFmt] = useState<Partial<ParaFmt> | null>(null);
   const [formatMarks, setFormatMarks] = useState(false);
   const [selectedImage, setSelectedImage] = useState<{paraIdx: number; runIdx: number} | null>(null);
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [selectedSmartArtId, setSelectedSmartArtId] = useState<string | undefined>(undefined);
   const [selectedSmartArtNodeId, setSelectedSmartArtNodeId] = useState<string | undefined>(undefined);
   const [editingSmartArtNode, setEditingSmartArtNode] = useState<{ saId: string, nodeId: string, x: number, y: number, w: number, h: number } | null>(null);
@@ -119,6 +122,10 @@ export function CanvasEditor() {
   const [showDrawingModal, setShowDrawingModal] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const hist = useHistory(doc);
+
+  useEffect(() => {
+    if (!sel) setSelectedTableId(null);
+  }, [sel]);
 
   useEffect(() => {
     const handleBeforePrint = () => setIsPrinting(true);
@@ -274,14 +281,36 @@ export function CanvasEditor() {
 
   // ── Mouse events for selection ────────────────────────────────────
   const onPageMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>, pIdx: number) => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const newCaret = ViewportEngine.get().hitTest(e.clientX, e.clientY, rect, pIdx, pages, zoom);
+
+    if (e.button === 2) {
+      const hitPara = doc.paras[newCaret.paraIdx];
+      const hitTableId = hitPara?.fmt?.tableId;
+      if (hitTableId) {
+        const ns = sel ? normalizeSel(sel) : null;
+        const insideCurrentSel = ns && newCaret.paraIdx >= ns.startPara && newCaret.paraIdx <= ns.endPara;
+        if (!insideCurrentSel && doc.paras[caret.paraIdx]?.fmt?.tableId !== hitTableId) {
+          setCaret(newCaret);
+          setSel(null);
+          setSelectedTableId(null);
+        } else if (!insideCurrentSel) {
+          setCaret(newCaret);
+        }
+        ContextEngine.Open('Table');
+      } else {
+        ContextEngine.Open('Text');
+      }
+      return;
+    }
+
     if (e.button !== 0) return;
-    // Deselect any selected image or smartart when clicking the page canvas
+    // Deselect any selected image, table, or smartart when clicking the page canvas
     setSelectedImage(null);
+    setSelectedTableId(null);
     setSelectedSmartArtId(undefined);
     setSelectedSmartArtNodeId(undefined);
     setEditingSmartArtNode(null);
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const newCaret = ViewportEngine.get().hitTest(e.clientX, e.clientY, rect, pIdx, pages, zoom);
     
     // Triple Click: Select Paragraph
     if (e.detail === 3) {
@@ -323,7 +352,7 @@ export function CanvasEditor() {
     dragging.current = true;
     focus();
     e.preventDefault();
-  }, [zoom, pages, layout, caret, focus, doc]);
+  }, [zoom, pages, layout, caret, focus, doc, sel]);
 
   const onPageMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>, pIdx: number) => {
     if (!dragging.current || !mouseAnchor.current) return;
@@ -535,9 +564,18 @@ export function CanvasEditor() {
     // Handle delete of selection first
     const hasSel = sel && !(sel.anchor.paraIdx === sel.focus.paraIdx && sel.anchor.charOffset === sel.focus.charOffset);
     const delSel = () => {
+      if (selectedTableId) {
+        const res = TableEngine.deleteTable(doc, caret, selectedTableId);
+        if (res) {
+          commit(res.doc, res.caret, null);
+          setSelectedTableId(null);
+          return res;
+        }
+      }
       if (!hasSel) return null;
       const r = deleteSelection(doc, sel!);
       commit(r.doc, r.caret, null);
+      setSelectedTableId(null);
       return r;
     };
 
@@ -818,7 +856,7 @@ export function CanvasEditor() {
           break;
         }
         e.preventDefault();
-        if (hasSel) { delSel(); break; }
+        if (hasSel || selectedTableId) { delSel(); break; }
         const r = delBack(doc, caret);
         commit(r.doc, r.caret, null);
         break;
@@ -851,7 +889,7 @@ export function CanvasEditor() {
           break;
         }
         e.preventDefault();
-        if (hasSel) { delSel(); break; }
+        if (hasSel || selectedTableId) { delSel(); break; }
         const r = delFwd(doc, caret);
         commit(r.doc, r.caret, null);
         break;
@@ -942,7 +980,7 @@ export function CanvasEditor() {
         break;
       }
     }
-  }, [doc, caret, sel, composing, hist, commit, layout, toggleRunFmt, doInsertMixedContent]);
+  }, [doc, caret, sel, selectedTableId, composing, hist, commit, layout, toggleRunFmt, doInsertMixedContent]);
 
   // ── Text input ────────────────────────────────────────────────────
   const onInput = useCallback((e: React.FormEvent<HTMLTextAreaElement>) => {
@@ -1648,11 +1686,13 @@ export function CanvasEditor() {
           if (res) commit(res.doc, res.caret, null);
         });
       },
-      deleteTable: () => {
-        import('./table/TableEngine').then(({ TableEngine }) => {
-          const res = TableEngine.deleteTable(doc, caret);
-          if (res) commit(res.doc, res.caret, null);
-        });
+      deleteTable: (tableId?: string) => {
+        const targetId = tableId ?? selectedTableId ?? doc.paras[caret.paraIdx]?.fmt?.tableId;
+        const res = TableEngine.deleteTable(doc, caret, targetId);
+        if (res) {
+          commit(res.doc, res.caret, null);
+          setSelectedTableId(null);
+        }
       },
       splitCell: (cols: number = 2, rows: number = 1) => {
         import('./table/TableEngine').then(({ TableEngine }) => {
@@ -1715,13 +1755,14 @@ export function CanvasEditor() {
         });
       },
       selectTable: (tableId?: string) => {
-        import('./table/TableEngine').then(({ TableEngine }) => {
-          const s = TableEngine.selectTable(doc, caret);
-          if (s) {
-            setSel(s);
-            setCaret(s.focus);
-          }
-        });
+        const targetId = tableId ?? doc.paras[caret.paraIdx]?.fmt?.tableId;
+        const s = TableEngine.selectTable(doc, caret, targetId);
+        if (s) {
+          setSel(s);
+          setCaret(s.anchor);
+          setSelectedTableId(targetId ?? null);
+          focus();
+        }
       },
       selectColumn: () => {
         import('./table/TableEngine').then(({ TableEngine }) => {
@@ -1958,7 +1999,7 @@ export function CanvasEditor() {
     };
     EditorAPI.registerLegacy(api);
     return () => EditorAPI.registerLegacy(null as any);
-  }, [doc, caret, sel, commit, formatPainterState, selectedSmartArtId, selectedSmartArtNodeId]);
+  }, [doc, caret, sel, selectedTableId, commit, focus, formatPainterState, selectedSmartArtId, selectedSmartArtNodeId]);
 
   // ── Render ─────────────────────────────────────────────────────────
 
