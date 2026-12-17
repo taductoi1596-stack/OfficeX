@@ -122,5 +122,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
       deleteUser: (userId: string) => ipcRenderer.invoke('license:admin:deleteUser', { userId }),
       extendUser: (userId: string, days: number) => ipcRenderer.invoke('license:admin:extendUser', { userId, days }),
     }
+  },
+
+  // Central AI Config & External Ollama Proxy
+  ai: {
+    getConfig: () => ipcRenderer.invoke('ai:getConfig'),
+    saveConfig: (config: any) => ipcRenderer.invoke('ai:saveConfig', config),
+    testExternal: (payload?: { url?: string; token?: string }) => ipcRenderer.invoke('ai:testExternal', payload),
+    testModel: (payload?: { url?: string; token?: string; model?: string }) => ipcRenderer.invoke('ai:testModel', payload),
+    chat: (payload: { appId: string; messages: any[]; model?: string; temperature?: number; maxTokens?: number }) =>
+      ipcRenderer.invoke('ai:chat', payload),
+    streamStart: (payload: { requestId: string; appId: string; messages: any[]; model?: string; temperature?: number; maxTokens?: number }) =>
+      ipcRenderer.invoke('ai:streamStart', payload),
+    streamCancel: (requestId: string) => ipcRenderer.invoke('ai:streamCancel', { requestId }),
+    onStreamData: (callback: (data: any) => void) => {
+      const sub = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('ai:streamData', sub);
+      return () => ipcRenderer.removeListener('ai:streamData', sub);
+    },
+    onConfigChanged: (callback: () => void) => {
+      const sub = () => callback();
+      ipcRenderer.on('ai:configChanged', sub);
+      return () => ipcRenderer.removeListener('ai:configChanged', sub);
+    },
   }
 });

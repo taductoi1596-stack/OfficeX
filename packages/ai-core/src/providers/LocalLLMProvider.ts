@@ -2,7 +2,7 @@ import { LLMProvider } from '../gateway/AIGateway';
 
 export class LocalLLMProvider implements LLMProvider {
   public name = 'LocalLLM (Ollama)';
-  private endpoint = 'http://192.168.1.252:11434/v1/chat/completions';
+  private endpoint = 'http://127.0.0.1:11434/v1/chat/completions';
   
   // You can specify the model if you want, e.g., 'Qwen3:14b' or 'gemma3:12b'.
   // If left empty, some generic Ollama wrappers will use the default model.

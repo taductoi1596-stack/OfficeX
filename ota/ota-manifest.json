@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.6",
-    "releasedAt":  "2026-12-17T00:25:46Z",
-    "sha256":  "887e0241b9435b9d7cd6349fdd593cafc16acea738f744a3610d205100e3fbd1",
-    "sizeBytes":  1373479,
+    "version":  "1.0.7",
+    "releasedAt":  "2026-12-17T14:40:05Z",
+    "sha256":  "d7854848d64282694171dc33274786530c9dcc0ff2a5aacfe0e2089d606a391b",
+    "sizeBytes":  1378454,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Hien thi Live Preview that cho danh sach trang chieu (Thumbnail Sidebar \u0026 Slide Sorter) trong Talos PowerPoint"
+    "notes":  "Cau hinh Model AI trong Admin (Mau 01), test ket noi AI ra ngoai mang xanh/do, dong bo MongoDB \u0026 proxy cho 4 app"
 }

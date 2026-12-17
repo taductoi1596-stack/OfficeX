@@ -25,7 +25,7 @@ import { RecoveryManager } from '@officex/recovery';
 import { DialogService } from '@officex/platform-dialogs';
 import { ClipboardService } from '@officex/platform-clipboard';
 import { NotificationService } from '@officex/platform-notifications';
-import { WindowsAppInstallerService, WORKPLACE_APPS, LicenseService, SUBSCRIPTION_PLANS } from '@officex/registry';
+import { WindowsAppInstallerService, WORKPLACE_APPS, LicenseService, SUBSCRIPTION_PLANS, AiConfigService } from '@officex/registry';
 import { app, Tray, Menu, nativeImage, BrowserWindow as ElectronBrowserWindow, ipcMain as electronIpcMain } from 'electron';
 import * as path from 'path';
 
@@ -562,6 +562,120 @@ lifecycle.bootstrap(async () => {
           const result = await licenseService.logout();
           broadcastLicenseChanged();
           return result;
+        });
+
+        // ── Central AI Config & External Ollama Proxy IPC Handlers ─────────
+        const aiConfigService = new AiConfigService();
+        const activeAiStreams = new Map<string, () => void>();
+        const broadcastAiConfigChanged = () => {
+          try {
+            const { BrowserWindow } = require('electron');
+            BrowserWindow.getAllWindows().forEach((win: any) => {
+              if (!win.isDestroyed()) win.webContents.send('ai:configChanged');
+            });
+          } catch {}
+        };
+
+        registerBoth('ai:getConfig', async () => {
+          const status = await licenseService.getStatus();
+          return await aiConfigService.getConfig(Boolean(status?.isAdmin));
+        });
+
+        registerBoth('ai:saveConfig', async (payload: any) => {
+          const status = await licenseService.getStatus();
+          const result = await aiConfigService.saveConfig(
+            payload || {},
+            Boolean(status?.isAdmin),
+            status?.user?.email
+          );
+          if (result.success) {
+            broadcastAiConfigChanged();
+          }
+          return result;
+        });
+
+        registerBoth('ai:testExternal', async (payload: any) => {
+          const status = await licenseService.getStatus();
+          if (!status?.isAdmin) {
+            return {
+              reachable: false,
+              externalReachable: false,
+              isPrivateHost: true,
+              latencyMs: 0,
+              models: [],
+              statusLabel: 'Không có quyền',
+              message: 'Chỉ Admin mới được kiểm tra cấu hình AI!',
+            };
+          }
+          const current = await aiConfigService.getRawConfig();
+          const url = typeof payload?.url === 'string' ? payload.url : current.publicOllamaUrl;
+          const token = typeof payload?.token === 'string' ? payload.token : current.accessToken;
+          return await aiConfigService.testExternalOllama(url, token);
+        });
+
+        registerBoth('ai:testModel', async (payload: any) => {
+          const status = await licenseService.getStatus();
+          if (!status?.isAdmin) {
+            return { reachable: false, externalReachable: false, latencyMs: 0, message: 'Chỉ Admin mới được test model!' };
+          }
+          const current = await aiConfigService.getRawConfig();
+          const url = typeof payload?.url === 'string' ? payload.url : current.publicOllamaUrl;
+          const token = typeof payload?.token === 'string' ? payload.token : current.accessToken;
+          const model = typeof payload?.model === 'string' ? payload.model : current.models.word;
+          return await aiConfigService.testExternalChat(url, token, model);
+        });
+
+        registerBoth('ai:chat', async (payload: any) => {
+          return await aiConfigService.chat({
+            appId: payload?.appId || 'ai',
+            messages: Array.isArray(payload?.messages) ? payload.messages : [],
+            model: payload?.model,
+            temperature: payload?.temperature,
+            maxTokens: payload?.maxTokens,
+          });
+        });
+
+        ipcMain.handle('ai:streamStart', async (event: any, payload: any) => {
+          const requestId = String(payload?.requestId || `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+          const sender = event.sender;
+          const cancelFn = aiConfigService.streamChat(
+            {
+              appId: payload?.appId || 'word',
+              messages: Array.isArray(payload?.messages) ? payload.messages : [],
+              model: payload?.model,
+              temperature: payload?.temperature,
+              maxTokens: payload?.maxTokens,
+            },
+            (token) => {
+              try {
+                if (!sender.isDestroyed()) sender.send('ai:streamData', { requestId, token });
+              } catch {}
+            },
+            (fullText) => {
+              activeAiStreams.delete(requestId);
+              try {
+                if (!sender.isDestroyed()) sender.send('ai:streamData', { requestId, done: true, fullText });
+              } catch {}
+            },
+            (err) => {
+              activeAiStreams.delete(requestId);
+              try {
+                if (!sender.isDestroyed()) sender.send('ai:streamData', { requestId, done: true, error: err.message });
+              } catch {}
+            }
+          );
+          activeAiStreams.set(requestId, cancelFn);
+          return { requestId };
+        });
+
+        registerBoth('ai:streamCancel', async (payload: any) => {
+          const requestId = typeof payload === 'string' ? payload : payload?.requestId;
+          const fn = requestId ? activeAiStreams.get(requestId) : undefined;
+          if (fn) {
+            fn();
+            activeAiStreams.delete(requestId);
+          }
+          return true;
         });
 
         // ── Admin Management IPC Handlers ────────────────────────────────────

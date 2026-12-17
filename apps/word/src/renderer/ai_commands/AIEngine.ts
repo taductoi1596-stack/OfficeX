@@ -71,9 +71,11 @@ class AIEngineImpl {
       editor.insertTextAtSelection('\n');
     }
 
+    const models = AIProviderManager.getModelsForProvider('ollama');
+    const activeModel = models.length > 0 ? models[0].id : 'Qwen3:8b';
     this.activeStreamCancel = AIProviderManager.streamChat(
       'ollama',
-      'qwen3:8b', // Enforced Local Model
+      activeModel,
       prompt,
       systemPrompt,
       { operation: 'rewrite', temperature: 0.2 },

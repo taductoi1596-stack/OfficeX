@@ -12,7 +12,7 @@ import {
   User, Lock, Mail, Key, LogOut, Crown, Timer, AlertTriangle,
   Calendar, Zap, CreditCard, ShieldAlert, Check, X,
   UserCheck, UserX, UserMinus, Users, PlusCircle, Ban,
-  Award, Printer, Copy, FileCheck, QrCode
+  Award, Printer, Copy, FileCheck, QrCode, Globe, Save, Cpu
 } from 'lucide-react';
 import '@officex/theme/dist/index.css';
 
@@ -314,6 +314,39 @@ export const App = () => {
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
   const [adminLoading, setAdminLoading] = useState<boolean>(false);
   const [adminFilter, setAdminFilter] = useState<'all' | 'pending' | 'approved' | 'blocked'>('all');
+  const [adminSubTab, setAdminSubTab] = useState<'users' | 'ai'>('users');
+  const [aiConfig, setAiConfig] = useState<{
+    publicOllamaUrl: string;
+    fallbackOllamaUrl: string;
+    accessToken: string;
+    models: { word: string; excel: string; ai: string; powerpoint: string };
+    temperatures: { word: number; excel: number; ai: number; powerpoint: number };
+    availableModels: string[];
+  }>({
+    publicOllamaUrl: '',
+    fallbackOllamaUrl: 'http://127.0.0.1:11434',
+    accessToken: '',
+    models: { word: 'Qwen3:8b', excel: 'Qwen3:8b', ai: 'Gemma4:12b', powerpoint: 'qwen3.5:9b' },
+    temperatures: { word: 0.2, excel: 0.3, ai: 0.7, powerpoint: 0.5 },
+    availableModels: ['Qwen3:8b', 'qwen3.5:9b', 'Gemma4:12b'],
+  });
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiChatTesting, setAiChatTesting] = useState(false);
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{
+    tested: boolean;
+    reachable: boolean;
+    externalReachable: boolean;
+    isPrivateHost?: boolean;
+    latencyMs?: number;
+    models?: string[];
+    statusLabel?: string;
+    message?: string;
+  } | null>(null);
+  const [aiChatTestResult, setAiChatTestResult] = useState<{
+    externalReachable: boolean;
+    message: string;
+  } | null>(null);
   const [recentDocs, setRecentDocs] = useState<RecentDocumentItem[]>([]);
 
   const fetchAdminUsers = async () => {
@@ -406,6 +439,132 @@ export const App = () => {
     }
   };
 
+  const fetchAiConfig = async () => {
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    try {
+      const cfg = api?.ai?.getConfig
+        ? await api.ai.getConfig()
+        : ipc?.invoke
+        ? await ipc.invoke('ai:getConfig')
+        : null;
+      if (cfg && typeof cfg === 'object') {
+        setAiConfig({
+          publicOllamaUrl: cfg.publicOllamaUrl || '',
+          fallbackOllamaUrl: cfg.fallbackOllamaUrl || 'http://127.0.0.1:11434',
+          accessToken: cfg.accessToken || '',
+          models: cfg.models || { word: 'Qwen3:8b', excel: 'Qwen3:8b', ai: 'Gemma4:12b', powerpoint: 'qwen3.5:9b' },
+          temperatures: cfg.temperatures || { word: 0.2, excel: 0.3, ai: 0.7, powerpoint: 0.5 },
+          availableModels: Array.isArray(cfg.availableModels) && cfg.availableModels.length > 0
+            ? cfg.availableModels
+            : ['Qwen3:8b', 'qwen3.5:9b', 'Gemma4:12b'],
+        });
+      }
+    } catch (err) {
+      console.warn('Could not load AI config:', err);
+    }
+  };
+
+  const handleTestExternalAi = async (overrideUrl?: string) => {
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    const urlToTest = typeof overrideUrl === 'string' ? overrideUrl : aiConfig.publicOllamaUrl;
+    setAiTesting(true);
+    setAiChatTestResult(null);
+    try {
+      const res = api?.ai?.testExternal
+        ? await api.ai.testExternal({ url: urlToTest, token: aiConfig.accessToken })
+        : ipc?.invoke
+        ? await ipc.invoke('ai:testExternal', { url: urlToTest, token: aiConfig.accessToken })
+        : null;
+      if (res) {
+        setAiTestResult({ tested: true, ...res });
+        if (Array.isArray(res.models) && res.models.length > 0) {
+          setAiConfig((prev) => ({
+            ...prev,
+            availableModels: Array.from(new Set([...res.models, ...prev.availableModels])),
+          }));
+        }
+        showToast(
+          res.externalReachable ? 'AI ra ngoài mạng OK!' : 'Không ra ngoài mạng được',
+          res.message || '',
+          res.externalReachable ? 'success' : 'error'
+        );
+      }
+    } catch (err: any) {
+      setAiTestResult({
+        tested: true,
+        reachable: false,
+        externalReachable: false,
+        statusLabel: 'Không ra ngoài được',
+        message: err?.message || 'Lỗi kiểm tra kết nối',
+      });
+    } finally {
+      setAiTesting(false);
+    }
+  };
+
+  const handleTestModelChatAi = async () => {
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    setAiChatTesting(true);
+    try {
+      const res = api?.ai?.testModel
+        ? await api.ai.testModel({
+            url: aiConfig.publicOllamaUrl,
+            token: aiConfig.accessToken,
+            model: aiConfig.models.word,
+          })
+        : ipc?.invoke
+        ? await ipc.invoke('ai:testModel', {
+            url: aiConfig.publicOllamaUrl,
+            token: aiConfig.accessToken,
+            model: aiConfig.models.word,
+          })
+        : null;
+      if (res) {
+        setAiChatTestResult({
+          externalReachable: Boolean(res.externalReachable),
+          message: res.message || '',
+        });
+        showToast(
+          res.externalReachable ? 'AI phản hồi từ ngoài OK!' : 'AI chưa chạy ra ngoài được',
+          res.message || '',
+          res.externalReachable ? 'success' : 'error'
+        );
+      }
+    } catch (err: any) {
+      setAiChatTestResult({
+        externalReachable: false,
+        message: err?.message || 'Không gửi được prompt test',
+      });
+    } finally {
+      setAiChatTesting(false);
+    }
+  };
+
+  const handleSaveAiConfig = async () => {
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    setAiSaving(true);
+    try {
+      const res = api?.ai?.saveConfig
+        ? await api.ai.saveConfig(aiConfig)
+        : ipc?.invoke
+        ? await ipc.invoke('ai:saveConfig', aiConfig)
+        : null;
+      if (res?.success) {
+        showToast('Đã lưu cấu hình AI!', res.message || 'Đã đồng bộ cho toàn bộ ứng dụng.', 'success');
+      } else {
+        showToast('Không thể lưu cấu hình AI', res?.message || 'Có lỗi xảy ra', 'error');
+      }
+    } catch (err: any) {
+      showToast('Lỗi lưu cấu hình AI', err?.message || String(err), 'error');
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
   // Fetch installation status from Windows Registry / Electron IPC
   const fetchStatus = async () => {
     const ipc = getIPC();
@@ -431,6 +590,7 @@ export const App = () => {
           setLicenseStatus(res);
           if (res.isAdmin) {
             fetchAdminUsers();
+            void fetchAiConfig();
           }
           // If expired, trigger auto-uninstall check
           if (res.isExpired && res.isLoggedIn && !res.isAdmin) {
@@ -1668,32 +1828,312 @@ export const App = () => {
 
         {/* ── TAB 5: ADMIN MANAGEMENT & APPROVALS ────────────────────────── */}
         {activeTab === 'admin' && (
-          <div className="p-8 max-w-6xl w-full mx-auto space-y-8">
-            <div className="flex items-center justify-between">
+          <div className="p-8 max-w-6xl w-full mx-auto space-y-6">
+            <div className="flex items-center justify-between flex-wrap gap-4">
               <div>
                 <div className="flex items-center gap-2.5">
                   <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30">
                     <ShieldCheck size={24} />
                   </div>
                   <div>
-                    <h2 className="text-2xl font-bold text-white">Quản Trị Người Dùng & Phê Duyệt</h2>
-                    <p className="text-slate-400 text-xs mt-0.5">Duyệt tài khoản mới đăng ký, cấp quyền dùng thử, gia hạn và quản lý thành viên Talos Office.</p>
+                    <h2 className="text-2xl font-bold text-white">Quản Trị Hệ Thống &amp; Model AI</h2>
+                    <p className="text-slate-400 text-xs mt-0.5">Duyệt tài khoản người dùng và cấu hình Domain Ollama dùng cho cả máy ngoài mạng.</p>
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-3">
-                <button
-                  onClick={fetchAdminUsers}
-                  disabled={adminLoading}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 flex items-center gap-2 transition-all shadow-sm"
-                >
-                  <RefreshCw size={14} className={adminLoading ? 'animate-spin' : ''} />
-                  <span>Làm mới danh sách</span>
-                </button>
+                {adminSubTab === 'users' ? (
+                  <button
+                    onClick={fetchAdminUsers}
+                    disabled={adminLoading}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 flex items-center gap-2 transition-all shadow-sm"
+                  >
+                    <RefreshCw size={14} className={adminLoading ? 'animate-spin' : ''} />
+                    <span>Làm mới danh sách</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => void handleTestExternalAi()}
+                    disabled={aiTesting}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 flex items-center gap-2 transition-all shadow-sm"
+                  >
+                    <RefreshCw size={14} className={aiTesting ? 'animate-spin text-cyan-400' : 'text-cyan-400'} />
+                    <span>Test ra ngoài &amp; Quét Model</span>
+                  </button>
+                )}
               </div>
             </div>
 
+            {/* Admin Sub-tabs: Users vs AI Model Config */}
+            <div className="inline-flex bg-slate-800/80 border border-slate-700/70 p-1 rounded-2xl gap-1">
+              <button
+                onClick={() => setAdminSubTab('users')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                  adminSubTab === 'users'
+                    ? 'bg-amber-500 text-slate-950 shadow-md'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Users size={14} />
+                <span>Người dùng &amp; Phê duyệt ({adminUsers.length})</span>
+              </button>
+              <button
+                onClick={() => { setAdminSubTab('ai'); void fetchAiConfig(); }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                  adminSubTab === 'ai'
+                    ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Globe size={14} />
+                <span>Cấu hình Model AI (Ngoài Mạng)</span>
+              </button>
+            </div>
+
+            {adminSubTab === 'ai' && (
+              <div className="space-y-5">
+                {/* Sample 1 Card 1: Public Ollama Domain & External Reachability Test */}
+                <div className={`p-6 rounded-2xl bg-slate-800/55 border backdrop-blur-md space-y-4 transition-all ${
+                  aiTestResult
+                    ? aiTestResult.externalReachable
+                      ? 'border-emerald-500/45 shadow-lg shadow-emerald-500/10'
+                      : 'border-red-500/50 shadow-lg shadow-red-500/10'
+                    : 'border-slate-700/70'
+                }`}>
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <Globe size={18} className="text-cyan-400" />
+                      <h3 className="text-sm font-bold text-white">Domain AI Công Khai (Ngoài Mạng)</h3>
+                    </div>
+
+                    {aiTestResult ? (
+                      aiTestResult.externalReachable ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500/15 text-emerald-300 border border-emerald-500/45">
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                          <span>{aiTestResult.statusLabel || 'Ra ngoài mạng OK'}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-red-500/15 text-red-300 border border-red-500/45">
+                          <span className="w-2 h-2 rounded-full bg-red-400" />
+                          <span>{aiTestResult.statusLabel || 'Không ra ngoài được'}</span>
+                        </span>
+                      )
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-700/60 text-slate-300 border border-slate-600">
+                        Chưa kiểm tra ra ngoài
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                    <div className="md:col-span-5">
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                        Public Ollama Domain (Cloudflare / HTTPS)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="https://ai.ten-mien-cua-ban.com"
+                        value={aiConfig.publicOllamaUrl}
+                        onChange={(e) => setAiConfig({ ...aiConfig, publicOllamaUrl: e.target.value })}
+                        className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
+                          aiTestResult && !aiTestResult.externalReachable
+                            ? 'border-red-500/60 focus:ring-red-500/40'
+                            : 'border-slate-700 focus:ring-cyan-500/40'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="md:col-span-4">
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                        Access Token (Bearer - tùy chọn)
+                      </label>
+                      <input
+                        type="password"
+                        placeholder="Để trống nếu Tunnel không khóa token"
+                        value={aiConfig.accessToken}
+                        onChange={(e) => setAiConfig({ ...aiConfig, accessToken: e.target.value })}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
+                      />
+                    </div>
+
+                    <div className="md:col-span-3 flex gap-2">
+                      <button
+                        onClick={() => void handleTestExternalAi()}
+                        disabled={aiTesting}
+                        className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs font-bold transition-all shadow-md flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Search size={13} className={aiTesting ? 'animate-spin' : ''} />
+                        <span>{aiTesting ? 'Đang test...' : 'Quét Model'}</span>
+                      </button>
+                      <button
+                        onClick={() => void handleTestModelChatAi()}
+                        disabled={aiChatTesting}
+                        className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                        title="Gửi thử prompt thật tới AI qua Domain công khai"
+                      >
+                        <Zap size={13} className={aiChatTesting ? 'animate-spin text-amber-400' : 'text-amber-400'} />
+                        <span>{aiChatTesting ? 'Đang gửi...' : 'Test AI'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Secondary Fallback Localhost URL + Quick model chips */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                        URL Dự phòng nội bộ (khi máy server bật Local)
+                      </label>
+                      <input
+                        type="text"
+                        value={aiConfig.fallbackOllamaUrl}
+                        onChange={(e) => setAiConfig({ ...aiConfig, fallbackOllamaUrl: e.target.value })}
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700/70 text-[11px] text-slate-300 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                        Áp dụng nhanh 1 model cho cả 4 app
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {aiConfig.availableModels.slice(0, 6).map((m) => (
+                          <button
+                            key={m}
+                            onClick={() => setAiConfig((prev) => ({
+                              ...prev,
+                              models: { word: m, excel: m, ai: m, powerpoint: m },
+                            }))}
+                            className="px-2.5 py-1 rounded-full bg-slate-900 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-500/40 text-[10px] font-semibold text-slate-300 hover:text-cyan-300 transition-all"
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Green/Red Reachability Banner */}
+                  {aiTestResult && (
+                    <div className={`px-4 py-2.5 rounded-xl text-xs font-medium border flex items-center gap-2 ${
+                      aiTestResult.externalReachable
+                        ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-200'
+                        : 'bg-red-500/12 border-red-500/35 text-red-200'
+                    }`}>
+                      {aiTestResult.externalReachable ? <CheckCircle2 size={15} className="text-emerald-400 shrink-0" /> : <ShieldAlert size={15} className="text-red-400 shrink-0" />}
+                      <span>{aiTestResult.message}</span>
+                    </div>
+                  )}
+
+                  {aiChatTestResult && (
+                    <div className={`px-4 py-2.5 rounded-xl text-xs font-medium border flex items-center gap-2 ${
+                      aiChatTestResult.externalReachable
+                        ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-200'
+                        : 'bg-red-500/12 border-red-500/35 text-red-200'
+                    }`}>
+                      <Zap size={14} className={aiChatTestResult.externalReachable ? 'text-emerald-400 shrink-0' : 'text-red-400 shrink-0'} />
+                      <span>{aiChatTestResult.message}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sample 1 Card 2: 2x2 Grid with Official Talos Logos */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {([
+                    { id: 'word', name: 'Talos Word', IconComp: IconWord },
+                    { id: 'excel', name: 'Talos Excel', IconComp: IconExcel },
+                    { id: 'ai', name: 'Talos AI (Copilot)', IconComp: IconTalosAI },
+                    { id: 'powerpoint', name: 'Talos PowerPoint', IconComp: IconPowerpoint },
+                  ] as const).map(({ id, name, IconComp }) => {
+                    const currentModel = aiConfig.models[id];
+                    const modelExistsOnRemote = !aiTestResult
+                      ? null
+                      : aiTestResult.externalReachable && (aiTestResult.models || []).some((m) => m.toLowerCase() === currentModel.toLowerCase());
+                    const statusGreen = modelExistsOnRemote === true;
+                    const modelOptions = Array.from(new Set([currentModel, ...aiConfig.availableModels].filter(Boolean)));
+
+                    return (
+                      <div key={id} className="p-4 rounded-2xl bg-slate-900/80 border border-slate-700/70 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2.5">
+                            <IconComp size={30} className="shrink-0" />
+                            <div>
+                              <div className="text-sm font-bold text-white">{name}</div>
+                              <div className="text-[10px] text-slate-400">Temperature: {aiConfig.temperatures[id]}</div>
+                            </div>
+                          </div>
+                          {aiTestResult && (
+                            <span
+                              className={`w-2.5 h-2.5 rounded-full ${
+                                statusGreen
+                                  ? 'bg-emerald-400 shadow-[0_0_8px_#10b981]'
+                                  : 'bg-red-500 shadow-[0_0_8px_#ef4444]'
+                              }`}
+                              title={
+                                !aiTestResult.externalReachable
+                                  ? 'Domain chưa ra ngoài mạng được'
+                                  : statusGreen
+                                  ? `Model ${currentModel} sẵn sàng trên server`
+                                  : `Model ${currentModel} chưa có trên server`
+                              }
+                            />
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-2">
+                          <div className="col-span-9">
+                            <select
+                              value={currentModel}
+                              onChange={(e) => setAiConfig((prev) => ({
+                                ...prev,
+                                models: { ...prev.models, [id]: e.target.value },
+                              }))}
+                              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
+                            >
+                              {modelOptions.map((m) => (
+                                <option key={m} value={m}>{m}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="col-span-3">
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="1"
+                              value={aiConfig.temperatures[id]}
+                              onChange={(e) => setAiConfig((prev) => ({
+                                ...prev,
+                                temperatures: { ...prev.temperatures, [id]: Number(e.target.value) },
+                              }))}
+                              className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-center text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
+                              title="Temperature (0.0 - 1.0)"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Save Footer */}
+                <div className="flex items-center justify-between pt-2">
+                  <span className="text-xs text-slate-400">
+                    Đồng bộ qua MongoDB cho mọi máy ngoài mạng (gọi qua Main Process không lỗi CORS).
+                  </span>
+                  <button
+                    onClick={() => void handleSaveAiConfig()}
+                    disabled={aiSaving}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-extrabold transition-all shadow-lg shadow-amber-500/20 flex items-center gap-2"
+                  >
+                    <Save size={15} />
+                    <span>{aiSaving ? 'Đang lưu...' : 'Lưu cấu hình'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {adminSubTab === 'users' && (
+              <>
             {/* Admin Stats Overview */}
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="p-4 rounded-2xl bg-slate-800/50 border border-slate-700/60 flex items-center gap-3.5">
@@ -1946,6 +2386,8 @@ export const App = () => {
                 </div>
               )}
             </div>
+              </>
+            )}
           </div>
         )}
       </div>

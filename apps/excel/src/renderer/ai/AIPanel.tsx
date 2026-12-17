@@ -126,13 +126,48 @@ function formatTime() {
   return new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 }
 
-async function callOllama(messages: { role: string; content: string }[], onChunk: (t: string) => void, onDone: () => void) {
+async function callOllama(
+  messages: { role: string; content: string }[],
+  modelName: string,
+  onChunk: (t: string) => void,
+  onDone: () => void
+) {
+  const aiApi = (window as any).electronAPI?.ai;
+  if (aiApi?.streamStart && typeof aiApi?.onStreamData === 'function') {
+    const requestId = `excel_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const unsub = aiApi.onStreamData((data: any) => {
+      if (!data || data.requestId !== requestId) return;
+      if (data.token) onChunk(data.token);
+      if (data.done) {
+        unsub();
+        if (data.error) {
+          onChunk(`\n\n⚠️ Không thể kết nối AI (${data.error})`);
+        }
+        onDone();
+      }
+    });
+    try {
+      await aiApi.streamStart({
+        requestId,
+        appId: 'excel',
+        model: modelName || undefined,
+        messages,
+        maxTokens: 2048,
+      });
+    } catch (err: any) {
+      unsub();
+      onChunk(`\n\n⚠️ Lỗi gọi AI: ${err?.message || 'Không kết nối được server'}`);
+      onDone();
+    }
+    return;
+  }
+
   try {
     const res = await fetch('http://localhost:11434/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'qwen3:8b',
+        model: modelName || 'Qwen3:8b',
         messages,
         stream: true,
         options: { temperature: 0.3, num_predict: 1024 }
@@ -170,8 +205,23 @@ export function AIPanel({ isOpen, onClose, initialMessage, getSheetContext }: AI
   }]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [activeModel, setActiveModel] = useState('Qwen3:8b');
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const aiApi = (window as any).electronAPI?.ai;
+    if (!aiApi?.getConfig) return;
+    const syncCfg = async () => {
+      try {
+        const cfg = await aiApi.getConfig();
+        if (cfg?.models?.excel) setActiveModel(cfg.models.excel);
+      } catch {}
+    };
+    void syncCfg();
+    const unsub = aiApi.onConfigChanged?.(() => { void syncCfg(); });
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
 
   useEffect(() => {
     if (initialMessage && isOpen) {
@@ -212,6 +262,7 @@ Hãy giúp người dùng sử dụng Excel hiệu quả hơn.`;
 
     await callOllama(
       [{ role: 'system', content: systemPrompt }, ...chatHistory],
+      activeModel,
       (token) => {
         setMessages(prev => prev.map(m =>
           m.id === assistantId ? { ...m, content: m.content + token } : m
@@ -257,7 +308,7 @@ Hãy giúp người dùng sử dụng Excel hiệu quả hơn.`;
           <div style={{ color: 'white', fontWeight: 700, fontSize: 14 }}>Trợ lý AI Excel</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2 }}>
             <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#4ade80', display: 'inline-block' }} />
-            <span style={{ color: 'rgba(255,255,255,0.8)', fontSize: 11 }}>Powered by Ollama · qwen3:8b</span>
+            <span style={{ color: 'rgba(255,255,255,0.8)', fontSize: 11 }}>Powered by Ollama · {activeModel}</span>
           </div>
         </div>
         <button onClick={clearChat} title="Làm mới cuộc trò chuyện"

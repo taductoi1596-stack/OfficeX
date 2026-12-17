@@ -479,7 +479,7 @@ export function AIChatPane({ onClose, embedded }: { onClose: () => void; embedde
           {/* Connection & Model Info */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, background: '#F3F4F6', padding: '3px 8px', borderRadius: 12 }}>
             <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10B981', display: 'inline-block' }} title="Ollama Connected" />
-            <span style={{ fontWeight: 600, color: '#374151' }}>Ollama (qwen3:8b)</span>
+            <span style={{ fontWeight: 600, color: '#374151' }}>Ollama ({model || currentProviderModels[0]?.id || 'Qwen3:8b'})</span>
             <span style={{ color: '#6B7280' }}>⚡ Streaming</span>
           </div>
 

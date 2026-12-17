@@ -14,11 +14,26 @@ const ipc = (window as any).ipc;
 
 const App = () => {
   const [messages, setMessages] = useState<Message[]>([
-    { id: '1', sender: 'ai', text: 'Chào bạn! Tôi là OfficeX AI Assistant. Tôi có thể giúp gì cho bạn?' }
+    { id: '1', sender: 'ai', text: 'Chào bạn! Tôi là Talos AI Assistant. Tôi có thể giúp gì cho bạn?' }
   ]);
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [activeModel, setActiveModel] = useState('Gemma4:12b');
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const aiApi = (window as any).electronAPI?.ai;
+    if (!aiApi?.getConfig) return;
+    const syncCfg = async () => {
+      try {
+        const cfg = await aiApi.getConfig();
+        if (cfg?.models?.ai) setActiveModel(cfg.models.ai);
+      } catch {}
+    };
+    void syncCfg();
+    const unsub = aiApi.onConfigChanged?.(() => { void syncCfg(); });
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -35,11 +50,30 @@ const App = () => {
     setIsTyping(true);
 
     try {
-      const responseText = await aiGateway.generateText(userMsg.text);
+      const aiApi = (window as any).electronAPI?.ai;
+      let responseText = '';
+      if (aiApi?.chat) {
+        const historyMsgs = messages.slice(-10).map(m => ({
+          role: m.sender === 'user' ? 'user' : 'assistant',
+          content: m.text,
+        }));
+        const res = await aiApi.chat({
+          appId: 'ai',
+          model: activeModel,
+          messages: [
+            { role: 'system', content: 'Bạn là Talos AI Assistant tích hợp trong bộ Talos Office. Trả lời thông minh, rõ ràng bằng tiếng Việt hoặc ngôn ngữ người dùng sử dụng.' },
+            ...historyMsgs,
+            { role: 'user', content: userMsg.text },
+          ],
+        });
+        responseText = res?.content || '';
+      } else {
+        responseText = await aiGateway.generateText(userMsg.text);
+      }
       const aiMsg: Message = { id: (Date.now() + 1).toString(), sender: 'ai', text: responseText };
       setMessages(prev => [...prev, aiMsg]);
-    } catch (error) {
-      const errorMsg: Message = { id: (Date.now() + 1).toString(), sender: 'ai', text: 'Xin lỗi, đã xảy ra lỗi kết nối.' };
+    } catch (error: any) {
+      const errorMsg: Message = { id: (Date.now() + 1).toString(), sender: 'ai', text: `Xin lỗi, không kết nối được máy chủ AI: ${error?.message || 'Lỗi kết nối'}` };
       setMessages(prev => [...prev, errorMsg]);
     } finally {
       setIsTyping(false);
@@ -80,6 +114,7 @@ const App = () => {
         <div className="flex items-center gap-2">
           <IconTalosAI size={20} />
           <span className="text-xs font-semibold">Talos AI</span>
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 font-mono">{activeModel}</span>
         </div>
         
         <div className="ml-auto flex items-center" style={{ WebkitAppRegion: 'no-drag' } as any}>

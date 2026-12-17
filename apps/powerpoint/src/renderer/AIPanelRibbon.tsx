@@ -778,6 +778,39 @@ Tôi có thể trực tiếp thao tác và tạo nội dung trên bài thuyết 
       setIsLoading(true);
 
       const lower = text.toLowerCase();
+      const aiApi = (window as any).electronAPI?.ai;
+
+      if (aiApi?.chat) {
+        try {
+          const res = await aiApi.chat({
+            appId: 'powerpoint',
+            messages: [
+              { role: 'system', content: 'Bạn là Trợ lý AI PowerPoint của Talos Office. Hãy soạn nội dung thuyết trình ngắn gọn, gạch đầu dòng rõ ràng bằng tiếng Việt để người dùng chèn trực tiếp vào slide.' },
+              { role: 'user', content: text.trim() },
+            ],
+            maxTokens: 1024,
+          });
+          if (res?.content) {
+            setMessages(prev => [
+              ...prev,
+              {
+                id: `a-${Date.now()}`,
+                role: 'assistant',
+                content: res.content,
+                timestamp: new Date(),
+                actions: [
+                  { type: 'insert_slide', label: '📑 Thêm thành Slide Mới' },
+                  { type: 'insert_text', label: '✍️ Chèn vào ô đang chọn' },
+                ],
+              },
+            ]);
+            setIsLoading(false);
+            return;
+          }
+        } catch {
+          // Fallback to built-in preset responses when Ollama server is unavailable
+        }
+      }
 
       setTimeout(() => {
         let aiContent = '';

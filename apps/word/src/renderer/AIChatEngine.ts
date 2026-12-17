@@ -104,7 +104,7 @@ export class AIChatEngine {
   private conversations: Conversation[] = [];
   private activeConvId: string | null = null;
   private provider: string = 'ollama';
-  private model: string = 'qwen2.5:1.5b';
+  private model: string = AIProviderManager.getModelsForProvider('ollama')[0]?.id || 'Qwen3:8b';
   private pendingCancel: (() => void) | null = null;
 
   // ── Conversation Management ────────────────────────────────────────────────
