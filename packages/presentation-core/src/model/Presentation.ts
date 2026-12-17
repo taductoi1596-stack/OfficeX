@@ -25,6 +25,43 @@ export type SlideLayout =
   | 'titleOnly' 
   | 'blank';
 
+export interface PptTextRun {
+  text: string;
+  fontFamily?: string;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  color?: string;
+  highlightColor?: string;
+  isParagraphStart?: boolean;
+  bulletPrefix?: string;
+  align?: 'left' | 'center' | 'right' | 'justify';
+  spaceBefore?: number;
+  spaceAfter?: number;
+  lineHeight?: number;
+  indentLeft?: number;
+}
+
+export interface PptTableCellStyle {
+  fill?: string;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  fontSize?: number;
+  fontFamily?: string;
+  align?: 'left' | 'center' | 'right' | 'justify';
+  vAlign?: 'top' | 'middle' | 'bottom';
+  borderTop?: string;
+  borderBottom?: string;
+  borderLeft?: string;
+  borderRight?: string;
+  colSpan?: number;
+  rowSpan?: number;
+  covered?: boolean;
+}
+
 export interface ShapeFormat {
   fontFamily?: string;
   fontSize?: number;
@@ -35,20 +72,35 @@ export interface ShapeFormat {
   color?: string;
   highlightColor?: string;
   fillColor?: string;
+  fillGradient?: string;
+  fillImage?: string;
   borderColor?: string;
   borderWidth?: number;
   borderStyle?: 'solid' | 'dashed' | 'dotted' | 'none';
+  dashStyle?: 'solid' | 'dashed' | 'dotted';
+  arrowStart?: boolean;
+  arrowEnd?: boolean;
   textAlign?: 'left' | 'center' | 'right' | 'justify';
+  verticalAlign?: 'top' | 'middle' | 'bottom';
   lineHeight?: number;
+  padding?: { top: number; right: number; bottom: number; left: number };
   bullet?: boolean;
   numbering?: boolean;
   shapeType?: string;
+  customSvgPath?: string;
+  customSvgViewBox?: string;
+  shadowCss?: string;
+  flipH?: boolean;
+  flipV?: boolean;
   opacity?: number;
   rotation?: number;
   zIndex?: number;
   isTitle?: boolean;
   isSubtitle?: boolean;
   isContent?: boolean;
+  textRuns?: PptTextRun[];
+  tableCellStyles?: PptTableCellStyle[][];
+  tableColWidths?: number[];
 }
 
 export interface ShapeAnimation {
@@ -322,6 +374,8 @@ export class Presentation {
   public title: string;
   public slides: Slide[] = [];
   public activeSlideId: string | null = null;
+  public slideWidth: number = 960;
+  public slideHeight: number = 540;
 
   constructor(title: string = 'Presentation 1') {
     this.id = uuidv4();

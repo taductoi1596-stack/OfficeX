@@ -89,51 +89,158 @@ export class PaginationEngine {
     // nên vị trí tương đối giữa chúng vẫn đúng.
     let yShift = 0;
 
-    for (const lp of layout.paras) {
-      const paraSection = se.GetSectionForPara(doc, lp.paraIdx);
-      
-      // If we cross a section boundary and it's a NextPage break
-      if (paraSection.id !== currentSection.id) {
-        if (paraSection.breakType === 'NextPage' || paraSection.breakType === 'OddPage' || paraSection.breakType === 'EvenPage') {
-          if (page.lines.length > 0) {
-            pages.push(page);
-            pIdx++;
-            gTop += pageCapH;
-            currentSection = paraSection;
-            colInfo = getColInfo(currentSection.pageSetup);
-            printH = Math.max(100, (currentSection.pageSetup?.height || 1056) - (currentSection.pageSetup?.marginTop || 96) - (currentSection.pageSetup?.marginBottom || 96));
-            pageCapH = Math.max(100, colInfo.cols * printH);
-            page = { pageIdx: pIdx, lines: [], globalTop: gTop, section: currentSection };
+    const pushCurrentPage = () => {
+      pages.push(page);
+      pIdx++;
+      gTop += pageCapH;
+      page = { pageIdx: pIdx, lines: [], globalTop: gTop, section: currentSection };
+    };
+
+    const syncSection = (paraSection: typeof currentSection, firstRawY?: number) => {
+      if (paraSection.id === currentSection.id) return;
+      if (paraSection.breakType === 'NextPage' || paraSection.breakType === 'OddPage' || paraSection.breakType === 'EvenPage') {
+        if (page.lines.length > 0) {
+          pushCurrentPage();
+          if (firstRawY !== undefined && firstRawY + yShift < gTop) {
+            yShift = gTop - firstRawY;
           }
         }
-        currentSection = paraSection;
-        colInfo = getColInfo(currentSection.pageSetup);
-        printH = Math.max(100, (currentSection.pageSetup?.height || 1056) - (currentSection.pageSetup?.marginTop || 96) - (currentSection.pageSetup?.marginBottom || 96));
-        pageCapH = Math.max(100, colInfo.cols * printH);
-        page.section = currentSection;
       }
+      currentSection = paraSection;
+      colInfo = getColInfo(currentSection.pageSetup);
+      printH = Math.max(100, (currentSection.pageSetup?.height || 1056) - (currentSection.pageSetup?.marginTop || 96) - (currentSection.pageSetup?.marginBottom || 96));
+      pageCapH = Math.max(100, colInfo.cols * printH);
+      page.section = currentSection;
+    };
+
+    let idx = 0;
+    while (idx < layout.paras.length) {
+      const firstLp = layout.paras[idx];
+      const firstDocPara = doc.paras[firstLp.paraIdx];
+      const rowId = firstDocPara?.fmt?.tableId ? firstDocPara.fmt.tableRowId : undefined;
+
+      // ── Group table cells belonging to the same row so columns share identical page-break & yShift logic ──
+      if (rowId) {
+        const rowParas = [firstLp];
+        let j = idx + 1;
+        while (j < layout.paras.length) {
+          const nextLp = layout.paras[j];
+          const nextFmt = doc.paras[nextLp.paraIdx]?.fmt;
+          if (nextFmt?.tableId === firstDocPara?.fmt?.tableId && nextFmt?.tableRowId === rowId) {
+            rowParas.push(nextLp);
+            j++;
+          } else {
+            break;
+          }
+        }
+        idx = j;
+
+        const paraSection = se.GetSectionForPara(doc, firstLp.paraIdx);
+        const allRawY: number[] = [];
+        const allRawBottoms: number[] = [];
+        for (const rlp of rowParas) {
+          if (rlp.lines.length > 0) {
+            for (const rl of rlp.lines) {
+              allRawY.push(rl.y);
+              allRawBottoms.push(rl.y + rl.height);
+            }
+          } else if (rlp.y !== undefined) {
+            allRawY.push(rlp.y);
+            allRawBottoms.push(rlp.y + Math.max(rlp.height || 0, doc.paras[rlp.paraIdx]?.fmt?.minRowHeight || 0));
+          }
+        }
+
+        const rowStartRawY = allRawY.length > 0 ? Math.min(...allRawY) : firstLp.y;
+        const rowEndRawY = allRawBottoms.length > 0 ? Math.max(...allRawBottoms) : rowStartRawY;
+        const rowHeight = Math.max(0, rowEndRawY - rowStartRawY);
+
+        syncSection(paraSection, rowStartRawY);
+
+        // Manual page break before table row (outside already-empty page)
+        if (rowParas.some(rlp => doc.paras[rlp.paraIdx]?.fmt?.pageBreak)) {
+          if (page.lines.length > 0 && firstLp.paraIdx > currentSection.startParaIdx) {
+            pushCurrentPage();
+            yShift = gTop - rowStartRawY;
+          }
+        }
+
+        // Keep table row together on the next page when it crosses the page bottom and fits within a single page
+        if (rowEndRawY + yShift > gTop + pageCapH && rowHeight <= pageCapH && page.lines.length > 0) {
+          pushCurrentPage();
+          yShift = gTop - rowStartRawY;
+        }
+
+        // Assign all lines in the row across pages cleanly without letting later columns jump gTop backward
+        const marginTopPx = currentSection.pageSetup?.marginTop || 96;
+        let maxPageOffset = 0;
+        const extraPages: PageBox[] = [];
+
+        for (const rlp of rowParas) {
+          for (const rawLine of rlp.lines) {
+            const effectiveY = rawLine.y + yShift;
+            const relFromGTop = Math.max(0, effectiveY - gTop);
+            const pOffset = Math.min(500, Math.floor(relFromGTop / pageCapH));
+            if (pOffset > maxPageOffset) {
+              while (extraPages.length < pOffset) {
+                const nextPIdx = pIdx + extraPages.length + 1;
+                extraPages.push({
+                  pageIdx: nextPIdx,
+                  lines: [],
+                  globalTop: gTop + (extraPages.length + 1) * pageCapH,
+                  section: currentSection,
+                });
+              }
+              maxPageOffset = pOffset;
+            }
+            const targetPage = pOffset === 0 ? page : extraPages[pOffset - 1];
+            const relY = relFromGTop - pOffset * pageCapH;
+            const colIdx = Math.min(colInfo.cols - 1, Math.max(0, Math.floor(relY / printH)));
+            const colLocalY = relY - colIdx * printH;
+            targetPage.lines.push({
+              ...rawLine,
+              colIdx,
+              xOffset: colInfo.colLefts[colIdx] || 0,
+              yVisual: colLocalY + marginTopPx,
+              pageIdx: targetPage.pageIdx,
+            });
+          }
+        }
+
+        if (maxPageOffset > 0) {
+          pages.push(page);
+          for (let ep = 0; ep < extraPages.length - 1; ep++) {
+            pages.push(extraPages[ep]);
+          }
+          page = extraPages[extraPages.length - 1];
+          pIdx = page.pageIdx;
+          gTop = page.globalTop;
+        }
+        continue;
+      }
+
+      // ── Non-table paragraph ──
+      const lp = firstLp;
+      idx++;
+      const paraSection = se.GetSectionForPara(doc, lp.paraIdx);
+      const firstParaRawY = lp.lines[0]?.y ?? lp.y;
+      syncSection(paraSection, firstParaRawY);
 
       // Check for manual page break on the paragraph
       if (doc.paras[lp.paraIdx]?.fmt?.pageBreak) {
         if (page.lines.length > 0 && lp.paraIdx > currentSection.startParaIdx) {
-          pages.push(page);
-          pIdx++;
-          gTop += pageCapH;
-          page = { pageIdx: pIdx, lines: [], globalTop: gTop, section: currentSection };
+          pushCurrentPage();
+          yShift = gTop - firstParaRawY;
         }
       }
 
       for (const rawLine of lp.lines) {
-        // effectiveY = vị trí thực sau khi đã cộng offset từ các lần push ảnh trước
+        // effectiveY = vị trí thực sau khi đã cộng offset từ các lần push ảnh / ngắt trang trước
         const effectiveY = rawLine.y + yShift;
 
         // ── Standard overflow: advance pages until this line fits ──
         let safetyCounter = 0;
         while (effectiveY >= gTop + pageCapH && safetyCounter++ < 500) {
-          pages.push(page);
-          pIdx++;
-          gTop += pageCapH;
-          page = { pageIdx: pIdx, lines: [], globalTop: gTop, section: currentSection };
+          pushCurrentPage();
         }
 
         // Tính vị trí trong trang/cột hiện tại
@@ -143,50 +250,19 @@ export class PaginationEngine {
         const marginTopPx = currentSection.pageSetup?.marginTop || 96;
 
         // ── Image keep-together: đẩy ảnh sang trang sau nếu bị cắt ──
-        //
-        // Thay vì thay đổi gTop trực tiếp (gây sai vị trí lines sau),
-        // ta tăng yShift đúng bằng khoảng còn lại trong cột hiện tại.
-        // → tất cả lines sau đó đều tịnh tiến thêm cùng lượng này
-        // → chúng sẽ bắt đầu từ đầu trang tiếp theo, đúng vị trí.
         const imgToken = rawLine.tokens.find(t => t.fmt?.inlineImage);
         if (imgToken) {
           const imgH = imgToken.fmt.imageHeight ?? rawLine.height;
           const imgBottomInCol = colLocalY + imgH;
 
-          // DEBUG
-          console.log('[Pagination] image detected:', {
-            'rawLine.y': rawLine.y,
-            effectiveY,
-            colLocalY,
-            imgH,
-            imgBottomInCol,
-            printH,
-            willPush: imgBottomInCol > printH && imgH <= printH
-          });
-
           // Ảnh sẽ bị cắt nếu đáy vượt quá chiều cao cột
-          // Chỉ áp dụng nếu ảnh đủ nhỏ để vừa một trang (tránh loop vô hạn)
           if (imgBottomInCol > printH && imgH <= printH) {
-            // Khoảng trống còn lại trong cột hiện tại trước khi ảnh bắt đầu
-            // → đây là lượng chúng ta cần "nhảy qua" để sang đầu trang sau
             const gapToNextPage = printH - colLocalY;
             yShift += gapToNextPage;
 
-            // effectiveY mới = rawLine.y + yShift_mới
-            // = rawLine.y + yShift_cũ + gapToNextPage
-            // = effectiveY + gapToNextPage
-            // = colLocalY (trong gTop) + gapToNextPage + gTop
-            // = printH + gTop  → đầu chính xác của cột tiếp theo / trang tiếp theo
-
-            // Bây giờ tính lại vị trí với effectiveY mới
             const newEffectiveY = effectiveY + gapToNextPage;
-
-            // Advance page nếu cần
             while (newEffectiveY >= gTop + pageCapH && safetyCounter++ < 500) {
-              pages.push(page);
-              pIdx++;
-              gTop += pageCapH;
-              page = { pageIdx: pIdx, lines: [], globalTop: gTop, section: currentSection };
+              pushCurrentPage();
             }
 
             const newRelY = Math.max(0, newEffectiveY - gTop);
@@ -203,7 +279,7 @@ export class PaginationEngine {
               pageIdx: pIdx,
             });
 
-            continue; // bỏ qua path thông thường bên dưới
+            continue;
           }
         }
 

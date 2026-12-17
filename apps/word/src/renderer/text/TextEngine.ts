@@ -18,16 +18,33 @@ export class TextEngine {
    */
   public wrapParagraph(para: DocPara, firstLineAvailW: number, subsequentAvailW: number, lineSpacing: number = 1.0): TextPara {
     const m = Measurer.get();
+    const explicitLinePx = para.fmt?.lineSpacingPx;
+    const minLineH = (fmt: RunFmt) => {
+      const base = m.lineH(fmt, lineSpacing);
+      if (!explicitLinePx || explicitLinePx <= 0) return base;
+      if (para.fmt?.lineSpacingRule === 'exact') return explicitLinePx;
+      return Math.max(base, explicitLinePx);
+    };
 
-    // 1. Tokenize runs → word tokens
+    // 1. Tokenize runs -> newlines, tabs, spaces, and words
     type RawTok = { text: string; fmt: RunFmt; cs: number; ce: number };
     const rawToks: RawTok[] = [];
     let cp = 0;
     for (const run of para.runs) {
-      const parts = run.text.split(/(\s+)/u);
+      const parts = run.text.split(/(\r?\n|\t|[ \u00A0]+)/u);
       for (const part of parts) {
         if (!part && !run.fmt.inlineImage) continue;
-        rawToks.push({ text: part, fmt: run.fmt, cs: cp, ce: cp + part.length });
+        const normalized = part === '\r\n' ? '\n' : part;
+        let fmt = run.fmt;
+        // Clamp oversized inline images inside narrow table cells/pages so they don't clip across columns
+        if (fmt.inlineImage && (fmt.imageWidth ?? 100) > Math.max(firstLineAvailW, subsequentAvailW) && Math.max(firstLineAvailW, subsequentAvailW) > 16) {
+          const origW = fmt.imageWidth ?? 100;
+          const origH = fmt.imageHeight ?? 100;
+          const maxW = Math.max(16, Math.min(firstLineAvailW, subsequentAvailW));
+          const scale = maxW / origW;
+          fmt = { ...fmt, imageWidth: Math.round(maxW), imageHeight: Math.max(8, Math.round(origH * scale)) };
+        }
+        rawToks.push({ text: normalized, fmt, cs: cp, ce: cp + part.length });
         cp += part.length;
       }
     }
@@ -36,12 +53,12 @@ export class TextEngine {
     const lines: TextLine[] = [];
 
     if (rawToks.length === 0) {
-      const lh = m.lineH(defFmt, lineSpacing);
+      const lh = minLineH(defFmt);
       lines.push({ 
         tokens: [], width: 0, height: lh, baseline: m.ascH(defFmt),
         charStart: 0, charEnd: 0 
       });
-      return { paraIdx: para.id ? 0 : 0, lines }; // We'll pass paraIdx from caller instead
+      return { paraIdx: 0, lines };
     }
 
     let lToks: TextToken[] = [];
@@ -52,11 +69,11 @@ export class TextEngine {
     let isFirstLine = true;
     let firstInLine = true;
 
-    const flush = (charEnd: number, isLastLine = false) => {
+    const flush = (charEnd: number, _isLastLine = false) => {
       lines.push({ 
         tokens: lToks, 
         width: lW,
-        height: lH || m.lineH(defFmt, lineSpacing),
+        height: lH || minLineH(defFmt),
         baseline: lAsc || m.ascH(defFmt),
         charStart: lCS, 
         charEnd 
@@ -66,19 +83,27 @@ export class TextEngine {
       firstInLine = true;
     };
 
+    const maxLineW = Math.max(firstLineAvailW, subsequentAvailW);
+
     // Pre-process tokens: break long continuous words character-by-character if they exceed line width
     const processedToks: RawTok[] = [];
+    let seenLineBreak = false;
     for (const tok of rawToks) {
-      const isWS = /^\s+$/.test(tok.text);
+      if (tok.text === '\n' || tok.text === '\t') {
+        if (tok.text === '\n') seenLineBreak = true;
+        processedToks.push(tok);
+        continue;
+      }
+      const isWS = /^[ \u00A0]+$/.test(tok.text);
       if (isWS || !tok.text) {
         processedToks.push(tok);
         continue;
       }
 
       const w = m.measure(tok.text, tok.fmt);
-      const rightBound = processedToks.length === 0 ? firstLineAvailW : subsequentAvailW;
+      const rightBound = !seenLineBreak && processedToks.length === 0 ? firstLineAvailW : Math.max(1, subsequentAvailW || maxLineW);
 
-      if (w > rightBound) {
+      if (w > rightBound && rightBound > 4) {
         let curStr = '';
         let startCs = tok.cs;
         for (let i = 0; i < tok.text.length; i++) {
@@ -100,15 +125,51 @@ export class TextEngine {
       }
     }
 
+    const tabStops = para.fmt?.tabStops;
+    const calcTabWidth = (curX: number, avail: number): number => {
+      if (tabStops && tabStops.length > 0) {
+        const stop = tabStops.find(t => t.pos > curX + 2);
+        if (stop) {
+          return Math.max(8, Math.min(avail - curX, stop.pos - curX));
+        }
+      }
+      const gridStep = 48;
+      const nextStop = Math.ceil((curX + 6) / gridStep) * gridStep;
+      return Math.max(12, nextStop - curX);
+    };
+
     for (const tok of processedToks) {
-      const isWS = /^\s+$/.test(tok.text);
+      if (tok.text === '\n') {
+        flush(tok.cs, false);
+        lCS = tok.ce;
+        continue;
+      }
+
+      const rightBound = isFirstLine ? firstLineAvailW : subsequentAvailW;
+
+      if (tok.text === '\t') {
+        const tabW = calcTabWidth(lW, rightBound);
+        const lh = minLineH(tok.fmt);
+        const asc = m.ascH(tok.fmt);
+        if (!firstInLine && lW + tabW > rightBound + 4) {
+          flush(tok.cs, false);
+          lCS = tok.cs;
+        }
+        const finalTabW = firstInLine ? calcTabWidth(0, isFirstLine ? firstLineAvailW : subsequentAvailW) : tabW;
+        lToks.push({
+          text: '\t', width: finalTabW, fmt: tok.fmt,
+          paraIdx: 0, charStart: tok.cs, charEnd: tok.ce
+        });
+        lW += finalTabW; lH = Math.max(lH, lh); lAsc = Math.max(lAsc, asc); firstInLine = false;
+        continue;
+      }
+
+      const isWS = /^[ \u00A0]+$/.test(tok.text);
       const w    = m.measure(tok.text, tok.fmt);
-      const lh   = m.lineH(tok.fmt, lineSpacing);
+      const lh   = minLineH(tok.fmt);
       const asc  = m.ascH(tok.fmt);
 
       if (firstInLine && isWS) { lCS = tok.ce; continue; }
-      
-      const rightBound = isFirstLine ? firstLineAvailW : subsequentAvailW;
 
       if (!firstInLine && lW + w > rightBound && !isWS) {
         flush(tok.cs, false); lCS = tok.cs;

@@ -273,8 +273,10 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                 if (para.fmt.tableRowIdx !== 0 || para.fmt.tableColIdx !== 0) return null; // Only show on first cell
 
                 const pLines = page.lines.filter(l => l.paraIdx === firstParaIdx);
-                const firstY = pLines[0].y - pi * printH;
-                const left = 0; // The table starts at left=0 (leftIndent=0 for first col usually)
+                const firstY = pLines.length > 0
+                  ? (pLines[0].yVisual !== undefined ? pLines[0].yVisual - marginTop : pLines[0].y - pi * printH)
+                  : 0;
+                const left = 0; // The table starts at left=0
 
                 return (
                   <div key={`th-${tId}`} 
@@ -335,8 +337,12 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                   }
                 }
 
-                // Compute row max heights for tables
+                const lineLocalTop = (l: typeof page.lines[number]) =>
+                  l.yVisual !== undefined ? (l.yVisual - marginTop) : (l.y - pi * printH);
+
+                // Compute row visual tops & max heights on this page
                 const maxRowHeights: Record<string, Record<number, number>> = {};
+                const rowVisualTops: Record<string, Record<number, number>> = {};
                 for (const group of groups) {
                   const p = doc.paras[group.paraIdx];
                   if (p?.fmt?.tableId && p.fmt.tableRowIdx !== undefined) {
@@ -345,9 +351,13 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                     const allLines = page.lines.filter(l => group.allParaIndices.includes(l.paraIdx));
                     let cellH = p.fmt.minRowHeight || 20;
                     if (allLines.length) {
-                      const fY = allLines[0].y - pi * printH;
-                      const lY = allLines[allLines.length - 1].y - pi * printH + allLines[allLines.length - 1].height;
+                      const fY = Math.min(...allLines.map(lineLocalTop));
+                      const lY = Math.max(...allLines.map(l => lineLocalTop(l) + l.height));
                       cellH = Math.max(lY - fY, cellH);
+                      if (!rowVisualTops[tId]) rowVisualTops[tId] = {};
+                      rowVisualTops[tId][rIdx] = rowVisualTops[tId][rIdx] !== undefined
+                        ? Math.min(rowVisualTops[tId][rIdx], fY)
+                        : fY;
                     } else {
                       const pLayout = layout.paras[group.paraIdx];
                       if (pLayout) {
@@ -372,12 +382,17 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                   let firstY = 0;
                   let lastY = 20;
                   if (allLines.length) {
-                    firstY = allLines[0].y - pi * printH;
-                    const lastLine = allLines[allLines.length - 1];
-                    lastY = lastLine.y - pi * printH + lastLine.height;
+                    firstY = Math.min(...allLines.map(lineLocalTop));
+                    lastY = Math.max(...allLines.map(l => lineLocalTop(l) + l.height));
+                  } else if (isTable && fmt.tableId && fmt.tableRowIdx !== undefined && rowVisualTops[fmt.tableId]?.[fmt.tableRowIdx] !== undefined) {
+                    firstY = rowVisualTops[fmt.tableId][fmt.tableRowIdx];
+                    lastY = firstY + (maxRowHeights[fmt.tableId]?.[fmt.tableRowIdx] || fmt.minRowHeight || 20);
                   } else {
                     firstY = (layout.paras[paraIdx]?.y || 0) - pi * printH;
                     lastY = firstY + (layout.paras[paraIdx]?.height || 20);
+                  }
+                  if (isTable && fmt.tableId && fmt.tableRowIdx !== undefined && rowVisualTops[fmt.tableId]?.[fmt.tableRowIdx] !== undefined) {
+                    firstY = rowVisualTops[fmt.tableId][fmt.tableRowIdx];
                   }
                   
                   let height = Math.max(lastY - firstY, fmt.minRowHeight || 0);
@@ -387,7 +402,9 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                     const rSpan = fmt.tableRowSpan || 1;
                     let sumH = 0;
                     for (let r = rIdx; r < rIdx + rSpan; r++) {
-                      sumH += maxRowHeights[tId]?.[r] || height;
+                      const rh = maxRowHeights[tId]?.[r];
+                      if (rh !== undefined) sumH += rh;
+                      else if (r === rIdx) sumH += height;
                     }
                     height = Math.max(height, sumH);
                   }
@@ -395,7 +412,7 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                  let left = fmt.leftIndent || 0;
                  let right = fmt.rightIndent || 0;
                  let width: string | number = 'auto';
-                 let b = isTable ? (fmt.tableBorders || {}) : (fmt.borders || {});
+                 let b = isTable ? (fmt.tableBorders || fmt.borders || {}) : (fmt.borders || {});
                  // For tables: use custom shading (user-set) if available, otherwise fall back to theme tableBg
                  let shading = isTable ? (fmt.shading || fmt.tableBg) : fmt.shading;
 
@@ -403,9 +420,15 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                     const cIdx = fmt.tableColIdx;
                     const cSpan = fmt.tableColSpan || 1;
                     const colWidths = fmt.tableColWidths;
+                    const contentW = Math.max(100, PW - marginLeft - marginRight);
+                    const avgColW = colWidths.length > 0
+                      ? colWidths.reduce((a, b) => a + b, 0) / colWidths.length
+                      : Math.max(60, contentW / Math.max(1, cIdx + cSpan));
 
-                    const parentLeft = colWidths.slice(0, cIdx).reduce((a, b) => a + b, 0);
-                    const parentWidth = colWidths.slice(cIdx, cIdx + cSpan).reduce((a, b) => a + b, 0);
+                    const parentLeft = colWidths.slice(0, cIdx).reduce((a, b) => a + b, 0)
+                      + (cIdx > colWidths.length ? (cIdx - colWidths.length) * avgColW : 0);
+                    const sliceW = colWidths.slice(cIdx, cIdx + cSpan).reduce((a, b) => a + b, 0);
+                    const parentWidth = sliceW > 0 ? sliceW : Math.max(40, avgColW * cSpan);
 
                     const subCols = fmt.tableSubCols || 1;
                     const subCIdx = fmt.tableSubColIdx || 0;
@@ -567,23 +590,16 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                  const rSpan = fmt.tableRowSpan || 1;
                  if (rSpan > 1 && isTable && fmt.tableId) {
                    const rIdx = fmt.tableRowIdx || 0;
+                   const tId = fmt.tableId;
                    const targetRowEnd = rIdx + rSpan - 1;
-                   let maxBottom = firstY + height;
-
-                   for (let i = 0; i < doc.paras.length; i++) {
-                     const p = doc.paras[i];
-                     if ((p.fmt || {}).tableId === fmt.tableId) {
-                       const pRIdx = (p.fmt || {}).tableRowIdx ?? 0;
-                       if (pRIdx >= rIdx && pRIdx <= targetRowEnd) {
-                         const pY = layout.paras[i]?.y ?? 0;
-                         const pH = layout.paras[i]?.height ?? 24;
-                         if (pY + pH > maxBottom) {
-                           maxBottom = pY + pH;
-                         }
-                       }
-                     }
+                   let spanTotalH = 0;
+                   for (let r = rIdx; r <= targetRowEnd; r++) {
+                     const rowH = maxRowHeights[tId]?.[r];
+                     if (rowH !== undefined) spanTotalH += rowH;
                    }
-                   cellHeight = maxBottom - firstY;
+                   if (spanTotalH > 0) {
+                     cellHeight = Math.max(height, spanTotalH);
+                   }
                  }
 
                  return (
@@ -618,27 +634,33 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
              })()}
 
               {/* Text lines */}
-              {page.lines.map(line => {
-                 let lineLocalY = line.yVisual !== undefined ? (line.yVisual - marginTop) : (line.y - pi * printH);
-                 let lineLeft = line.xOffset || 0;
-                 const para = doc.paras[line.paraIdx];
-                 if (para?.fmt?.isCovered) return null;
+              {(() => {
+                const printableW = Math.max(100, PW - marginLeft - marginRight);
+                return page.lines.map(line => {
+                  let lineLocalY = line.yVisual !== undefined ? (line.yVisual - marginTop) : (line.y - pi * printH);
+                  let lineLeft = line.xOffset || 0;
+                  const para = doc.paras[line.paraIdx];
+                  if (para?.fmt?.isCovered) return null;
 
-                 if (para?.fmt?.tableId && para?.fmt?.cellVAlign) {
-                   const vAlign = para.fmt.cellVAlign;
-                   const paraH = layout.paras[line.paraIdx]?.height || line.height;
-                   const rowH = para.fmt.minRowHeight || 28;
-                   if (vAlign === 'middle') {
-                     lineLocalY += Math.max(0, (rowH - paraH) / 2);
-                   } else if (vAlign === 'bottom') {
-                     lineLocalY += Math.max(0, rowH - paraH - 4);
-                   }
-                 }
+                  if (para?.fmt?.tableId && para?.fmt?.cellVAlign && para.fmt.tableRowId) {
+                    const vAlign = para.fmt.cellVAlign;
+                    const paraH = layout.paras[line.paraIdx]?.height || line.height;
+                    const rowH = para.fmt.minRowHeight || paraH;
+                    if (vAlign === 'middle') {
+                      lineLocalY += Math.max(0, (rowH - paraH) / 2);
+                    } else if (vAlign === 'bottom') {
+                      lineLocalY += Math.max(0, rowH - paraH - 4);
+                    }
+                  }
                 const { listType, listLevel = 0 } = para?.fmt ?? {};
+                const isTableCellLine = Boolean(para?.fmt?.tableId && line.bounds);
+                const cellClipPath = isTableCellLine
+                  ? `inset(-6px ${Math.max(0, printableW - line.bounds.right)}px -6px ${Math.max(0, line.bounds.left)}px)`
+                  : undefined;
 
                 return (
                   <div key={`${pi}-${line.paraIdx}-${line.lineIdx}`}
-                    style={{ position: 'absolute', top: lineLocalY, left: lineLeft, right: 0, height: line.height, overflow: 'visible' }}>
+                    style={{ position: 'absolute', top: lineLocalY, left: lineLeft, right: 0, height: line.height, overflow: 'visible', clipPath: cellClipPath }}>
                     
                     {/* Line Number Marker */}
                     {pageSetup.lineNumbers && pageSetup.lineNumbers !== 'none' && !para?.fmt?.suppressLineNumbers && (() => {
@@ -805,6 +827,7 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                         <span key={ti} style={{
                           position: 'absolute',
                           left: tok.x, top: shift,
+                          width: tok.text === '\t' ? tok.width : undefined,
                           height: line.height, lineHeight: `${line.height}px`,
                           whiteSpace: 'pre',
                           fontSize: `${((f.fontSize ?? DEF_SIZE) * PT_PX).toFixed(2)}px`,
@@ -820,7 +843,7 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                           textDecoration: textDecoration.filter(Boolean).join(' ') || 'none',
                           textShadow: textShadows.length > 0 ? textShadows.join(', ') : undefined,
                         }}>
-                          {textToRender}
+                          {tok.text === '\t' ? '' : textToRender}
                         </span>
                       );
                     })}
@@ -839,7 +862,8 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                     )}
                   </div>
                 );
-              })}
+                });
+              })()}
 
               {/* Caret */}
               {sc && sc.pageIdx === pi && (
@@ -856,14 +880,56 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
             </div>
 
             {/* Headers and Footers */}
-            {!isEditingHeaderFooter && (pageSetup.headerL || pageSetup.headerC || pageSetup.headerR) && (
+            {!isEditingHeaderFooter && page.headerLayout && page.headerLayout.paras.length > 0 && (
+              <div style={{ position: 'absolute', top: Math.max(18, pageSetup.marginTop * 0.35), left: pageSetup.marginLeft, width: Math.max(100, PW - pageSetup.marginLeft - pageSetup.marginRight), height: Math.max(24, pageSetup.marginTop - 22), overflow: 'hidden', pointerEvents: 'none', zIndex: 10 }}>
+                {page.headerLayout.paras.flatMap(lp => lp.lines.map((hl, hli) => (
+                  <div key={`hdr-${pi}-${lp.paraIdx}-${hli}`} style={{ position: 'absolute', top: hl.y, left: 0, right: 0, height: hl.height }}>
+                    {hl.tokens.map((tok, ti) => (
+                      tok.fmt.inlineImage ? (
+                        <img key={ti} src={tok.fmt.inlineImage} alt="" style={{ position: 'absolute', left: tok.x, top: 0, width: tok.fmt.imageWidth || 80, height: tok.fmt.imageHeight || 30, objectFit: 'contain' }} />
+                      ) : (
+                        <span key={ti} style={{
+                          position: 'absolute', left: tok.x, top: 0, height: hl.height, lineHeight: `${hl.height}px`, whiteSpace: 'pre',
+                          fontSize: `${((tok.fmt.fontSize ?? 10) * PT_PX).toFixed(2)}px`,
+                          fontWeight: tok.fmt.bold ? 'bold' : 'normal', fontStyle: tok.fmt.italic ? 'italic' : 'normal',
+                          fontFamily: `${(tok.fmt.fontFamily || DEF_FONT).replace(/['"]/g, '')}, Arial, sans-serif`,
+                          color: tok.fmt.color ?? '#334155',
+                        }}>{tok.text === '\t' ? '' : tok.text}</span>
+                      )
+                    ))}
+                  </div>
+                )))}
+              </div>
+            )}
+            {!isEditingHeaderFooter && !page.headerLayout?.paras?.length && (pageSetup.headerL || pageSetup.headerC || pageSetup.headerR) && (
               <div style={{ position: 'absolute', top: pageSetup.marginTop / 2, left: pageSetup.marginLeft, right: pageSetup.marginRight, display: 'flex', height: 32, alignItems: 'center', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', pointerEvents: 'none', zIndex: 10 }}>
                 <div style={{ flex: 1, textAlign: 'left' }}>{pageSetup.headerL}</div>
                 <div style={{ flex: 1, textAlign: 'center' }}>{pageSetup.headerC}</div>
                 <div style={{ flex: 1, textAlign: 'right' }}>{pageSetup.headerR}</div>
               </div>
             )}
-            {!isEditingHeaderFooter && (
+            {!isEditingHeaderFooter && page.footerLayout && page.footerLayout.paras.length > 0 && (
+              <div style={{ position: 'absolute', bottom: Math.max(12, pageSetup.marginBottom * 0.25), left: pageSetup.marginLeft, width: Math.max(100, PW - pageSetup.marginLeft - pageSetup.marginRight), height: Math.max(24, pageSetup.marginBottom - 20), overflow: 'hidden', pointerEvents: 'none', zIndex: 10 }}>
+                {page.footerLayout.paras.flatMap(lp => lp.lines.map((fl, fli) => (
+                  <div key={`ftr-${pi}-${lp.paraIdx}-${fli}`} style={{ position: 'absolute', top: fl.y, left: 0, right: 0, height: fl.height }}>
+                    {fl.tokens.map((tok, ti) => (
+                      tok.fmt.inlineImage ? (
+                        <img key={ti} src={tok.fmt.inlineImage} alt="" style={{ position: 'absolute', left: tok.x, top: 0, width: tok.fmt.imageWidth || 80, height: tok.fmt.imageHeight || 30, objectFit: 'contain' }} />
+                      ) : (
+                        <span key={ti} style={{
+                          position: 'absolute', left: tok.x, top: 0, height: fl.height, lineHeight: `${fl.height}px`, whiteSpace: 'pre',
+                          fontSize: `${((tok.fmt.fontSize ?? 10) * PT_PX).toFixed(2)}px`,
+                          fontWeight: tok.fmt.bold ? 'bold' : 'normal', fontStyle: tok.fmt.italic ? 'italic' : 'normal',
+                          fontFamily: `${(tok.fmt.fontFamily || DEF_FONT).replace(/['"]/g, '')}, Arial, sans-serif`,
+                          color: tok.fmt.color ?? '#334155',
+                        }}>{tok.text === '\t' ? '' : tok.text}</span>
+                      )
+                    ))}
+                  </div>
+                )))}
+              </div>
+            )}
+            {!isEditingHeaderFooter && !page.footerLayout?.paras?.length && (
               <div style={{ position: 'absolute', bottom: pageSetup.marginBottom / 2, left: pageSetup.marginLeft, right: pageSetup.marginRight, display: 'flex', height: 32, alignItems: 'center', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', pointerEvents: 'none', zIndex: 10 }}>
                 <div style={{ flex: 1, textAlign: 'left' }}>{pageSetup.footerL}</div>
                 <div style={{ flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 'bold', fontFamily: 'Times New Roman, serif' }}>

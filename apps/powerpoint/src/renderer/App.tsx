@@ -82,6 +82,128 @@ interface SlideLivePreviewProps {
   className?: string;
 }
 
+const getShapeWrapperTransforms = (shape: Shape): React.CSSProperties => {
+  const rot = shape.format.rotation || 0;
+  const isLine = shape.type === 'line' || shape.type === 'arrow-line' || shape.type === 'double-arrow-line';
+  const sx = !isLine && shape.format.flipH ? -1 : 1;
+  const sy = !isLine && shape.format.flipV ? -1 : 1;
+  const transforms: string[] = [];
+  if (rot) transforms.push(`rotate(${rot}deg)`);
+  if (sx !== 1 || sy !== 1) transforms.push(`scale(${sx}, ${sy})`);
+  return {
+    transform: transforms.length > 0 ? transforms.join(' ') : undefined,
+    transformOrigin: 'center center',
+    opacity: shape.format.opacity !== undefined ? shape.format.opacity : 1,
+    boxShadow: shape.format.shadowCss && (shape.type === 'rectangle' || shape.type === 'rounded-rect' || shape.type === 'image')
+      ? shape.format.shadowCss
+      : undefined,
+  };
+};
+
+const ShapeRichText: React.FC<{ shape: Shape; fontScale?: number }> = ({ shape, fontScale = 1 }) => {
+  const vJustify =
+    shape.format.verticalAlign === 'top'
+      ? 'justify-start'
+      : shape.format.verticalAlign === 'bottom'
+      ? 'justify-end'
+      : 'justify-center';
+  const pad = shape.format.padding;
+  const padStyle: React.CSSProperties = pad
+    ? {
+        paddingTop: `${Math.max(1, Math.round(pad.top * fontScale))}px`,
+        paddingRight: `${Math.max(2, Math.round(pad.right * fontScale))}px`,
+        paddingBottom: `${Math.max(1, Math.round(pad.bottom * fontScale))}px`,
+        paddingLeft: `${Math.max(2, Math.round(pad.left * fontScale))}px`,
+      }
+    : {};
+
+  const runs = shape.format.textRuns;
+  if (Array.isArray(runs) && runs.length > 0) {
+    // Group runs into paragraphs
+    const paragraphs: Array<typeof runs> = [];
+    let currentPara: typeof runs = [];
+    runs.forEach((r, idx) => {
+      if (r.isParagraphStart && idx > 0) {
+        paragraphs.push(currentPara);
+        currentPara = [];
+      }
+      currentPara.push(r);
+    });
+    if (currentPara.length > 0) paragraphs.push(currentPara);
+
+    return (
+      <div
+        className={`w-full h-full flex flex-col ${vJustify} overflow-hidden break-words`}
+        style={{ ...padStyle }}
+      >
+        {paragraphs.map((pRuns, pIdx) => {
+          const pAlign = pRuns[0]?.align || shape.format.textAlign || 'left';
+          const pLineH = pRuns[0]?.lineHeight || shape.format.lineHeight || 1.25;
+          return (
+            <div
+              key={pIdx}
+              style={{
+                textAlign: pAlign,
+                lineHeight: pLineH,
+                whiteSpace: 'pre-wrap',
+                minHeight: '1em',
+              }}
+            >
+              {pRuns[0]?.bulletPrefix && (
+                <span
+                  style={{
+                    fontFamily: pRuns[0].fontFamily || shape.format.fontFamily || 'Inter',
+                    fontSize: `${Math.max(6, (pRuns[0].fontSize || shape.format.fontSize || 18) * fontScale)}px`,
+                    color: pRuns[0].color || shape.format.color || '#0f172a',
+                  }}
+                >
+                  {pRuns[0].bulletPrefix}
+                </span>
+              )}
+              {pRuns.map((run, rIdx) => (
+                <span
+                  key={rIdx}
+                  style={{
+                    fontFamily: run.fontFamily || shape.format.fontFamily || 'Inter',
+                    fontSize: `${Math.max(6, (run.fontSize || shape.format.fontSize || 18) * fontScale)}px`,
+                    fontWeight: run.bold ? 'bold' : 'normal',
+                    fontStyle: run.italic ? 'italic' : 'normal',
+                    textDecoration: run.underline ? 'underline' : run.strikethrough ? 'line-through' : 'none',
+                    color: run.color || shape.format.color || '#0f172a',
+                    backgroundColor: run.highlightColor || 'transparent',
+                  }}
+                >
+                  {run.text}
+                </span>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`w-full h-full flex flex-col ${vJustify} overflow-hidden whitespace-pre-wrap break-words`}
+      style={{
+        ...padStyle,
+        fontFamily: shape.format.fontFamily || 'Inter',
+        fontSize: `${Math.max(6, (shape.format.fontSize || 18) * fontScale)}px`,
+        fontWeight: shape.format.bold ? 'bold' : 'normal',
+        fontStyle: shape.format.italic ? 'italic' : 'normal',
+        textDecoration: shape.format.underline ? 'underline' : shape.format.strikethrough ? 'line-through' : 'none',
+        color: shape.format.color || '#0f172a',
+        backgroundColor: shape.format.highlightColor || 'transparent',
+        textAlign: shape.format.textAlign || 'left',
+        lineHeight: shape.format.lineHeight || 1.25,
+      }}
+    >
+      {shape.content}
+    </div>
+  );
+};
+
 const SlideLivePreview: React.FC<SlideLivePreviewProps> = ({
   slide,
   dim,
@@ -135,7 +257,7 @@ const SlideLivePreview: React.FC<SlideLivePreviewProps> = ({
           pointerEvents: 'none',
         }}
       >
-        {slide.shapes.map((shape) => (
+        {slide.shapes.map((shape, sIdx) => (
           <div
             key={shape.id}
             style={{
@@ -144,7 +266,8 @@ const SlideLivePreview: React.FC<SlideLivePreviewProps> = ({
               top: `${shape.y}px`,
               width: `${shape.width}px`,
               height: `${shape.height}px`,
-              zIndex: shape.format.zIndex || 1,
+              zIndex: shape.format.zIndex || sIdx + 1,
+              ...getShapeWrapperTransforms(shape),
             }}
           >
             {shape.type === 'video' ? (
@@ -159,21 +282,8 @@ const SlideLivePreview: React.FC<SlideLivePreviewProps> = ({
               renderShapeGraphic(shape)
             )}
             {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.content && (
-              <div
-                className="absolute inset-0 p-2 flex flex-col justify-center overflow-hidden whitespace-pre-wrap break-words"
-                style={{
-                  fontFamily: shape.format.fontFamily || 'Inter',
-                  fontSize: `${shape.format.fontSize || 18}px`,
-                  fontWeight: shape.format.bold ? 'bold' : 'normal',
-                  fontStyle: shape.format.italic ? 'italic' : 'normal',
-                  textDecoration: shape.format.underline ? 'underline' : shape.format.strikethrough ? 'line-through' : 'none',
-                  color: shape.format.color || '#0f172a',
-                  backgroundColor: shape.format.highlightColor || 'transparent',
-                  textAlign: shape.format.textAlign || 'left',
-                  lineHeight: shape.format.lineHeight || 1.25,
-                }}
-              >
-                {shape.content}
+              <div className="absolute inset-0 p-1">
+                <ShapeRichText shape={shape} />
               </div>
             )}
           </div>
@@ -200,6 +310,7 @@ export const PPTApp = () => {
 
   // Selection State
   const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
+  const [editingTextShapeId, setEditingTextShapeId] = useState<string | null>(null);
   const [clipboardShape, setClipboardShape] = useState<Shape | null>(null);
   const [formatPainterSource, setFormatPainterSource] = useState<ShapeFormat | null>(null);
 
@@ -1392,6 +1503,8 @@ export const PPTApp = () => {
       });
     });
 
+    presentation.slideWidth = newDim.width;
+    presentation.slideHeight = newDim.height;
     setSlideSize(size.id);
     pushHistory(presentation);
     setVersion(v => v + 1);
@@ -2231,11 +2344,22 @@ export const PPTApp = () => {
 
   // Render SVG Path according to Shape Type
   const renderShapeGraphic = (shape: Shape) => {
-    const w = shape.width;
-    const h = shape.height;
+    const w = Math.max(1, shape.width);
+    const h = Math.max(1, shape.height);
     const fill = shape.format.fillColor || 'transparent';
+    const fillGrad = shape.format.fillGradient;
+    const fillImg = shape.format.fillImage;
     const stroke = shape.format.borderColor || 'transparent';
     const strokeWidth = shape.format.borderWidth || 0;
+    const dashArray = shape.format.dashStyle === 'dotted' ? '2,4' : shape.format.dashStyle === 'dashed' ? '6,4' : undefined;
+
+    if (shape.format.customSvgPath) {
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox={shape.format.customSvgViewBox || '0 0 100 100'} preserveAspectRatio="none">
+          <path d={shape.format.customSvgPath} fill={fill} stroke={stroke} strokeWidth={strokeWidth > 0 ? strokeWidth : 0} strokeDasharray={dashArray} vectorEffect="non-scaling-stroke" />
+        </svg>
+      );
+    }
 
     switch (shape.type) {
       case 'circle':
@@ -2430,17 +2554,48 @@ export const PPTApp = () => {
         );
       case 'line':
       case 'arrow-line':
-      case 'double-arrow-line':
+      case 'double-arrow-line': {
+        const lineStroke = stroke !== 'transparent' ? stroke : '#334155';
+        const sw = Math.max(1, strokeWidth || 2);
+        const isVert = w <= 6 && h > 6;
+        const isHoriz = h <= 6 && w > 6;
+        const x1 = isVert ? w / 2 : (shape.format.flipH ? w : 0);
+        const y1 = isHoriz ? h / 2 : (shape.format.flipV ? h : 0);
+        const x2 = isVert ? w / 2 : (shape.format.flipH ? 0 : w);
+        const y2 = isHoriz ? h / 2 : (shape.format.flipV ? 0 : h);
+        const markerEndId = (shape.type === 'arrow-line' || shape.type === 'double-arrow-line' || shape.format.arrowEnd) ? `arr-end-${shape.id}` : undefined;
+        const markerStartId = (shape.type === 'double-arrow-line' || shape.format.arrowStart) ? `arr-start-${shape.id}` : undefined;
+
         return (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="w-full h-0.5 bg-current" style={{ backgroundColor: stroke !== 'transparent' ? stroke : '#334155' }}></div>
-          </div>
+          <svg className="absolute inset-0 w-full h-full overflow-visible pointer-events-none" viewBox={`0 0 ${w} ${h}`}>
+            <defs>
+              {markerEndId && (
+                <marker id={markerEndId} markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L8,3 z" fill={lineStroke} />
+                </marker>
+              )}
+              {markerStartId && (
+                <marker id={markerStartId} markerWidth="8" markerHeight="8" refX="1" refY="3" orient="auto">
+                  <path d="M8,0 L8,6 L0,3 z" fill={lineStroke} />
+                </marker>
+              )}
+            </defs>
+            <line
+              x1={x1} y1={y1} x2={x2} y2={y2}
+              stroke={lineStroke}
+              strokeWidth={sw}
+              strokeDasharray={dashArray}
+              markerStart={markerStartId ? `url(#${markerStartId})` : undefined}
+              markerEnd={markerEndId ? `url(#${markerEndId})` : undefined}
+            />
+          </svg>
         );
+      }
       case 'image':
         return (
           <div className="absolute inset-0 overflow-hidden pointer-events-none rounded">
             {shape.imageUrl ? (
-              <img src={shape.imageUrl} alt="Slide Graphic" className="w-full h-full object-cover" />
+              <img src={shape.imageUrl} alt="Slide Graphic" className="w-full h-full object-fill" />
             ) : (
               <div className="w-full h-full bg-slate-100 dark:bg-slate-800 flex flex-col items-center justify-center text-xs text-muted-foreground gap-1 border border-dashed border-slate-300">
                 <span className="text-2xl">🖼️</span>
@@ -2449,8 +2604,69 @@ export const PPTApp = () => {
             )}
           </div>
         );
-      case 'table':
+      case 'table': {
         const tableData = shape.tableData || [['Tiêu đề 1', 'Tiêu đề 2', 'Tiêu đề 3'], ['Dữ liệu 1', 'Dữ liệu 2', 'Dữ liệu 3'], ['Dữ liệu 4', 'Dữ liệu 5', 'Dữ liệu 6']];
+        const importedStyles = shape.format.tableCellStyles;
+        const importedColWidths = shape.format.tableColWidths;
+
+        if (Array.isArray(importedStyles) && importedStyles.length > 0) {
+          return (
+            <div className="absolute inset-0 overflow-auto">
+              <table className="w-full h-full border-collapse text-xs">
+                {Array.isArray(importedColWidths) && importedColWidths.length > 0 && (
+                  <colgroup>
+                    {importedColWidths.map((cw, ci) => (
+                      <col key={ci} style={{ width: `${cw}%` }} />
+                    ))}
+                  </colgroup>
+                )}
+                <tbody>
+                  {tableData.map((row, r) => (
+                    <tr key={r}>
+                      {row.map((cell, c) => {
+                        const cs = importedStyles[r]?.[c];
+                        if (cs?.covered) return null;
+                        return (
+                          <td
+                            key={c}
+                            colSpan={cs?.colSpan && cs.colSpan > 1 ? cs.colSpan : undefined}
+                            rowSpan={cs?.rowSpan && cs.rowSpan > 1 ? cs.rowSpan : undefined}
+                            className="p-1.5"
+                            style={{
+                              backgroundColor: cs?.fill || 'transparent',
+                              color: cs?.color || '#0f172a',
+                              fontWeight: cs?.bold ? 'bold' : 'normal',
+                              fontStyle: cs?.italic ? 'italic' : 'normal',
+                              fontSize: cs?.fontSize ? `${cs.fontSize}px` : '12px',
+                              fontFamily: cs?.fontFamily || 'Inter',
+                              textAlign: cs?.align || 'left',
+                              verticalAlign: cs?.vAlign || 'middle',
+                              borderTop: cs?.borderTop || '1px solid #cbd5e1',
+                              borderBottom: cs?.borderBottom || '1px solid #cbd5e1',
+                              borderLeft: cs?.borderLeft || '1px solid #cbd5e1',
+                              borderRight: cs?.borderRight || '1px solid #cbd5e1',
+                            }}
+                          >
+                            <input
+                              className="w-full bg-transparent outline-none font-inherit text-inherit"
+                              style={{ textAlign: cs?.align || 'left' }}
+                              value={cell}
+                              onChange={(e) => {
+                                tableData[r][c] = e.target.value;
+                                setVersion(v => v + 1);
+                              }}
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
+
         const currentStyle: TableStylePreset = (shape as any).tableStylePreset || TABLE_STYLE_PRESETS[8] || TABLE_STYLE_PRESETS[0];
         const currentOptions = (shape as any).tableOptions || tableOptions;
         const padClass = (shape as any).cellPadding === 'none' ? 'p-0.5' : ((shape as any).cellPadding === 'narrow' ? 'p-1' : ((shape as any).cellPadding === 'wide' ? 'p-3' : 'p-2'));
@@ -2520,8 +2736,40 @@ export const PPTApp = () => {
             </table>
           </div>
         );
+      }
       case 'chart-bar':
-      case 'chart-area':
+      case 'chart-area': {
+        const cd = shape.chartData;
+        const ser = Array.isArray(cd?.series) && cd.series.length > 0 ? cd.series[0] : null;
+        if (ser && Array.isArray(ser.values) && ser.values.length > 0) {
+          const maxV = Math.max(1, ...ser.values);
+          const cats: string[] = Array.isArray(cd.categories) ? cd.categories : [];
+          const barColors = ['#0284c7', '#f97316', '#10b981', '#8b5cf6', '#eab308', '#ec4899'];
+          return (
+            <div className="absolute inset-0 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between pointer-events-none">
+              <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">{cd.title || ser.name || 'Biểu đồ'}</div>
+              <div className="flex items-end justify-around flex-1 gap-2 pt-2 border-b border-l border-slate-300 dark:border-slate-700">
+                {ser.values.slice(0, 8).map((val: number, vi: number) => (
+                  <div
+                    key={vi}
+                    className="flex-1 max-w-10 rounded-t flex items-center justify-center text-[9px] text-white font-bold"
+                    style={{
+                      height: `${Math.max(12, Math.round((val / maxV) * 95))}%`,
+                      backgroundColor: ser.color || barColors[vi % barColors.length],
+                    }}
+                  >
+                    {val}
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-around text-[9px] text-muted-foreground font-semibold pt-1">
+                {ser.values.slice(0, 8).map((_: number, vi: number) => (
+                  <span key={vi} className="truncate max-w-14">{cats[vi] || `#${vi + 1}`}</span>
+                ))}
+              </div>
+            </div>
+          );
+        }
         return (
           <div className="absolute inset-0 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between pointer-events-none">
             <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">Biểu đồ Cột thống kê</div>
@@ -2536,7 +2784,48 @@ export const PPTApp = () => {
             </div>
           </div>
         );
-      case 'chart-pie':
+      }
+      case 'chart-pie': {
+        const cd = shape.chartData;
+        const ser = Array.isArray(cd?.series) && cd.series.length > 0 ? cd.series[0] : null;
+        if (ser && Array.isArray(ser.values) && ser.values.length > 0) {
+          const vals: number[] = ser.values.slice(0, 6);
+          const cats: string[] = Array.isArray(cd.categories) ? cd.categories : [];
+          const total = Math.max(1, vals.reduce((a, b) => a + Math.max(0, b), 0));
+          const pieColors = ['#0284c7', '#f97316', '#10b981', '#8b5cf6', '#eab308', '#ec4899'];
+          let offsetPct = 0;
+          return (
+            <div className="absolute inset-0 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center gap-4 pointer-events-none">
+              <svg className="w-28 h-28 shrink-0" viewBox="0 0 32 32">
+                {vals.map((v, vi) => {
+                  const pct = (Math.max(0, v) / total) * 100;
+                  const rot = -90 + (offsetPct / 100) * 360;
+                  offsetPct += pct;
+                  return (
+                    <circle
+                      key={vi}
+                      r="8" cx="16" cy="16"
+                      fill="transparent"
+                      stroke={pieColors[vi % pieColors.length]}
+                      strokeWidth="16"
+                      strokeDasharray={`${pct} ${100 - pct}`}
+                      transform={`rotate(${rot} 16 16)`}
+                    />
+                  );
+                })}
+              </svg>
+              <div className="flex flex-col gap-1 text-[10px] font-semibold min-w-0">
+                {cd.title && <div className="font-bold text-slate-800 dark:text-slate-100 truncate mb-0.5">{cd.title}</div>}
+                {vals.map((v, vi) => (
+                  <div key={vi} className="flex items-center gap-1.5 truncate">
+                    <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: pieColors[vi % pieColors.length] }} />
+                    <span className="truncate">{cats[vi] || `Mục ${vi + 1}`} ({Math.round((Math.max(0, v) / total) * 100)}%)</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        }
         return (
           <div className="absolute inset-0 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center gap-4 pointer-events-none">
             <svg className="w-32 h-32" viewBox="0 0 32 32">
@@ -2551,7 +2840,35 @@ export const PPTApp = () => {
             </div>
           </div>
         );
-      case 'chart-line':
+      }
+      case 'chart-line': {
+        const cd = shape.chartData;
+        const ser = Array.isArray(cd?.series) && cd.series.length > 0 ? cd.series[0] : null;
+        if (ser && Array.isArray(ser.values) && ser.values.length > 1) {
+          const vals: number[] = ser.values.slice(0, 10);
+          const cats: string[] = Array.isArray(cd.categories) ? cd.categories : [];
+          const maxV = Math.max(1, ...vals);
+          const minV = Math.min(0, ...vals);
+          const span = Math.max(1, maxV - minV);
+          const pts = vals.map((v, i) => ({
+            x: 10 + (i / (vals.length - 1)) * 180,
+            y: 72 - ((v - minV) / span) * 60,
+          }));
+          const pathD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+          const strokeClr = ser.color || '#2563eb';
+          return (
+            <div className="absolute inset-0 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between pointer-events-none">
+              <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">{cd.title || ser.name || 'Biểu đồ đường'}</div>
+              <svg className="w-full flex-1" viewBox="0 0 200 80">
+                <path d={pathD} fill="none" stroke={strokeClr} strokeWidth="3" strokeLinecap="round" />
+                {pts.map((p, pi) => <circle key={pi} cx={p.x} cy={p.y} r="3.5" fill={strokeClr} />)}
+              </svg>
+              <div className="flex justify-between text-[9px] text-muted-foreground font-semibold px-2">
+                {vals.map((_, vi) => <span key={vi} className="truncate max-w-12">{cats[vi] || `#${vi + 1}`}</span>)}
+              </div>
+            </div>
+          );
+        }
         return (
           <div className="absolute inset-0 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between pointer-events-none">
             <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">Biểu đồ Đường xu hướng</div>
@@ -2568,42 +2885,57 @@ export const PPTApp = () => {
             </div>
           </div>
         );
-      case 'smartart-process':
+      }
+      case 'smartart-process': {
+        const nodes: string[] = Array.isArray(shape.chartData?.nodes) && shape.chartData.nodes.length > 0
+          ? shape.chartData.nodes.slice(0, 5)
+          : ['1. Lập kế hoạch', '2. Triển khai', '3. Tối ưu hóa'];
         return (
           <div className="absolute inset-0 p-3 flex items-center justify-between gap-2 pointer-events-none">
-            {['1. Lập kế hoạch', '2. Triển khai', '3. Tối ưu hóa'].map((step, idx) => (
+            {nodes.map((step, idx) => (
               <React.Fragment key={idx}>
-                <div className="flex-1 h-20 bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center p-2 text-center">
+                <div className="flex-1 h-20 bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center p-2 text-center overflow-hidden">
                   {step}
                 </div>
-                {idx < 2 && <span className="text-xl font-bold text-orange-500">➔</span>}
+                {idx < nodes.length - 1 && <span className="text-xl font-bold text-orange-500">➔</span>}
               </React.Fragment>
             ))}
           </div>
         );
-      case 'smartart-cycle':
+      }
+      case 'smartart-cycle': {
+        const nodes: string[] = Array.isArray(shape.chartData?.nodes) && shape.chartData.nodes.length > 0
+          ? shape.chartData.nodes
+          : ['Khởi tạo', 'Mở rộng', 'Đánh giá', 'Thực thi'];
         return (
           <div className="absolute inset-0 p-2 flex items-center justify-center pointer-events-none">
             <div className="w-48 h-48 rounded-full border-4 border-dashed border-indigo-400 relative flex items-center justify-center">
-              <div className="w-16 h-16 rounded-full bg-indigo-600 text-white font-bold text-[10px] flex items-center justify-center shadow">CHU TRÌNH</div>
-              <div className="absolute -top-3 bg-blue-500 text-white px-2 py-1 rounded text-[9px] font-bold">Khởi tạo</div>
-              <div className="absolute -bottom-3 bg-emerald-500 text-white px-2 py-1 rounded text-[9px] font-bold">Đánh giá</div>
-              <div className="absolute -left-3 bg-orange-500 text-white px-2 py-1 rounded text-[9px] font-bold">Thực thi</div>
-              <div className="absolute -right-3 bg-purple-500 text-white px-2 py-1 rounded text-[9px] font-bold">Mở rộng</div>
+              <div className="w-16 h-16 rounded-full bg-indigo-600 text-white font-bold text-[10px] flex items-center justify-center shadow text-center px-1">{nodes[4] || 'CHU TRÌNH'}</div>
+              <div className="absolute -top-3 bg-blue-500 text-white px-2 py-1 rounded text-[9px] font-bold max-w-24 truncate">{nodes[0] || 'Khởi tạo'}</div>
+              <div className="absolute -right-3 bg-purple-500 text-white px-2 py-1 rounded text-[9px] font-bold max-w-24 truncate">{nodes[1] || 'Mở rộng'}</div>
+              <div className="absolute -bottom-3 bg-emerald-500 text-white px-2 py-1 rounded text-[9px] font-bold max-w-24 truncate">{nodes[2] || 'Đánh giá'}</div>
+              <div className="absolute -left-3 bg-orange-500 text-white px-2 py-1 rounded text-[9px] font-bold max-w-24 truncate">{nodes[3] || 'Thực thi'}</div>
             </div>
           </div>
         );
-      case 'smartart-hierarchy':
+      }
+      case 'smartart-hierarchy': {
+        const nodes: string[] = Array.isArray(shape.chartData?.nodes) && shape.chartData.nodes.length > 0
+          ? shape.chartData.nodes
+          : ['Giám đốc điều hành', 'Phòng Kỹ thuật', 'Phòng Kinh doanh'];
+        const children = nodes.slice(1, 5);
         return (
           <div className="absolute inset-0 p-2 flex flex-col items-center justify-between pointer-events-none">
-            <div className="px-4 py-1.5 bg-indigo-600 text-white font-bold text-xs rounded-lg shadow">Giám đốc điều hành</div>
+            <div className="px-4 py-1.5 bg-indigo-600 text-white font-bold text-xs rounded-lg shadow max-w-48 truncate">{nodes[0]}</div>
             <div className="w-0.5 h-6 bg-slate-400"></div>
-            <div className="w-48 border-t-2 border-slate-400 flex justify-between pt-2">
-              <div className="px-2 py-1 bg-blue-500 text-white font-semibold text-[10px] rounded">Phòng Kỹ thuật</div>
-              <div className="px-2 py-1 bg-emerald-500 text-white font-semibold text-[10px] rounded">Phòng Kinh doanh</div>
+            <div className="w-full max-w-64 border-t-2 border-slate-400 flex justify-around gap-2 pt-2">
+              {children.map((ch, ci) => (
+                <div key={ci} className="px-2 py-1 bg-blue-500 text-white font-semibold text-[10px] rounded truncate max-w-28">{ch}</div>
+              ))}
             </div>
           </div>
         );
+      }
       case 'smartart-matrix':
       case 'smartart-pyramid':
         return (
@@ -2676,12 +3008,14 @@ export const PPTApp = () => {
       case 'flowchart-terminator':
         return (
           <div 
-            className="absolute inset-0 rounded-2xl pointer-events-none"
+            className="absolute inset-0 rounded-2xl pointer-events-none overflow-hidden"
             style={{
               backgroundColor: fill,
+              backgroundImage: fillImg ? `url("${fillImg}")` : fillGrad,
+              backgroundSize: fillImg ? '100% 100%' : undefined,
               borderColor: stroke,
               borderWidth: `${strokeWidth}px`,
-              borderStyle: strokeWidth > 0 ? 'solid' : 'none',
+              borderStyle: strokeWidth > 0 ? (shape.format.dashStyle || 'solid') : 'none',
             }}
           />
         );
@@ -2690,12 +3024,14 @@ export const PPTApp = () => {
       default:
         return (
           <div 
-            className="absolute inset-0 pointer-events-none"
+            className="absolute inset-0 pointer-events-none overflow-hidden"
             style={{
               backgroundColor: fill,
+              backgroundImage: fillImg ? `url("${fillImg}")` : fillGrad,
+              backgroundSize: fillImg ? '100% 100%' : undefined,
               borderColor: stroke,
               borderWidth: `${strokeWidth}px`,
-              borderStyle: strokeWidth > 0 ? 'solid' : 'none',
+              borderStyle: strokeWidth > 0 ? (shape.format.dashStyle || 'solid') : 'none',
             }}
           />
         );
@@ -3092,34 +3428,36 @@ export const PPTApp = () => {
               <div className="flex-1 bg-slate-100 dark:bg-slate-950/60 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col items-center justify-center min-h-[300px]">
                 <span className="text-xs text-slate-400 mb-2 font-medium">Xem trước bản in: Trang {activeIndex + 1}/{presentation.slides.length}</span>
                 <div 
-                  className="w-full max-w-md aspect-video bg-white shadow-xl rounded-lg overflow-hidden border border-slate-300 relative"
-                  style={{ background: activeSlide?.background || '#ffffff' }}
+                  className="w-full max-w-md bg-white shadow-xl rounded-lg overflow-hidden border border-slate-300 relative"
+                  style={{
+                    aspectRatio: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width} / ${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}`,
+                    background: activeSlide?.background || '#ffffff',
+                  }}
                 >
-                  {activeSlide?.shapes.map(shape => (
+                  {activeSlide?.shapes.map((shape, sIdx) => {
+                    const dw = presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width;
+                    const dh = presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height;
+                    return (
                     <div 
                       key={shape.id}
                       style={{
                         position: 'absolute',
-                        left: `${(shape.x / (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width) * 100}%`,
-                        top: `${(shape.y / (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height) * 100}%`,
-                        width: `${(shape.width / (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width) * 100}%`,
-                        height: `${(shape.height / (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height) * 100}%`,
+                        left: `${(shape.x / dw) * 100}%`,
+                        top: `${(shape.y / dh) * 100}%`,
+                        width: `${(shape.width / dw) * 100}%`,
+                        height: `${(shape.height / dh) * 100}%`,
+                        zIndex: shape.format.zIndex || sIdx + 1,
+                        ...getShapeWrapperTransforms(shape),
                       }}
                     >
                       {renderShapeGraphic(shape)}
-                      <div 
-                        className="absolute inset-0 p-1 flex flex-col justify-center text-[10px]"
-                        style={{
-                          fontFamily: shape.format.fontFamily || 'Inter',
-                          color: shape.format.color || '#0f172a',
-                          textAlign: (shape.format.textAlign as any) || 'center',
-                          fontWeight: shape.format.bold ? 'bold' : 'normal',
-                        }}
-                      >
-                        {shape.content}
-                      </div>
+                      {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.content && (
+                        <div className="absolute inset-0 p-1">
+                          <ShapeRichText shape={shape} fontScale={0.45} />
+                        </div>
+                      )}
                     </div>
-                  ))}
+                  );})}
                 </div>
               </div>
             </div>
@@ -3253,7 +3591,11 @@ export const PPTApp = () => {
                 {/* Mini Slide Live Preview */}
                 <SlideLivePreview
                   slide={slide}
-                  dim={SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen}
+                  dim={{
+                    width: presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width,
+                    height: presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height,
+                    ratio: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width} / ${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}`,
+                  }}
                   renderShapeGraphic={renderShapeGraphic}
                   fixedWidth={144}
                   className={`w-36 rounded shadow-sm transition-all ${isActive ? 'ring-2 ring-orange-500 shadow-md' : 'border border-border'}`}
@@ -3287,7 +3629,11 @@ export const PPTApp = () => {
                   </div>
                   <SlideLivePreview
                     slide={slide}
-                    dim={SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen}
+                    dim={{
+                      width: presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width,
+                      height: presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height,
+                      ratio: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width} / ${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}`,
+                    }}
                     renderShapeGraphic={renderShapeGraphic}
                     className="w-full rounded border border-border"
                   />
@@ -3330,8 +3676,8 @@ export const PPTApp = () => {
                 <div 
                   className={`shadow-2xl relative rounded-sm overflow-hidden select-none border border-black/10 transition-all duration-150 ${transitionAnimClass}`}
                   style={{ 
-                    width: `${(SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width}px`,
-                    height: `${(SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}px`,
+                    width: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width}px`,
+                    height: `${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}px`,
                     background: activeSlide?.background || '#ffffff',
                     ...transitionAnimStyle
                   }}
@@ -3339,6 +3685,7 @@ export const PPTApp = () => {
                     e.stopPropagation();
                     if (e.target === e.currentTarget) {
                       setSelectedShapeId(null);
+                      setEditingTextShapeId(null);
                     }
                   }}
                 >
@@ -3361,9 +3708,11 @@ export const PPTApp = () => {
                     </>
                   )}
 
-                  {activeSlide?.shapes.map((shape) => {
+                  {activeSlide?.shapes.map((shape, sIdx) => {
                     const isSelected = shape.id === selectedShapeId;
                     const isAnimating = animatingShapeId === shape.id;
+                    const isEditingText = editingTextShapeId === shape.id;
+                    const hasRichRuns = Array.isArray(shape.format.textRuns) && shape.format.textRuns.length > 0;
 
                     return (
                       <div 
@@ -3374,10 +3723,21 @@ export const PPTApp = () => {
                           top: `${shape.y}px`,
                           width: `${shape.width}px`,
                           height: `${shape.height}px`,
-                          zIndex: shape.format.zIndex || (isSelected ? 10 : 1),
+                          zIndex: shape.format.zIndex || sIdx + 1,
+                          ...getShapeWrapperTransforms(shape),
                         }}
                         className={`group transition-shadow select-none ${isAnimating ? shapeAnimClass : ''} ${isSelected ? 'ring-2 ring-orange-500 ring-offset-1' : 'hover:ring-1 hover:ring-orange-300'}`}
-                        onMouseDown={(e) => handleMouseDownShape(e, shape)}
+                        onMouseDown={(e) => {
+                          if (editingTextShapeId && editingTextShapeId !== shape.id) setEditingTextShapeId(null);
+                          handleMouseDownShape(e, shape);
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedShapeId(shape.id);
+                          if (shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.type !== 'image') {
+                            setEditingTextShapeId(shape.id);
+                          }
+                        }}
                       >
                         {/* Animation Sequence Number Tag */}
                         {shape.animation && (
@@ -3396,8 +3756,13 @@ export const PPTApp = () => {
                         {/* SVG/Graphic Representation */}
                         {renderShapeGraphic(shape)}
 
-                        {/* Editable Text Area Inside Shape (for text and basic shapes) */}
+                        {/* Editable Text Area Inside Shape (rich view by default when multi-run, textarea on focus/edit) */}
                         {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && (
+                          hasRichRuns && !isEditingText ? (
+                            <div className="absolute inset-0 p-1 cursor-move">
+                              <ShapeRichText shape={shape} />
+                            </div>
+                          ) : (
                           <div 
                             className="absolute inset-0 p-2 flex flex-col justify-center overflow-hidden"
                             style={{
@@ -3422,13 +3787,16 @@ export const PPTApp = () => {
                               onMouseDown={(e) => {
                                 e.stopPropagation();
                                 setSelectedShapeId(shape.id);
+                                setEditingTextShapeId(shape.id);
                               }}
                               onKeyDown={(e) => handleKeyDownTextarea(e, shape)}
                               onChange={(e) => {
                                 shape.content = e.target.value;
+                                if (shape.format.textRuns) shape.format.textRuns = undefined;
                                 setVersion(v => v + 1);
                               }}
                               onBlur={() => {
+                                setEditingTextShapeId(null);
                                 pushHistory(presentation);
                               }}
                               onFocus={() => {
@@ -3436,6 +3804,7 @@ export const PPTApp = () => {
                               }}
                             />
                           </div>
+                          )
                         )}
 
                         {/* Table Quick Action Floating Bar */}
@@ -3773,31 +4142,30 @@ export const PPTApp = () => {
                   className="flex-1 rounded-xl overflow-hidden shadow-2xl relative border border-slate-700"
                   style={{ background: activeSlide?.background || '#ffffff' }}
                 >
-                  {activeSlide?.shapes.map(shape => (
+                  {activeSlide?.shapes.map((shape, sIdx) => {
+                    const dw = presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width;
+                    const dh = presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height;
+                    return (
                     <div 
                       key={shape.id}
                       style={{
                         position: 'absolute',
-                        left: `${(shape.x / (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width) * 100}%`,
-                        top: `${(shape.y / (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height) * 100}%`,
-                        width: `${(shape.width / (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width) * 100}%`,
-                        height: `${(shape.height / (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height) * 100}%`,
+                        left: `${(shape.x / dw) * 100}%`,
+                        top: `${(shape.y / dh) * 100}%`,
+                        width: `${(shape.width / dw) * 100}%`,
+                        height: `${(shape.height / dh) * 100}%`,
+                        zIndex: shape.format.zIndex || sIdx + 1,
+                        ...getShapeWrapperTransforms(shape),
                       }}
                     >
                       {renderShapeGraphic(shape)}
-                      <div 
-                        className="absolute inset-0 p-1 flex flex-col justify-center text-xs"
-                        style={{
-                          fontFamily: shape.format.fontFamily || 'Inter',
-                          color: shape.format.color || '#0f172a',
-                          textAlign: shape.format.textAlign || 'left',
-                          whiteSpace: 'pre-wrap',
-                        }}
-                      >
-                        {shape.content}
-                      </div>
+                      {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.content && (
+                        <div className="absolute inset-0 p-1">
+                          <ShapeRichText shape={shape} fontScale={0.75} />
+                        </div>
+                      )}
                     </div>
-                  ))}
+                  );})}
                 </div>
               </div>
 
@@ -3852,14 +4220,14 @@ export const PPTApp = () => {
             <div 
               className="relative rounded overflow-hidden shadow-2xl transition-all"
               style={{ 
-                width: `${(SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width}px`,
-                height: `${(SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}px`,
+                width: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width}px`,
+                height: `${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}px`,
                 maxWidth: '95vw',
                 maxHeight: '90vh',
                 background: activeSlide?.background || '#ffffff' 
               }}
             >
-              {activeSlide?.shapes.map(shape => (
+              {activeSlide?.shapes.map((shape, sIdx) => (
                 <div 
                   key={shape.id}
                   style={{
@@ -3868,25 +4236,16 @@ export const PPTApp = () => {
                     top: `${shape.y}px`,
                     width: `${shape.width}px`,
                     height: `${shape.height}px`,
+                    zIndex: shape.format.zIndex || sIdx + 1,
+                    ...getShapeWrapperTransforms(shape),
                   }}
                 >
                   {renderShapeGraphic(shape)}
-                  <div 
-                    className="absolute inset-0 p-2 flex flex-col justify-center"
-                    style={{
-                      fontFamily: shape.format.fontFamily || 'Inter',
-                      fontSize: `${shape.format.fontSize || 18}px`,
-                      fontWeight: shape.format.bold ? 'bold' : 'normal',
-                      fontStyle: shape.format.italic ? 'italic' : 'normal',
-                      textDecoration: shape.format.underline ? 'underline' : 'none',
-                      color: shape.format.color || '#0f172a',
-                      textAlign: shape.format.textAlign || 'left',
-                      lineHeight: shape.format.lineHeight || 1.25,
-                      whiteSpace: 'pre-wrap',
-                    }}
-                  >
-                    {shape.content}
-                  </div>
+                  {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.content && (
+                    <div className="absolute inset-0 p-1">
+                      <ShapeRichText shape={shape} />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

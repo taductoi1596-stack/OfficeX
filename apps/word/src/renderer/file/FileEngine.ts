@@ -223,11 +223,15 @@ class FileEngineImpl {
             legacy?.setContent?.('[PDF Document: Không thể trích xuất văn bản từ tệp này]');
           }
         } else if (fileData.fileType === 'doc') {
-          const text = fileData.text || '';
-          if (text) {
-            legacy?.setContent?.(text);
-          } else {
-            legacy?.setContent?.('[Word 97-2003 Document: Tệp định dạng nhị phân cũ]');
+          const fallbackText = fileData.text || '';
+          const docModel = DocxParser.parseLegacyDoc(
+            fileData.base64 || fileData.arrayBuffer || '',
+            fallbackText
+          );
+          if (legacy?.setDocModel) {
+            legacy.setDocModel(docModel);
+          } else if (legacy?.setContent) {
+            legacy.setContent(fallbackText || '[Word 97-2003 Document: Tệp định dạng nhị phân cũ]');
           }
         }
       } else if (typeof fileData === 'string') {

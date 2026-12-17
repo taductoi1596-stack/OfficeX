@@ -142,9 +142,14 @@ export class LayoutEngine {
            const cIdx = fmt.tableColIdx;
            const cSpan = fmt.tableColSpan || 1;
            const colWidths = fmt.tableColWidths;
+           const avgColW = colWidths.length > 0
+             ? colWidths.reduce((a, b) => a + b, 0) / colWidths.length
+             : Math.max(60, contentW / Math.max(1, cIdx + cSpan));
 
-           const parentLeft = colWidths.slice(0, cIdx).reduce((a, b) => a + b, 0);
-           const parentW = colWidths.slice(cIdx, cIdx + cSpan).reduce((a, b) => a + b, 0);
+           const parentLeft = colWidths.slice(0, cIdx).reduce((a, b) => a + b, 0)
+             + (cIdx > colWidths.length ? (cIdx - colWidths.length) * avgColW : 0);
+           const sliceW = colWidths.slice(cIdx, cIdx + cSpan).reduce((a, b) => a + b, 0);
+           const parentW = sliceW > 0 ? sliceW : Math.max(40, avgColW * cSpan);
 
            const subCols = fmt.tableSubCols || 1;
            const subCIdx = fmt.tableSubColIdx || 0;
@@ -152,7 +157,12 @@ export class LayoutEngine {
            cellW = parentW / subCols;
            cellOffsetX = parentLeft + subCIdx * cellW;
         }
-        cellPadding = 5;
+        cellPadding = fmt.tableCellPadding ?? 5;
+      }
+
+      if (isTable && fmt.isCovered) {
+        paras.push({ paraIdx: pi, lines: [], y: startY, height: 0, numberStr: '' });
+        continue;
       }
 
       let computedNumberStr = '';
@@ -251,7 +261,9 @@ export class LayoutEngine {
       
       if (isTable) {
         tableCellY = lY + spaceAfter;
-        tableMaxRowH = Math.max(tableMaxRowH, tableCellY - tableRowY, para.fmt.minRowHeight || 0);
+        const rowSpan = para.fmt.tableRowSpan || 1;
+        const contributedH = rowSpan > 1 ? Math.max(para.fmt.minRowHeight || 0, 22) : (tableCellY - tableRowY);
+        tableMaxRowH = Math.max(tableMaxRowH, contributedH, para.fmt.minRowHeight || 0);
       } else {
         flowY = lY + spaceAfter;
       }

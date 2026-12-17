@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.9",
-    "releasedAt":  "2026-12-17T16:57:48Z",
-    "sha256":  "e3da774baf325dd7b02233a585ad92ce5fce41c2b8c53ef038eba51c0c876e7d",
-    "sizeBytes":  1378593,
+    "version":  "1.1.0",
+    "releasedAt":  "2026-12-17T17:35:13Z",
+    "sha256":  "1f16d119ebf6d3d83b0923ed071eb28403fdb51c920fdf39450452cb57830f76",
+    "sizeBytes":  1397490,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Ho tro Gateway OpenAI /v1 + Access Token talos_... va sua nhan dien IPv6 Cloudflare"
+    "notes":  "Nang cap toan dien doc \u0026 hien thi file Word (.docx/.doc) va PowerPoint (.pptx/.ppt): sua de chu ngat trang bang, giu vien/nen/gop o, ho tro Slide Master/Layout/Gradient/Xoay/Chart/SmartArt"
 }

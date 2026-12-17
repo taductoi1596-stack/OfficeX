@@ -58,6 +58,10 @@ export type ParaFmt = {
   spaceBefore?: number;    // px
   spaceAfter?: number;     // px
   lineSpacing?: number;    // multiplier (1.0 = single)
+  lineSpacingRule?: 'auto' | 'exact' | 'atLeast';
+  lineSpacingPx?: number;  // exact/atLeast line height in px
+  cantSplit?: boolean;     // table row keep-together across page breaks
+  tabStops?: { pos: number; align?: 'left' | 'center' | 'right' | 'decimal'; leader?: string }[];
   listType?: 'bullet' | 'number' | 'multilevel' | null;
   listFormat?: string;     // 'decimal', 'lower-alpha', 'upper-alpha', 'lower-roman', 'upper-roman'
   listFormatTemplate?: string; // e.g., '%0.%1.%2.'
