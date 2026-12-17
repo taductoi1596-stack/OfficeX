@@ -1,8 +1,8 @@
 {
-    "version":  "1.1.0",
-    "releasedAt":  "2026-12-17T17:35:13Z",
-    "sha256":  "1f16d119ebf6d3d83b0923ed071eb28403fdb51c920fdf39450452cb57830f76",
-    "sizeBytes":  1397490,
+    "version":  "1.1.1",
+    "releasedAt":  "2026-12-17T17:50:07Z",
+    "sha256":  "1bc6c15aefda3625661024eae746224ae27ad05fec63bce3a409995a81bdf49e",
+    "sizeBytes":  1398362,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Nang cap toan dien doc \u0026 hien thi file Word (.docx/.doc) va PowerPoint (.pptx/.ppt): sua de chu ngat trang bang, giu vien/nen/gop o, ho tro Slide Master/Layout/Gradient/Xoay/Chart/SmartArt"
+    "notes":  "Dong bo Word sat ban goc: kho Landscape, headerDist/footerDist, dong 1.16x, mau/chu trang header bang tblStyle, dem tren/duoi va can doc o bang, tab phai"
 }

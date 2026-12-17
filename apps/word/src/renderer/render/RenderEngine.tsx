@@ -142,6 +142,8 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
       marginBottom: sectionSetup.marginBottom ?? 96,
       marginLeft: sectionSetup.marginLeft ?? 96,
       marginRight: sectionSetup.marginRight ?? 96,
+      headerDist: sectionSetup.headerDist ?? doc.sections?.[0]?.pageSetup?.headerDist,
+      footerDist: sectionSetup.footerDist ?? doc.sections?.[0]?.pageSetup?.footerDist,
       cols: sectionSetup.cols ?? 1,
       colLayout: sectionSetup.colLayout ?? 'equal',
       lineNumbers: sectionSetup.lineNumbers || doc.sections?.[0]?.pageSetup?.lineNumbers || 'none',
@@ -351,8 +353,9 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                     const allLines = page.lines.filter(l => group.allParaIndices.includes(l.paraIdx));
                     let cellH = p.fmt.minRowHeight || 20;
                     if (allLines.length) {
-                      const fY = Math.min(...allLines.map(lineLocalTop));
-                      const lY = Math.max(...allLines.map(l => lineLocalTop(l) + l.height));
+                      const padY = p.fmt.tableCellPadY ?? 4;
+                      const fY = Math.min(...allLines.map(lineLocalTop)) - padY;
+                      const lY = Math.max(...allLines.map(l => lineLocalTop(l) + l.height)) + padY;
                       cellH = Math.max(lY - fY, cellH);
                       if (!rowVisualTops[tId]) rowVisualTops[tId] = {};
                       rowVisualTops[tId][rIdx] = rowVisualTops[tId][rIdx] !== undefined
@@ -382,8 +385,9 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                   let firstY = 0;
                   let lastY = 20;
                   if (allLines.length) {
-                    firstY = Math.min(...allLines.map(lineLocalTop));
-                    lastY = Math.max(...allLines.map(l => lineLocalTop(l) + l.height));
+                    const padY = isTable ? (fmt.tableCellPadY ?? 4) : 0;
+                    firstY = Math.min(...allLines.map(lineLocalTop)) - padY;
+                    lastY = Math.max(...allLines.map(l => lineLocalTop(l) + l.height)) + padY;
                   } else if (isTable && fmt.tableId && fmt.tableRowIdx !== undefined && rowVisualTops[fmt.tableId]?.[fmt.tableRowIdx] !== undefined) {
                     firstY = rowVisualTops[fmt.tableId][fmt.tableRowIdx];
                     lastY = firstY + (maxRowHeights[fmt.tableId]?.[fmt.tableRowIdx] || fmt.minRowHeight || 20);
@@ -636,20 +640,55 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
               {/* Text lines */}
               {(() => {
                 const printableW = Math.max(100, PW - marginLeft - marginRight);
+                const pageLineTop = (l: typeof page.lines[number]) =>
+                  l.yVisual !== undefined ? (l.yVisual - marginTop) : (l.y - pi * printH);
+                const rowRangeByRowId: Record<string, { top: number; bottom: number; minH: number }> = {};
+                const cellRangeByCellId: Record<string, { top: number; bottom: number }> = {};
+                for (const l of page.lines) {
+                  const p = doc.paras[l.paraIdx];
+                  if (!p?.fmt?.tableId || p.fmt.isCovered) continue;
+                  const t = pageLineTop(l);
+                  const b = t + l.height;
+                  const padY = p.fmt.tableCellPadY ?? 4;
+                  if (p.fmt.tableRowId) {
+                    const r = rowRangeByRowId[p.fmt.tableRowId];
+                    if (!r) rowRangeByRowId[p.fmt.tableRowId] = { top: t - padY, bottom: b + padY, minH: p.fmt.minRowHeight || 0 };
+                    else {
+                      r.top = Math.min(r.top, t - padY);
+                      r.bottom = Math.max(r.bottom, b + padY);
+                      r.minH = Math.max(r.minH, p.fmt.minRowHeight || 0);
+                    }
+                  }
+                  if (p.fmt.tableCellId) {
+                    const c = cellRangeByCellId[p.fmt.tableCellId];
+                    if (!c) cellRangeByCellId[p.fmt.tableCellId] = { top: t, bottom: b };
+                    else {
+                      c.top = Math.min(c.top, t);
+                      c.bottom = Math.max(c.bottom, b);
+                    }
+                  }
+                }
+
                 return page.lines.map(line => {
-                  let lineLocalY = line.yVisual !== undefined ? (line.yVisual - marginTop) : (line.y - pi * printH);
+                  let lineLocalY = pageLineTop(line);
                   let lineLeft = line.xOffset || 0;
                   const para = doc.paras[line.paraIdx];
                   if (para?.fmt?.isCovered) return null;
 
-                  if (para?.fmt?.tableId && para?.fmt?.cellVAlign && para.fmt.tableRowId) {
+                  if (para?.fmt?.tableId && para?.fmt?.cellVAlign && para.fmt.tableRowId && para.fmt.tableCellId) {
                     const vAlign = para.fmt.cellVAlign;
-                    const paraH = layout.paras[line.paraIdx]?.height || line.height;
-                    const rowH = para.fmt.minRowHeight || paraH;
-                    if (vAlign === 'middle') {
-                      lineLocalY += Math.max(0, (rowH - paraH) / 2);
-                    } else if (vAlign === 'bottom') {
-                      lineLocalY += Math.max(0, rowH - paraH - 4);
+                    const rr = rowRangeByRowId[para.fmt.tableRowId];
+                    const cr = cellRangeByCellId[para.fmt.tableCellId];
+                    if (rr && cr && (para.fmt.tableRowSpan || 1) === 1) {
+                      const padY = para.fmt.tableCellPadY ?? 4;
+                      const rowH = Math.max(rr.minH, rr.bottom - rr.top);
+                      const cellContentH = cr.bottom - cr.top;
+                      const innerAvailH = Math.max(0, rowH - padY * 2);
+                      if (vAlign === 'middle') {
+                        lineLocalY += Math.max(0, (innerAvailH - cellContentH) / 2);
+                      } else if (vAlign === 'bottom') {
+                        lineLocalY += Math.max(0, innerAvailH - cellContentH);
+                      }
                     }
                   }
                 const { listType, listLevel = 0 } = para?.fmt ?? {};
@@ -880,8 +919,11 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
             </div>
 
             {/* Headers and Footers */}
-            {!isEditingHeaderFooter && page.headerLayout && page.headerLayout.paras.length > 0 && (
-              <div style={{ position: 'absolute', top: Math.max(18, pageSetup.marginTop * 0.35), left: pageSetup.marginLeft, width: Math.max(100, PW - pageSetup.marginLeft - pageSetup.marginRight), height: Math.max(24, pageSetup.marginTop - 22), overflow: 'hidden', pointerEvents: 'none', zIndex: 10 }}>
+            {!isEditingHeaderFooter && page.headerLayout && page.headerLayout.paras.length > 0 && (() => {
+              const hTop = Math.max(12, pageSetup.headerDist ?? Math.round(pageSetup.marginTop * 0.35));
+              const hHeight = Math.max(20, pageSetup.marginTop - hTop - 6);
+              return (
+              <div style={{ position: 'absolute', top: hTop, left: pageSetup.marginLeft, width: Math.max(100, PW - pageSetup.marginLeft - pageSetup.marginRight), height: hHeight, overflow: 'hidden', pointerEvents: 'none', zIndex: 10 }}>
                 {page.headerLayout.paras.flatMap(lp => lp.lines.map((hl, hli) => (
                   <div key={`hdr-${pi}-${lp.paraIdx}-${hli}`} style={{ position: 'absolute', top: hl.y, left: 0, right: 0, height: hl.height }}>
                     {hl.tokens.map((tok, ti) => (
@@ -900,7 +942,8 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                   </div>
                 )))}
               </div>
-            )}
+              );
+            })()}
             {!isEditingHeaderFooter && !page.headerLayout?.paras?.length && (pageSetup.headerL || pageSetup.headerC || pageSetup.headerR) && (
               <div style={{ position: 'absolute', top: pageSetup.marginTop / 2, left: pageSetup.marginLeft, right: pageSetup.marginRight, display: 'flex', height: 32, alignItems: 'center', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', pointerEvents: 'none', zIndex: 10 }}>
                 <div style={{ flex: 1, textAlign: 'left' }}>{pageSetup.headerL}</div>
@@ -908,8 +951,11 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                 <div style={{ flex: 1, textAlign: 'right' }}>{pageSetup.headerR}</div>
               </div>
             )}
-            {!isEditingHeaderFooter && page.footerLayout && page.footerLayout.paras.length > 0 && (
-              <div style={{ position: 'absolute', bottom: Math.max(12, pageSetup.marginBottom * 0.25), left: pageSetup.marginLeft, width: Math.max(100, PW - pageSetup.marginLeft - pageSetup.marginRight), height: Math.max(24, pageSetup.marginBottom - 20), overflow: 'hidden', pointerEvents: 'none', zIndex: 10 }}>
+            {!isEditingHeaderFooter && page.footerLayout && page.footerLayout.paras.length > 0 && (() => {
+              const fBottom = Math.max(10, pageSetup.footerDist ?? Math.round(pageSetup.marginBottom * 0.25));
+              const fHeight = Math.max(20, pageSetup.marginBottom - fBottom - 4);
+              return (
+              <div style={{ position: 'absolute', bottom: fBottom, left: pageSetup.marginLeft, width: Math.max(100, PW - pageSetup.marginLeft - pageSetup.marginRight), height: fHeight, overflow: 'hidden', pointerEvents: 'none', zIndex: 10 }}>
                 {page.footerLayout.paras.flatMap(lp => lp.lines.map((fl, fli) => (
                   <div key={`ftr-${pi}-${lp.paraIdx}-${fli}`} style={{ position: 'absolute', top: fl.y, left: 0, right: 0, height: fl.height }}>
                     {fl.tokens.map((tok, ti) => (
@@ -928,7 +974,8 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                   </div>
                 )))}
               </div>
-            )}
+              );
+            })()}
             {!isEditingHeaderFooter && !page.footerLayout?.paras?.length && (
               <div style={{ position: 'absolute', bottom: pageSetup.marginBottom / 2, left: pageSetup.marginLeft, right: pageSetup.marginRight, display: 'flex', height: 32, alignItems: 'center', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', pointerEvents: 'none', zIndex: 10 }}>
                 <div style={{ flex: 1, textAlign: 'left' }}>{pageSetup.footerL}</div>

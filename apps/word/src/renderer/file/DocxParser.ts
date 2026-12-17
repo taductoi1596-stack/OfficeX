@@ -850,7 +850,15 @@ export class DocxParser {
     const themeFill = getAttr(shdNode, 'themeFill');
     const themeFillTint = getAttr(shdNode, 'themeFillTint');
     const themeFillShade = getAttr(shdNode, 'themeFillShade');
-    return this.resolveThemeColor(fill, themeFill, themeFillTint, themeFillShade, theme);
+    const fromFill = this.resolveThemeColor(fill, themeFill, themeFillTint, themeFillShade, theme);
+    if (fromFill) return fromFill;
+    const val = (getAttr(shdNode, 'val') || '').toLowerCase();
+    if (val === 'solid') {
+      const clr = getAttr(shdNode, 'color');
+      const tClr = getAttr(shdNode, 'themeColor');
+      return this.resolveThemeColor(clr, tClr, getAttr(shdNode, 'themeTint'), getAttr(shdNode, 'themeShade'), theme);
+    }
+    return undefined;
   }
 
   private static parseRunFmtNode(rPr: any, theme: ParsedTheme): Partial<RunFmt> {
@@ -1286,8 +1294,14 @@ export class DocxParser {
     if (pgSz) {
       const w = parseInt(getAttr(pgSz, 'w') || '12240', 10);
       const h = parseInt(getAttr(pgSz, 'h') || '15840', 10);
+      const orient = (getAttr(pgSz, 'orient') || '').toLowerCase();
       if (!isNaN(w) && w > 0) ps.width = twipsToPx(w);
       if (!isNaN(h) && h > 0) ps.height = twipsToPx(h);
+      if (orient === 'landscape' && ps.width < ps.height) {
+        const tmp = ps.width;
+        ps.width = ps.height;
+        ps.height = tmp;
+      }
     }
     const pgMar = directChild(sectPr, 'pgMar');
     if (pgMar) {
@@ -1295,10 +1309,14 @@ export class DocxParser {
       const bottom = parseInt(getAttr(pgMar, 'bottom') || '1440', 10);
       const left = parseInt(getAttr(pgMar, 'left') || '1440', 10);
       const right = parseInt(getAttr(pgMar, 'right') || '1440', 10);
+      const hdr = parseInt(getAttr(pgMar, 'header') || '', 10);
+      const ftr = parseInt(getAttr(pgMar, 'footer') || '', 10);
       if (!isNaN(top)) ps.marginTop = twipsToPx(Math.abs(top));
       if (!isNaN(bottom)) ps.marginBottom = twipsToPx(Math.abs(bottom));
       if (!isNaN(left)) ps.marginLeft = twipsToPx(left);
       if (!isNaN(right)) ps.marginRight = twipsToPx(right);
+      if (!isNaN(hdr) && hdr >= 0) ps.headerDist = twipsToPx(hdr);
+      if (!isNaN(ftr) && ftr >= 0) ps.footerDist = twipsToPx(ftr);
     }
     const colsEl = directChild(sectPr, 'cols');
     if (colsEl) {
@@ -1439,7 +1457,8 @@ export class DocxParser {
     ctx: ParseContext,
     imageMap: Map<string, string>,
     availWidthPx: number,
-    tableMeta?: Partial<ParaFmt>
+    tableMeta?: Partial<ParaFmt>,
+    extraRunFmt?: Partial<RunFmt>
   ): Promise<{ para: DocPara; boxedParas: DocPara[]; endsWithPageBreak: boolean }> {
     const pPr = directChild(pNode, 'pPr');
     const { fmt: rawParaFmt, pStyleId, numId, ilvl } = this.parseParaFmtNode(pPr, ctx.theme);
@@ -1447,9 +1466,13 @@ export class DocxParser {
     const styleObj = pStyleId ? ctx.styles.get(pStyleId) : ctx.styles.get('Normal');
     const numFmt = numId !== undefined ? this.resolveNumberingFmt(numId, ilvl ?? 0, ctx.numbering) : {};
 
-    // Combine: docDefaults -> named style -> numbering -> direct pPr -> table metadata
+    const baseDefaults = tableMeta
+      ? { ...ctx.docDefaultParaFmt, spaceBefore: 0, spaceAfter: 0 }
+      : ctx.docDefaultParaFmt;
+
+    // Combine: defaults -> named style -> numbering -> direct pPr -> table metadata
     const paraFmt: ParaFmt = {
-      ...ctx.docDefaultParaFmt,
+      ...baseDefaults,
       ...(styleObj?.paraFmt || {}),
       ...numFmt,
       ...rawParaFmt,
@@ -1459,7 +1482,7 @@ export class DocxParser {
     const pDefaultRunFmt: RunFmt = {
       ...ctx.docDefaultRunFmt,
       ...(styleObj?.runFmt || {}),
-      ...(tableMeta?.tableHeaderRow ? ctx.styles.get(tableMeta.tableStyleId || '')?.headerRowStyle?.runFmt : {}),
+      ...(extraRunFmt || {}),
       ...(pPr && directChild(pPr, 'rPr') ? this.parseRunFmtNode(directChild(pPr, 'rPr'), ctx.theme) : {}),
     };
 
@@ -1668,11 +1691,30 @@ export class DocxParser {
       tblStyleObj?.tblBg;
 
     let defaultCellPad = tblStyleObj?.tblCellPadding ?? 6;
+    let defaultCellPadY = 4;
     const tblCellMar = tblPr ? directChild(tblPr, 'tblCellMar') : null;
     if (tblCellMar) {
       const leftMar = directChild(tblCellMar, 'left') || directChild(tblCellMar, 'start');
       const marW = leftMar ? parseInt(getAttr(leftMar, 'w') || '0', 10) : 0;
       if (marW > 0) defaultCellPad = Math.max(2, twipsToPx(marW));
+      const topMar = directChild(tblCellMar, 'top');
+      const marH = topMar ? parseInt(getAttr(topMar, 'w') || '0', 10) : 0;
+      if (marH > 0) defaultCellPadY = Math.max(2, twipsToPx(marH));
+    }
+
+    // Target overall table width (w:tblW dxa or pct)
+    let targetTableW = contentW;
+    let hasTargetPctOrFull = false;
+    const tblWEl = tblPr ? directChild(tblPr, 'tblW') : null;
+    if (tblWEl) {
+      const twVal = parseInt(getAttr(tblWEl, 'w') || '0', 10);
+      const twType = (getAttr(tblWEl, 'type') || 'dxa').toLowerCase();
+      if (twType === 'pct' && twVal > 0) {
+        targetTableW = Math.max(120, Math.round(contentW * Math.min(1, twVal / 5000)));
+        hasTargetPctOrFull = twVal >= 4800;
+      } else if (twType === 'dxa' && twVal > 0) {
+        targetTableW = Math.min(contentW, Math.max(120, twipsToPx(twVal)));
+      }
     }
 
     // 1. Parse column grid widths in px (twips / 15)
@@ -1698,17 +1740,17 @@ export class DocxParser {
     }
 
     if (colWidths.length === 0 && maxLogicalCols > 0) {
-      const evenW = Math.max(40, Math.floor(contentW / maxLogicalCols));
+      const evenW = Math.max(40, Math.floor(targetTableW / maxLogicalCols));
       colWidths = new Array(maxLogicalCols).fill(evenW);
     } else if (colWidths.length < maxLogicalCols) {
       const avg = colWidths.length > 0 ? Math.round(colWidths.reduce((a, b) => a + b, 0) / colWidths.length) : 80;
       while (colWidths.length < maxLogicalCols) colWidths.push(avg);
     }
 
-    // Proportionally fit table within page printable content width if wider than page
+    // Proportionally fit table to target width (shrink if wider than contentW; expand if 100% pct table was narrower)
     const sumColW = colWidths.reduce((a, b) => a + b, 0);
-    if (sumColW > contentW && sumColW > 0) {
-      const scale = contentW / sumColW;
+    if (sumColW > 0 && (sumColW > contentW || (hasTargetPctOrFull && sumColW < targetTableW * 0.92))) {
+      const scale = (sumColW > contentW ? contentW : targetTableW) / sumColW;
       colWidths = colWidths.map((w) => Math.max(24, Math.floor(w * scale)));
     }
 
@@ -1749,6 +1791,7 @@ export class DocxParser {
         let cellBorders: TableGridBorders | undefined;
         let cellVAlign: 'top' | 'middle' | 'bottom' | undefined;
         let cellPad = defaultCellPad;
+        let cellPadY = defaultCellPadY;
 
         if (tcPr) {
           const gridSpanEl = directChild(tcPr, 'gridSpan');
@@ -1775,6 +1818,9 @@ export class DocxParser {
             const lm = directChild(tcMar, 'left') || directChild(tcMar, 'start');
             const lw = lm ? parseInt(getAttr(lm, 'w') || '0', 10) : 0;
             if (lw > 0) cellPad = Math.max(2, twipsToPx(lw));
+            const tm = directChild(tcMar, 'top');
+            const th = tm ? parseInt(getAttr(tm, 'w') || '0', 10) : 0;
+            if (th > 0) cellPadY = Math.max(2, twipsToPx(th));
           }
         }
 
@@ -1832,27 +1878,27 @@ export class DocxParser {
           tableColWidths: colWidths,
           tableHeaderRow: isTblHeader,
           tableCellPadding: cellPad,
+          tableCellPadY: cellPadY,
           cellVAlign,
           minRowHeight,
           cantSplit: isCantSplit,
-          spaceBefore: 0,
-          spaceAfter: 0,
           shading: resolvedBg,
           tableBg: resolvedBg,
           borders: resolvedBorders,
           tableBorders: resolvedBorders,
         };
 
+        const tblHeaderExtraRunFmt = isTblHeader ? tblStyleObj?.headerRowStyle?.runFmt : undefined;
         const createdCellParas: DocPara[] = [];
         for (const tcChild of this.flattenContainerNodes(directChildren(tcNode))) {
           if (tagMatches(tcChild, 'p')) {
-            const res = await this.processParagraph(tcChild, ctx, imageMap, cellWidthPx, tableMeta);
+            const res = await this.processParagraph(tcChild, ctx, imageMap, cellWidthPx, tableMeta, tblHeaderExtraRunFmt);
             createdCellParas.push(...res.boxedParas, res.para);
           } else if (tagMatches(tcChild, 'tbl')) {
             // Flatten nested table paragraphs gracefully inside cell width
             const nestedTextLines = findDescendants(tcChild, 'p');
             for (const np of nestedTextLines) {
-              const res = await this.processParagraph(np, ctx, imageMap, cellWidthPx, tableMeta);
+              const res = await this.processParagraph(np, ctx, imageMap, cellWidthPx, tableMeta, tblHeaderExtraRunFmt);
               createdCellParas.push(res.para);
             }
           }

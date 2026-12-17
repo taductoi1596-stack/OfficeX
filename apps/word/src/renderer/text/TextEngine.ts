@@ -126,11 +126,29 @@ export class TextEngine {
     }
 
     const tabStops = para.fmt?.tabStops;
-    const calcTabWidth = (curX: number, avail: number): number => {
+    const measureFollowingUntilTab = (startIdx: number): number => {
+      let total = 0;
+      for (let j = startIdx + 1; j < processedToks.length; j++) {
+        const nt = processedToks[j];
+        if (nt.text === '\n' || nt.text === '\t') break;
+        total += m.measure(nt.text, nt.fmt);
+      }
+      return total;
+    };
+    const calcTabWidth = (curX: number, avail: number, tokIdx: number): number => {
       if (tabStops && tabStops.length > 0) {
         const stop = tabStops.find(t => t.pos > curX + 2);
         if (stop) {
-          return Math.max(8, Math.min(avail - curX, stop.pos - curX));
+          const targetRightLimit = Math.min(avail, stop.pos);
+          if (stop.align === 'right') {
+            const followW = measureFollowingUntilTab(tokIdx);
+            return Math.max(6, targetRightLimit - followW - curX);
+          }
+          if (stop.align === 'center') {
+            const followW = measureFollowingUntilTab(tokIdx);
+            return Math.max(6, stop.pos - followW / 2 - curX);
+          }
+          return Math.max(6, targetRightLimit - curX);
         }
       }
       const gridStep = 48;
@@ -138,7 +156,8 @@ export class TextEngine {
       return Math.max(12, nextStop - curX);
     };
 
-    for (const tok of processedToks) {
+    for (let ti = 0; ti < processedToks.length; ti++) {
+      const tok = processedToks[ti];
       if (tok.text === '\n') {
         flush(tok.cs, false);
         lCS = tok.ce;
@@ -148,14 +167,16 @@ export class TextEngine {
       const rightBound = isFirstLine ? firstLineAvailW : subsequentAvailW;
 
       if (tok.text === '\t') {
-        const tabW = calcTabWidth(lW, rightBound);
+        const tabW = calcTabWidth(lW, rightBound, ti);
         const lh = minLineH(tok.fmt);
         const asc = m.ascH(tok.fmt);
         if (!firstInLine && lW + tabW > rightBound + 4) {
           flush(tok.cs, false);
           lCS = tok.cs;
         }
-        const finalTabW = firstInLine ? calcTabWidth(0, isFirstLine ? firstLineAvailW : subsequentAvailW) : tabW;
+        const finalTabW = firstInLine
+          ? calcTabWidth(0, isFirstLine ? firstLineAvailW : subsequentAvailW, ti)
+          : tabW;
         lToks.push({
           text: '\t', width: finalTabW, fmt: tok.fmt,
           paraIdx: 0, charStart: tok.cs, charEnd: tok.ce

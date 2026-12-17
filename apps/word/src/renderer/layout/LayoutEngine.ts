@@ -122,7 +122,8 @@ export class LayoutEngine {
           tableLastRowId = fmt.tableRowId || null;
         }
         if (fmt.tableCellId !== tableLastCellId) {
-          tableCellY = tableRowY;
+          const padY = fmt.tableCellPadY ?? 4;
+          tableCellY = tableRowY + padY;
           tableLastCellId = fmt.tableCellId || null;
         }
       } else if (tableLastRowId !== null) {
@@ -131,7 +132,7 @@ export class LayoutEngine {
         tableLastCellId = null;
       }
 
-      const startY = isTable ? tableCellY : (flowY + spaceBefore);
+      const startY = isTable ? (tableCellY + spaceBefore) : (flowY + spaceBefore);
 
       let cellOffsetX = 0;
       let cellW = contentW;
@@ -260,9 +261,10 @@ export class LayoutEngine {
       paras.push({ paraIdx: pi, lines, y: startY, height: ph, numberStr: computedNumberStr });
       
       if (isTable) {
+        const padY = para.fmt.tableCellPadY ?? 4;
         tableCellY = lY + spaceAfter;
         const rowSpan = para.fmt.tableRowSpan || 1;
-        const contributedH = rowSpan > 1 ? Math.max(para.fmt.minRowHeight || 0, 22) : (tableCellY - tableRowY);
+        const contributedH = rowSpan > 1 ? Math.max(para.fmt.minRowHeight || 0, 22) : (tableCellY + padY - tableRowY);
         tableMaxRowH = Math.max(tableMaxRowH, contributedH, para.fmt.minRowHeight || 0);
       } else {
         flowY = lY + spaceAfter;

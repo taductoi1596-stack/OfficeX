@@ -102,6 +102,7 @@ export type ParaFmt = {
   tableBorders?: ParaBorders;
   tableBg?: string;
   tableCellPadding?: number;
+  tableCellPadY?: number;
   cellVAlign?: 'top' | 'middle' | 'bottom';
   minRowHeight?: number;
   
@@ -154,6 +155,8 @@ export type PageSetup = {
   width: number; height: number;
   marginTop: number; marginBottom: number;
   marginLeft: number; marginRight: number;
+  headerDist?: number;
+  footerDist?: number;
   cols?: number;
   colLayout?: 'equal' | 'left' | 'right';
   lineNumbers?: 'none' | 'continuous' | 'restart-page' | 'restart-section' | 'suppress-para';

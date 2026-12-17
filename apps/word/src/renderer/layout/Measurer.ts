@@ -50,9 +50,9 @@ export class Measurer {
   }
   
   lineH(f: RunFmt, spacing = 1.0): number {
-    if (f.inlineSmartArtId) return Math.ceil(300 * Math.max(1, spacing)); // Fixed height for now
-    if (f.inlineImage) return Math.ceil((f.imageHeight ?? 100) * Math.max(1, spacing));
-    return Math.ceil((f.fontSize ?? DEF_SIZE) * PT_PX * 1.35 * Math.max(1, spacing));
+    if (f.inlineSmartArtId) return Math.ceil(300 * Math.max(0.85, spacing)); // Fixed height for now
+    if (f.inlineImage) return Math.ceil((f.imageHeight ?? 100) * Math.max(0.85, spacing));
+    return Math.ceil((f.fontSize ?? DEF_SIZE) * PT_PX * 1.16 * Math.max(0.85, spacing));
   }
   
   ascH(f: RunFmt): number {
