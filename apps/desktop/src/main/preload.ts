@@ -85,6 +85,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     downloadInstaller: (appId: string) => ipcRenderer.invoke('app-manager:downloadInstaller', appId),
   },
 
+  // Recent Documents
+  recentDocuments: {
+    list: () => ipcRenderer.invoke('recent-documents:list'),
+    add: (filePath: string, app?: string) => ipcRenderer.invoke('recent-documents:add', { filePath, app }),
+    remove: (filePath: string) => ipcRenderer.invoke('recent-documents:remove', { filePath }),
+    clear: () => ipcRenderer.invoke('recent-documents:clear'),
+    onChanged: (callback: () => void) => {
+      const sub = () => callback();
+      ipcRenderer.on('recent-documents:changed', sub);
+      return () => ipcRenderer.removeListener('recent-documents:changed', sub);
+    },
+  },
+
   // License, User Auth & Subscription
   license: {
     getStatus: () => ipcRenderer.invoke('license:getStatus'),

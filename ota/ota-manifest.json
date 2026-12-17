@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.4",
-    "releasedAt":  "2026-12-17T00:02:30Z",
-    "sha256":  "a5270e200895386a487bed9f81030b1efe8a7aae68e2dc1856803ff1917240f8",
-    "sizeBytes":  1372384,
+    "version":  "1.0.5",
+    "releasedAt":  "2026-12-17T00:12:42Z",
+    "sha256":  "6a8a9fd40a24f58e884b72c6a2c3f4323f190a3f705464b7f60d7afc9e008ff6",
+    "sizeBytes":  1373021,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Them ghi nho mat khau khi dang nhap va gan logo chinh thuc Talos Office trong Cai dat"
+    "notes":  "Ghi nhan tai lieu mo gan day tu Explorer, Launcher va trong ung dung"
 }

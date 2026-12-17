@@ -127,6 +127,101 @@ function resolveAppUrl(appId: string): string {
 }
 
 
+interface RecentDocumentEntry {
+  id: string;
+  title: string;
+  filePath: string;
+  app: 'word' | 'excel' | 'powerpoint';
+  sizeBytes: number;
+  size: string;
+  openedAt: number;
+}
+
+const MAX_RECENT_DOCUMENTS = 25;
+
+function detectDocumentApp(filePath: string): 'word' | 'excel' | 'powerpoint' | null {
+  const ext = path.extname(filePath).toLowerCase().replace('.', '');
+  if (['docx', 'doc', 'dotx', 'rtf', 'odt', 'txt', 'md', 'oxdoc', 'pdf'].includes(ext)) return 'word';
+  if (['xlsx', 'xls', 'csv', 'tsv', 'ods', 'xltx', 'xlsm'].includes(ext)) return 'excel';
+  if (['pptx', 'ppt', 'potx', 'odp'].includes(ext)) return 'powerpoint';
+  return null;
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getRecentDocumentsFile(): string {
+  const { app: _electronApp } = require('electron');
+  return path.join(_electronApp.getPath('userData'), 'recent-documents.json');
+}
+
+function readRecentDocuments(): RecentDocumentEntry[] {
+  const fs = require('fs');
+  try {
+    const file = getRecentDocumentsFile();
+    if (!fs.existsSync(file)) return [];
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((d: any) => d && typeof d.filePath === 'string' && typeof d.title === 'string');
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentDocuments(items: RecentDocumentEntry[]): void {
+  const fs = require('fs');
+  try {
+    const file = getRecentDocumentsFile();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(items.slice(0, MAX_RECENT_DOCUMENTS), null, 2), 'utf-8');
+    const { BrowserWindow } = require('electron');
+    BrowserWindow.getAllWindows().forEach((win: any) => {
+      if (!win.isDestroyed()) win.webContents.send('recent-documents:changed');
+    });
+  } catch (err) {
+    console.warn('[RecentDocuments] Write failed:', err);
+  }
+}
+
+function recordRecentDocument(filePath: string, explicitApp?: string): void {
+  if (!filePath || typeof filePath !== 'string') return;
+  const fs = require('fs');
+  try {
+    const resolved = path.resolve(filePath);
+    if (!fs.existsSync(resolved)) return;
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile()) return;
+
+    const { app: _electronApp } = require('electron');
+    const userDataLower = _electronApp.getPath('userData').toLowerCase();
+    const resolvedLower = resolved.toLowerCase();
+    if (resolvedLower.startsWith(userDataLower)) return;
+
+    const detected = (explicitApp === 'word' || explicitApp === 'excel' || explicitApp === 'powerpoint')
+      ? explicitApp
+      : detectDocumentApp(resolved);
+    if (!detected) return;
+
+    const existing = readRecentDocuments().filter((d) => d.filePath.toLowerCase() !== resolvedLower);
+    const entry: RecentDocumentEntry = {
+      id: resolvedLower,
+      title: path.basename(resolved),
+      filePath: resolved,
+      app: detected,
+      sizeBytes: stat.size,
+      size: formatFileSize(stat.size),
+      openedAt: Date.now(),
+    };
+    writeRecentDocuments([entry, ...existing]);
+  } catch (err) {
+    console.warn('[RecentDocuments] Record failed:', err);
+  }
+}
+
 async function openApp(appId: string, filePath?: string) {
   const { app: _electronApp } = require('electron');
   const _wsRoot = _electronApp.isPackaged
@@ -158,6 +253,10 @@ async function openApp(appId: string, filePath?: string) {
       openLauncher('requireAuth=true');
     }
     return;
+  }
+
+  if (filePath) {
+    recordRecentDocument(filePath, appId);
   }
 
   const baseUrl = resolveAppUrl(appId);
@@ -347,6 +446,9 @@ lifecycle.bootstrap(async () => {
 
           const appId = typeof payload === 'string' ? payload : (payload as any)?.appId;
           const documentPath = typeof payload === 'object' ? (payload as any)?.filePath : undefined;
+          if (documentPath) {
+            recordRecentDocument(documentPath, appId);
+          }
           const baseUrl = resolveAppUrl(appId as string);
           const finalUrl = documentPath ? `${baseUrl}?file=${encodeURIComponent(documentPath)}` : baseUrl;
           windowFactory.create({ 
@@ -878,6 +980,7 @@ lifecycle.bootstrap(async () => {
           if (!targetPath) return '';
           try {
             const buf = await fsPromises.readFile(targetPath);
+            recordRecentDocument(targetPath);
             const ext = path.extname(targetPath).toLowerCase().replace('.', '');
             // 1. ZIP / OpenXML (.docx, .xlsx, .pptx): PK\x03\x04
             if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4B && buf[2] === 0x03 && buf[3] === 0x04) {
@@ -977,12 +1080,14 @@ lifecycle.bootstrap(async () => {
             if (pathOrOpts && typeof pathOrOpts === 'object' && pathOrOpts.isBinary && pathOrOpts.base64) {
               const buffer = Buffer.from(pathOrOpts.base64, 'base64');
               await fsPromises.writeFile(targetPath, buffer);
+              recordRecentDocument(targetPath);
               return true;
             }
             const targetContent = typeof pathOrOpts === 'string'
               ? (contentStr !== undefined ? contentStr : '')
               : (pathOrOpts?.content !== undefined ? pathOrOpts.content : (contentStr || ''));
             await fsPromises.writeFile(targetPath, targetContent, 'utf-8');
+            recordRecentDocument(targetPath);
             return true;
           } catch (err) {
             console.error('[FS:writeFile Error]', err);
@@ -996,6 +1101,34 @@ lifecycle.bootstrap(async () => {
 
         ipcMain.handle('fs:exists', async (_event: any, filePath: string) => {
           return fsSync.existsSync(filePath);
+        });
+
+        registerBoth('recent-documents:list', async () => {
+          return readRecentDocuments().map((item) => ({
+            ...item,
+            exists: fsSync.existsSync(item.filePath),
+          }));
+        });
+
+        registerBoth('recent-documents:add', async (payload: any) => {
+          const targetPath = typeof payload === 'string' ? payload : payload?.filePath;
+          const appId = typeof payload === 'object' ? payload?.app : undefined;
+          if (targetPath) recordRecentDocument(targetPath, appId);
+          return readRecentDocuments();
+        });
+
+        registerBoth('recent-documents:remove', async (payload: any) => {
+          const targetPath = typeof payload === 'string' ? payload : payload?.filePath;
+          if (!targetPath) return readRecentDocuments();
+          const targetLower = path.resolve(targetPath).toLowerCase();
+          const next = readRecentDocuments().filter((d) => d.filePath.toLowerCase() !== targetLower && d.id !== targetPath);
+          writeRecentDocuments(next);
+          return next;
+        });
+
+        registerBoth('recent-documents:clear', async () => {
+          writeRecentDocuments([]);
+          return [];
         });
 
         registerBoth('shell:showItemInFolder', async (targetPath: string) => {

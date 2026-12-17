@@ -109,12 +109,30 @@ const TEMPLATES: TemplateItem[] = [
   { id: 'p_portfolio', title: 'Portfolio cá nhân', app: 'powerpoint', category: 'powerpoint', desc: 'Trình chiếu dự án nổi bật và kỹ năng chuyên môn', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
 ];
 
-const RECENT_DOCUMENTS = [
-  { id: '1', title: 'Kế hoạch phát triển sản phẩm Q4.docx', app: 'word', time: '10 phút trước', size: '245 KB' },
-  { id: '2', title: 'Bảng tính doanh thu & chi phí 2026.xlsx', app: 'excel', time: '1 giờ trước', size: '1.2 MB' },
-  { id: '3', title: 'Thuyết trình chiến lược kinh doanh.pptx', app: 'powerpoint', time: 'Hôm qua', size: '4.8 MB' },
-  { id: '4', title: 'Báo cáo nghiên cứu thị trường.docx', app: 'word', time: '3 ngày trước', size: '890 KB' },
-];
+interface RecentDocumentItem {
+  id: string;
+  title: string;
+  filePath: string;
+  app: 'word' | 'excel' | 'powerpoint';
+  sizeBytes?: number;
+  size: string;
+  openedAt: number;
+  exists?: boolean;
+}
+
+function formatRelativeTime(timestamp: number): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return 'Gần đây';
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (diffSec < 60) return 'Vừa xong';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} phút trước`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} giờ trước`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay === 1) return 'Hôm qua';
+  if (diffDay < 7) return `${diffDay} ngày trước`;
+  return new Date(timestamp).toLocaleDateString('vi-VN');
+}
 
 interface AppMetadata {
   id: string;
@@ -296,6 +314,7 @@ export const App = () => {
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
   const [adminLoading, setAdminLoading] = useState<boolean>(false);
   const [adminFilter, setAdminFilter] = useState<'all' | 'pending' | 'approved' | 'blocked'>('all');
+  const [recentDocs, setRecentDocs] = useState<RecentDocumentItem[]>([]);
 
   const fetchAdminUsers = async () => {
     const ipc = getIPC();
@@ -424,9 +443,52 @@ export const App = () => {
     }
   };
 
+  const fetchRecentDocs = async () => {
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    try {
+      const list = api?.recentDocuments?.list
+        ? await api.recentDocuments.list()
+        : ipc?.invoke
+        ? await ipc.invoke('recent-documents:list')
+        : null;
+      if (Array.isArray(list)) {
+        setRecentDocs(list);
+      }
+    } catch (err) {
+      console.warn('Could not fetch recent documents:', err);
+    }
+  };
+
+  const handleRemoveRecentDoc = async (filePath: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    try {
+      const next = api?.recentDocuments?.remove
+        ? await api.recentDocuments.remove(filePath)
+        : ipc?.invoke
+        ? await ipc.invoke('recent-documents:remove', { filePath })
+        : null;
+      if (Array.isArray(next)) setRecentDocs(next);
+      else setRecentDocs((prev) => prev.filter((d) => d.filePath !== filePath));
+    } catch {}
+  };
+
+  const handleClearRecentDocs = async () => {
+    const api = (window as any).electronAPI;
+    const ipc = getIPC();
+    try {
+      if (api?.recentDocuments?.clear) await api.recentDocuments.clear();
+      else if (ipc?.invoke) await ipc.invoke('recent-documents:clear');
+      setRecentDocs([]);
+    } catch {}
+  };
+
   useEffect(() => {
     fetchStatus();
     fetchLicense();
+    void fetchRecentDocs();
     // Check initial auth condition on mount
     const params = new URLSearchParams(window.location.search);
     const isExplicitRequire = params.get('requireAuth') === 'true';
@@ -449,10 +511,17 @@ export const App = () => {
     const unsubLicenseChanged = (window as any).electronAPI?.license?.onChanged?.(() => {
       void fetchLicense();
     });
+    const unsubRecentChanged = (window as any).electronAPI?.recentDocuments?.onChanged?.(() => {
+      void fetchRecentDocs();
+    });
+    const onFocusRefresh = () => { void fetchRecentDocs(); };
+    window.addEventListener('focus', onFocusRefresh);
     return () => {
       clearInterval(liveTimer);
       clearInterval(statusTimer);
+      window.removeEventListener('focus', onFocusRefresh);
       if (typeof unsubLicenseChanged === 'function') unsubLicenseChanged();
+      if (typeof unsubRecentChanged === 'function') unsubRecentChanged();
     };
   }, []);
 
@@ -776,8 +845,9 @@ export const App = () => {
     return matchCat && matchSearch;
   });
 
-  const filteredRecent = RECENT_DOCUMENTS.filter(d => 
-    d.title.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredRecent = recentDocs.filter(d =>
+    d.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    d.filePath.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const installedCount = Object.values(appStatus).filter((s: any) => s?.isInstalled || s?.inControlPanel).length;
@@ -1273,42 +1343,74 @@ export const App = () => {
                   <Clock size={16} />
                   <span>Tài liệu gần đây</span>
                 </h3>
-                <button 
-                  onClick={openNativeFileDialog}
-                  className="text-xs font-semibold text-blue-400 hover:text-blue-300 flex items-center gap-1 transition-colors"
-                >
-                  <span>Mở từ máy tính</span>
-                  <ExternalLink size={12} />
-                </button>
+                <div className="flex items-center gap-3">
+                  {recentDocs.length > 0 && (
+                    <button
+                      onClick={() => void handleClearRecentDocs()}
+                      className="text-xs font-medium text-slate-400 hover:text-red-400 transition-colors"
+                    >
+                      Xóa lịch sử
+                    </button>
+                  )}
+                  <button 
+                    onClick={openNativeFileDialog}
+                    className="text-xs font-semibold text-blue-400 hover:text-blue-300 flex items-center gap-1 transition-colors"
+                  >
+                    <span>Mở từ máy tính</span>
+                    <ExternalLink size={12} />
+                  </button>
+                </div>
               </div>
 
               <div className="bg-slate-800/40 rounded-2xl border border-slate-700/60 overflow-hidden divide-y divide-slate-700/40">
-                {filteredRecent.map(doc => (
-                  <div 
-                    key={doc.id}
-                    onClick={() => handleLaunchApp(doc.app)}
-                    className="p-4 flex items-center justify-between hover:bg-slate-800/80 transition-colors cursor-pointer group"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div className="p-2 rounded-lg bg-slate-800 border border-slate-700">
-                        {doc.app === 'word' && <IconWord size={20} />}
-                        {doc.app === 'excel' && <IconExcel size={20} />}
-                        {doc.app === 'powerpoint' && <IconPowerpoint size={20} />}
+                {filteredRecent.length === 0 ? (
+                  <div className="p-8 text-center space-y-2">
+                    <p className="text-sm text-slate-300 font-medium">
+                      {searchQuery ? 'Không tìm thấy tài liệu phù hợp' : 'Chưa có tài liệu nào được mở gần đây'}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Khi bạn mở file từ Windows Explorer hoặc bấm "Mở từ máy tính", tài liệu sẽ tự động hiện tại đây.
+                    </p>
+                  </div>
+                ) : (
+                  filteredRecent.map(doc => (
+                    <div 
+                      key={doc.id}
+                      onClick={() => handleLaunchApp(doc.app, doc.filePath)}
+                      title={doc.filePath}
+                      className="p-4 flex items-center justify-between hover:bg-slate-800/80 transition-colors cursor-pointer group gap-4"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="p-2 rounded-lg bg-slate-800 border border-slate-700 shrink-0">
+                          {doc.app === 'word' && <IconWord size={20} />}
+                          {doc.app === 'excel' && <IconExcel size={20} />}
+                          {doc.app === 'powerpoint' && <IconPowerpoint size={20} />}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-slate-200 group-hover:text-blue-400 transition-colors truncate">
+                            {doc.title}
+                          </div>
+                          <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-2 truncate">
+                            <span>{formatRelativeTime(doc.openedAt)}</span>
+                            <span>•</span>
+                            <span>{doc.size}</span>
+                            <span className="hidden sm:inline text-slate-500 truncate max-w-[320px]">• {doc.filePath}</span>
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <div className="font-semibold text-sm text-slate-200 group-hover:text-blue-400 transition-colors">
-                          {doc.title}
-                        </div>
-                        <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-2">
-                          <span>{doc.time}</span>
-                          <span>•</span>
-                          <span>{doc.size}</span>
-                        </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          onClick={(e) => void handleRemoveRecentDoc(doc.filePath, e)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-slate-700/70 opacity-0 group-hover:opacity-100 transition-all"
+                          title="Xóa khỏi danh sách gần đây"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                        <ArrowRight size={16} className="text-slate-500 group-hover:text-slate-300 transition-all opacity-0 group-hover:opacity-100 group-hover:translate-x-1" />
                       </div>
                     </div>
-                    <ArrowRight size={16} className="text-slate-500 group-hover:text-slate-300 transition-all opacity-0 group-hover:opacity-100 group-hover:translate-x-1" />
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </div>
