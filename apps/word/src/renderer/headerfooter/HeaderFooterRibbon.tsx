@@ -5,6 +5,8 @@ import { CommandDispatcher } from '../CommandDispatcher';
 import { Dropdown } from '@officex/ui';
 import { IconChevronDown } from '@officex/icons';
 import { PageNumberModal } from '../insert/PageNumberModal';
+import { useRibbonState } from '../RibbonController';
+import { EditorAPI } from '../editorApi';
 
 const I = {
   PageNumberHash: (p: any) => (
@@ -68,11 +70,13 @@ const I = {
   )
 };
 
-const exec = (cmd: string) => CommandDispatcher.dispatch(cmd);
+const exec = (cmd: string, payload?: any) => CommandDispatcher.dispatch(cmd, payload);
 
 export function HeaderFooterRibbon() {
+  useRibbonState();
   const [showPageNumberModal, setShowPageNumberModal] = React.useState(false);
   const [includeTotal, setIncludeTotal] = React.useState(true);
+  const hfSettings = (EditorAPI.getLegacy() as any)?.getDocModel?.()?.sections?.[0]?.headerFooterSettings;
 
   const pageLabel = includeTotal ? '1/1' : '1';
 
@@ -96,7 +100,7 @@ export function HeaderFooterRibbon() {
         {positions.map((pos, idx) => (
           <div
             key={idx}
-            onClick={() => exec(pos.cmd)}
+            onClick={() => exec(pos.cmd, { includeTotal })}
             style={{
               width: 60, height: 76,
               border: '1px solid #ccc',
@@ -187,11 +191,21 @@ export function HeaderFooterRibbon() {
       <RGroup label="Tùy Chọn">
         <div className="flex flex-col justify-center gap-1.5 h-full px-2 w-[220px]">
           <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
-            <input type="checkbox" className="rounded border-slate-300 w-3 h-3 text-blue-600 focus:ring-blue-500" />
+            <input
+              type="checkbox"
+              checked={!!hfSettings?.differentFirstPage}
+              onChange={() => exec('WORD.INSERT.HEADER.DIFFERENTFIRSTPAGE')}
+              className="rounded border-slate-300 w-3 h-3 text-blue-600 focus:ring-blue-500"
+            />
             Khác nhau ở Trang Đầu tiên
           </label>
           <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
-            <input type="checkbox" className="rounded border-slate-300 w-3 h-3 text-blue-600 focus:ring-blue-500" />
+            <input
+              type="checkbox"
+              checked={!!hfSettings?.differentOddEven}
+              onChange={() => exec('WORD.INSERT.HEADER.DIFFERENTODDEVEN')}
+              className="rounded border-slate-300 w-3 h-3 text-blue-600 focus:ring-blue-500"
+            />
             Các trang chẵn & lẻ khác nhau
           </label>
         </div>

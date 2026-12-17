@@ -138,6 +138,9 @@ export interface IEditorAPI {
   getPageSetup?(): any;
   applyParaFmt?(fmt: any): void;
   insertComment?(text: string): void;
+  removeHeaderFooter?(kind: 'header' | 'footer'): void;
+  insertPageNumberSlot?(kind: 'header' | 'footer', slot: 'L' | 'C' | 'R', includeTotal?: boolean): void;
+  toggleHeaderFooterOption?(option: 'differentFirstPage' | 'differentOddEven'): void;
   getPagesData?(): { doc: any, layout: any, pages: any[] } | null;
 
   // Images

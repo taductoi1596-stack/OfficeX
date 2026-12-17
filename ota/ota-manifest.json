@@ -1,8 +1,8 @@
 {
-    "version":  "1.1.2",
-    "releasedAt":  "2026-12-17T23:24:20Z",
-    "sha256":  "d4d3242346c27825269399bca10b71403e1342044d764c94985d806f31d061c3",
-    "sizeBytes":  1398821,
+    "version":  "1.1.3",
+    "releasedAt":  "2026-12-17T23:32:50Z",
+    "sha256":  "6f7e19a1efba29326d2f7c11c7b19831c0e9a2ebe9a06748a3c5b171e005660c",
+    "sizeBytes":  1401224,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Word v1.1.2: Chon dung bang qua nut handle, xoa bang bang Delete/Backspace/Ctrl+X va them menu chuot phai Delete Table"
+    "notes":  "Talos Word v1.1.3: Nhay dup sua truc tiep Dau trang \u0026 Chan trang ca file .docx, ho tro truong {PAGE}/{NUMPAGES} va cac nut Dan huong/Loai bo"
 }

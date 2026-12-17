@@ -40,6 +40,7 @@ import { FileEngine } from './file/FileEngine';
 import { detectTableFromClipboard, parseHtmlMixedContent, ParsedTableData, MixedContentBlock } from './table/TableParser';
 import { TableEngine } from './table/TableEngine';
 import { ContextEngine } from './context/ContextEngine';
+import { HeaderFooterEngine } from './headerfooter/HeaderFooterEngine';
 
 // ╔══════════════════════════════════════════════════════════════╗
 // ║  A. DOCUMENT MODEL                                           ║
@@ -66,37 +67,32 @@ export function CanvasEditor() {
   const [composing, setComposing] = useState(false);
   const [showFind, setShowFind]   = useState(false);
   const [isEditingHeaderFooter, setIsEditingHeaderFooter] = useState(false);
-  const saveHeaderFooter = (updates: Partial<{ headerL: string, headerC: string, headerR: string, footerL: string, footerC: string, footerR: string }>, pageIdx: number) => {
+  const saveHeaderFooter = (updates: Partial<{ headerL: string, headerC: string, headerR: string, footerL: string, footerC: string, footerR: string }>, pageIdx: number, sectionId?: string) => {
+    const hfEngine = HeaderFooterEngine.get();
+    const matchById = sectionId ? doc.sections.some(s => s.id === sectionId) : false;
     const newDoc = {
       ...doc,
       sections: doc.sections.map((sec, i) => {
-        if (i !== 0) return sec;
-        const ph = sec.pageSetup.pageHeaders || {};
-        const pf = sec.pageSetup.pageFooters || {};
-        return {
-          ...sec,
-          pageSetup: {
-            ...sec.pageSetup,
-            pageHeaders: {
-              ...ph,
-              [pageIdx]: {
-                ...ph[pageIdx],
-                ...(updates.headerL !== undefined && { L: updates.headerL }),
-                ...(updates.headerC !== undefined && { C: updates.headerC }),
-                ...(updates.headerR !== undefined && { R: updates.headerR })
-              }
-            },
-            pageFooters: {
-              ...pf,
-              [pageIdx]: {
-                ...pf[pageIdx],
-                ...(updates.footerL !== undefined && { L: updates.footerL }),
-                ...(updates.footerC !== undefined && { C: updates.footerC }),
-                ...(updates.footerR !== undefined && { R: updates.footerR })
-              }
-            }
-          }
-        };
+        const isTarget = matchById ? sec.id === sectionId : i === 0;
+        if (!isTarget) return sec;
+        let updatedSec = sec;
+        if (updates.headerL !== undefined || updates.headerC !== undefined || updates.headerR !== undefined) {
+          const curH = hfEngine.ExtractSlots(updatedSec, pageIdx, 'header');
+          updatedSec = hfEngine.UpdateSlots(updatedSec, pageIdx, 'header', {
+            L: updates.headerL !== undefined ? updates.headerL : curH.L,
+            C: updates.headerC !== undefined ? updates.headerC : curH.C,
+            R: updates.headerR !== undefined ? updates.headerR : curH.R,
+          });
+        }
+        if (updates.footerL !== undefined || updates.footerC !== undefined || updates.footerR !== undefined) {
+          const curF = hfEngine.ExtractSlots(updatedSec, pageIdx, 'footer');
+          updatedSec = hfEngine.UpdateSlots(updatedSec, pageIdx, 'footer', {
+            L: updates.footerL !== undefined ? updates.footerL : curF.L,
+            C: updates.footerC !== undefined ? updates.footerC : curF.C,
+            R: updates.footerR !== undefined ? updates.footerR : curF.R,
+          });
+        }
+        return updatedSec;
       })
     };
     commit(newDoc, caret, sel);
@@ -324,8 +320,43 @@ export function CanvasEditor() {
       return;
     }
 
-    // Double Click: Select Word
+    // Double Click: Header/Footer toggle OR Select Word
     if (e.detail === 2) {
+      const pageObj = pages[pIdx];
+      const ps = pageObj?.section?.pageSetup ?? safeDoc.sections[0]?.pageSetup;
+      const mTop = ps?.marginTop ?? 96;
+      const mBot = ps?.marginBottom ?? 96;
+      const mLeft = ps?.marginLeft ?? 96;
+      const mRight = ps?.marginRight ?? 96;
+      const pHeight = ps?.height ?? 1056;
+      const pWidth = ps?.width ?? 816;
+      const relY = (e.clientY - rect.top) / zoom;
+      const relX = (e.clientX - rect.left) / zoom;
+      const inHeaderZone = relY >= 0 && relY < mTop;
+      const inFooterZone = relY > pHeight - mBot && relY <= pHeight + 2;
+
+      if (!isEditingHeaderFooter && (inHeaderZone || inFooterZone)) {
+        e.preventDefault();
+        CommandDispatcher.dispatch('WORD.INSERT.HEADER.DIALOG');
+        const zone = inHeaderZone ? 'header' : 'footer';
+        const hfSlots = pageObj ? HeaderFooterEngine.get().ExtractSlots(pageObj.section, pIdx, zone) : { L: '', C: '', R: '' };
+        const printableW = Math.max(100, pWidth - mLeft - mRight);
+        const normX = relX - mLeft;
+        let slotKey: 'l' | 'c' | 'r' = normX < printableW / 3 ? 'l' : normX < (printableW * 2) / 3 ? 'c' : 'r';
+        // If clicked zone already has text in a single slot (e.g. right-aligned DOCX header), focus that slot if clicked slot is empty
+        if (slotKey === 'l' && !hfSlots.L && (hfSlots.C || hfSlots.R)) slotKey = hfSlots.R ? 'r' : 'c';
+        else if (slotKey === 'c' && !hfSlots.C && (hfSlots.R || hfSlots.L)) slotKey = hfSlots.R ? 'r' : 'l';
+        else if (slotKey === 'r' && !hfSlots.R && (hfSlots.C || hfSlots.L)) slotKey = hfSlots.C ? 'c' : 'l';
+        setTimeout(() => {
+          document.getElementById(`${zone}-input-${slotKey}-${pIdx}`)?.focus();
+        }, 25);
+        return;
+      }
+
+      if (isEditingHeaderFooter && !inHeaderZone && !inFooterZone) {
+        CommandDispatcher.dispatch('WORD.HEADER_FOOTER.CLOSE');
+      }
+
       const text = paraText(doc.paras[newCaret.paraIdx]);
       let start = newCaret.charOffset;
       let end = newCaret.charOffset;
@@ -352,7 +383,7 @@ export function CanvasEditor() {
     dragging.current = true;
     focus();
     e.preventDefault();
-  }, [zoom, pages, layout, caret, focus, doc, sel]);
+  }, [zoom, pages, layout, caret, focus, doc, sel, isEditingHeaderFooter, safeDoc]);
 
   const onPageMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>, pIdx: number) => {
     if (!dragging.current || !mouseAnchor.current) return;
@@ -1994,12 +2025,59 @@ export function CanvasEditor() {
 
       getState: () => EditorAPI.getState(),
 
+      removeHeaderFooter: (kind: 'header' | 'footer') => {
+        const hfEngine = HeaderFooterEngine.get();
+        const newDoc = {
+          ...doc,
+          sections: doc.sections.map(sec => hfEngine.RemoveHeaderFooter(sec, kind))
+        };
+        commit(newDoc, caret, sel);
+      },
+
+      insertPageNumberSlot: (kind: 'header' | 'footer', slot: 'L' | 'C' | 'R', includeTotal: boolean = true) => {
+        const hfEngine = HeaderFooterEngine.get();
+        const label = includeTotal ? 'Trang {PAGE}/{NUMPAGES}' : 'Trang {PAGE}';
+        const curPageIdx = sc?.pageIdx ?? 0;
+        const targetSecId = pages[curPageIdx]?.section?.id;
+        const newDoc = {
+          ...doc,
+          sections: doc.sections.map((sec, idx) => {
+            const isTarget = targetSecId ? sec.id === targetSecId : idx === 0;
+            if (!isTarget) return sec;
+            const cur = hfEngine.ExtractSlots(sec, curPageIdx, kind);
+            return hfEngine.UpdateSlots(sec, curPageIdx, kind, {
+              ...cur,
+              [slot]: label,
+            });
+          })
+        };
+        commit(newDoc, caret, sel);
+        CommandDispatcher.dispatch('WORD.INSERT.HEADER.DIALOG');
+      },
+
+      toggleHeaderFooterOption: (option: 'differentFirstPage' | 'differentOddEven') => {
+        const newDoc = {
+          ...doc,
+          sections: doc.sections.map(sec => {
+            const cur = sec.headerFooterSettings || { differentFirstPage: false, differentOddEven: false, linkToPrevious: true };
+            return {
+              ...sec,
+              headerFooterSettings: {
+                ...cur,
+                [option]: !cur[option],
+              }
+            };
+          })
+        };
+        commit(newDoc, caret, sel);
+      },
+
       // Full document model — used by FileEngine to serialize the doc (with images)
       getDocModel: () => doc,
     };
     EditorAPI.registerLegacy(api);
     return () => EditorAPI.registerLegacy(null as any);
-  }, [doc, caret, sel, selectedTableId, commit, focus, formatPainterState, selectedSmartArtId, selectedSmartArtNodeId]);
+  }, [doc, caret, sel, sc, pages, selectedTableId, commit, focus, formatPainterState, selectedSmartArtId, selectedSmartArtNodeId]);
 
   // ── Render ─────────────────────────────────────────────────────────
 
@@ -2076,48 +2154,64 @@ export function CanvasEditor() {
     })}
 
       {/* HEADER FOOTER OVERLAY */}
+      {(() => {
+        const hfEngine = HeaderFooterEngine.get();
+        const headerSlots = isEditingHeaderFooter ? hfEngine.ExtractSlots(page.section, page.pageIdx, 'header') : { L: '', C: '', R: '' };
+        const footerSlots = isEditingHeaderFooter ? hfEngine.ExtractSlots(page.section, page.pageIdx, 'footer') : { L: '', C: '', R: '' };
+        const hTop = Math.max(8, Math.min(page.section.pageSetup.marginTop - 34, page.section.pageSetup.headerDist ?? Math.round(page.section.pageSetup.marginTop * 0.35)));
+        const fBottom = Math.max(8, Math.min(page.section.pageSetup.marginBottom - 34, page.section.pageSetup.footerDist ?? Math.round(page.section.pageSetup.marginBottom * 0.25)));
+        const onHFKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            CommandDispatcher.dispatch('WORD.HEADER_FOOTER.CLOSE');
+            focus();
+          }
+        };
+        return (
       <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 50 }}>
         {/* Header Area */}
-        <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: page.section.pageSetup.marginTop, pointerEvents: isEditingHeaderFooter ? 'auto' : 'none' }}>
+        <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: page.section.pageSetup.marginTop, pointerEvents: isEditingHeaderFooter ? 'auto' : 'none', background: isEditingHeaderFooter ? 'rgba(239, 246, 255, 0.35)' : 'transparent' }}>
           {isEditingHeaderFooter && (
             <>
-              <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, borderBottom: '1px dashed #b2b2b2' }} />
-              <div style={{ position: 'absolute', bottom: 4, right: page.section.pageSetup.marginLeft, fontSize: 11, color: '#b2b2b2', fontFamily: 'sans-serif' }}>Đầu trang</div>
+              <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, borderBottom: '1px dashed #60a5fa' }} />
+              <div style={{ position: 'absolute', bottom: 3, right: page.section.pageSetup.marginRight, fontSize: 10, color: '#2563eb', fontFamily: 'sans-serif', pointerEvents: 'none' }}>Đầu trang • Hỗ trợ {'{PAGE}'} / {'{NUMPAGES}'} • Nháy đúp thân trang hoặc Esc để đóng</div>
             </>
           )}
-          <div style={{ position: 'absolute', top: page.section.pageSetup.marginTop / 2, left: page.section.pageSetup.marginLeft, right: page.section.pageSetup.marginRight, display: 'flex', border: isEditingHeaderFooter ? '1px dashed #ccc' : 'none', height: 32, alignItems: 'center' }}>
-            <div style={{ flex: 1, borderRight: isEditingHeaderFooter ? '1px dashed #ccc' : 'none', height: '100%' }}>
-              {isEditingHeaderFooter && <input id={`header-input-l-${page.pageIdx}`} value={page.section.pageSetup.pageHeaders?.[page.pageIdx]?.L ?? page.section.pageSetup.headerL ?? ''} onChange={e => saveHeaderFooter({ headerL: e.target.value }, page.pageIdx)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', padding: '0 8px' }} />}
+          <div style={{ position: 'absolute', top: hTop, left: page.section.pageSetup.marginLeft, right: page.section.pageSetup.marginRight, display: 'flex', border: isEditingHeaderFooter ? '1px dashed #93c5fd' : 'none', background: isEditingHeaderFooter ? 'rgba(255,255,255,0.85)' : 'transparent', height: 28, alignItems: 'center', borderRadius: 2 }}>
+            <div style={{ flex: 1, borderRight: isEditingHeaderFooter ? '1px dashed #cbd5e1' : 'none', height: '100%' }}>
+              {isEditingHeaderFooter && <input id={`header-input-l-${page.pageIdx}`} placeholder="Đầu trang trái" value={headerSlots.L} onKeyDown={onHFKeyDown} onChange={e => saveHeaderFooter({ headerL: e.target.value }, page.pageIdx, page.section.id)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 13, color: '#0f172a', padding: '0 6px' }} />}
             </div>
-            <div style={{ flex: 1, borderRight: isEditingHeaderFooter ? '1px dashed #ccc' : 'none', height: '100%' }}>
-              {isEditingHeaderFooter && <input id={`header-input-c-${page.pageIdx}`} value={page.section.pageSetup.pageHeaders?.[page.pageIdx]?.C ?? page.section.pageSetup.headerC ?? ''} onChange={e => saveHeaderFooter({ headerC: e.target.value }, page.pageIdx)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', padding: '0 8px', textAlign: 'center' }} />}
+            <div style={{ flex: 1, borderRight: isEditingHeaderFooter ? '1px dashed #cbd5e1' : 'none', height: '100%' }}>
+              {isEditingHeaderFooter && <input id={`header-input-c-${page.pageIdx}`} placeholder="Đầu trang giữa" value={headerSlots.C} onKeyDown={onHFKeyDown} onChange={e => saveHeaderFooter({ headerC: e.target.value }, page.pageIdx, page.section.id)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 13, color: '#0f172a', padding: '0 6px', textAlign: 'center' }} />}
             </div>
             <div style={{ flex: 1, height: '100%' }}>
-              {isEditingHeaderFooter && <input id={`header-input-r-${page.pageIdx}`} value={page.section.pageSetup.pageHeaders?.[page.pageIdx]?.R ?? page.section.pageSetup.headerR ?? ''} onChange={e => saveHeaderFooter({ headerR: e.target.value }, page.pageIdx)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', padding: '0 8px', textAlign: 'right' }} />}
+              {isEditingHeaderFooter && <input id={`header-input-r-${page.pageIdx}`} placeholder="Đầu trang phải" value={headerSlots.R} onKeyDown={onHFKeyDown} onChange={e => saveHeaderFooter({ headerR: e.target.value }, page.pageIdx, page.section.id)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 13, color: '#0f172a', padding: '0 6px', textAlign: 'right' }} />}
             </div>
           </div>
         </div>
         {/* Footer Area */}
-        <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: page.section.pageSetup.marginBottom, pointerEvents: isEditingHeaderFooter ? 'auto' : 'none' }}>
+        <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: page.section.pageSetup.marginBottom, pointerEvents: isEditingHeaderFooter ? 'auto' : 'none', background: isEditingHeaderFooter ? 'rgba(239, 246, 255, 0.35)' : 'transparent' }}>
           {isEditingHeaderFooter && (
             <>
-              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, borderTop: '1px dashed #b2b2b2' }} />
-              <div style={{ position: 'absolute', top: 4, right: page.section.pageSetup.marginLeft, fontSize: 11, color: '#b2b2b2', fontFamily: 'sans-serif' }}>Chân trang</div>
+              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, borderTop: '1px dashed #60a5fa' }} />
+              <div style={{ position: 'absolute', top: 3, right: page.section.pageSetup.marginRight, fontSize: 10, color: '#2563eb', fontFamily: 'sans-serif', pointerEvents: 'none' }}>Chân trang</div>
             </>
           )}
-          <div style={{ position: 'absolute', bottom: page.section.pageSetup.marginBottom / 2, left: page.section.pageSetup.marginLeft, right: page.section.pageSetup.marginRight, display: 'flex', border: isEditingHeaderFooter ? '1px dashed #ccc' : 'none', height: 32, alignItems: 'center' }}>
-            <div style={{ flex: 1, borderRight: isEditingHeaderFooter ? '1px dashed #ccc' : 'none', height: '100%' }}>
-              {isEditingHeaderFooter && <input id={`footer-input-l-${page.pageIdx}`} value={page.section.pageSetup.pageFooters?.[page.pageIdx]?.L ?? page.section.pageSetup.footerL ?? ''} onChange={e => saveHeaderFooter({ footerL: e.target.value }, page.pageIdx)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', padding: '0 8px' }} />}
+          <div style={{ position: 'absolute', bottom: fBottom, left: page.section.pageSetup.marginLeft, right: page.section.pageSetup.marginRight, display: 'flex', border: isEditingHeaderFooter ? '1px dashed #93c5fd' : 'none', background: isEditingHeaderFooter ? 'rgba(255,255,255,0.85)' : 'transparent', height: 28, alignItems: 'center', borderRadius: 2 }}>
+            <div style={{ flex: 1, borderRight: isEditingHeaderFooter ? '1px dashed #cbd5e1' : 'none', height: '100%' }}>
+              {isEditingHeaderFooter && <input id={`footer-input-l-${page.pageIdx}`} placeholder="Chân trang trái" value={footerSlots.L} onKeyDown={onHFKeyDown} onChange={e => saveHeaderFooter({ footerL: e.target.value }, page.pageIdx, page.section.id)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 13, color: '#0f172a', padding: '0 6px' }} />}
             </div>
-            <div style={{ flex: 1, borderRight: isEditingHeaderFooter ? '1px dashed #ccc' : 'none', height: '100%' }}>
-              {isEditingHeaderFooter && <input id={`footer-input-c-${page.pageIdx}`} value={page.section.pageSetup.pageFooters?.[page.pageIdx]?.C ?? page.section.pageSetup.footerC ?? ''} onChange={e => saveHeaderFooter({ footerC: e.target.value }, page.pageIdx)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', padding: '0 8px', textAlign: 'center' }} />}
+            <div style={{ flex: 1, borderRight: isEditingHeaderFooter ? '1px dashed #cbd5e1' : 'none', height: '100%' }}>
+              {isEditingHeaderFooter && <input id={`footer-input-c-${page.pageIdx}`} placeholder="Chân trang giữa" value={footerSlots.C} onKeyDown={onHFKeyDown} onChange={e => saveHeaderFooter({ footerC: e.target.value }, page.pageIdx, page.section.id)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 13, color: '#0f172a', padding: '0 6px', textAlign: 'center' }} />}
             </div>
             <div style={{ flex: 1, height: '100%' }}>
-              {isEditingHeaderFooter && <input id={`footer-input-r-${page.pageIdx}`} value={page.section.pageSetup.pageFooters?.[page.pageIdx]?.R ?? page.section.pageSetup.footerR ?? ''} onChange={e => saveHeaderFooter({ footerR: e.target.value }, page.pageIdx)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', padding: '0 8px', textAlign: 'right' }} />}
+              {isEditingHeaderFooter && <input id={`footer-input-r-${page.pageIdx}`} placeholder="Chân trang phải" value={footerSlots.R} onKeyDown={onHFKeyDown} onChange={e => saveHeaderFooter({ footerR: e.target.value }, page.pageIdx, page.section.id)} style={{ width: '100%', height: '100%', border: 'none', background: 'transparent', outline: 'none', fontFamily: 'Arial, sans-serif', fontSize: 13, color: '#0f172a', padding: '0 6px', textAlign: 'right' }} />}
             </div>
           </div>
         </div>
       </div>
+        );
+      })()}
       </div>
     );
   };

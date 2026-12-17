@@ -997,7 +997,7 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
               <div style={{ position: 'absolute', bottom: pageSetup.marginBottom / 2, left: pageSetup.marginLeft, right: pageSetup.marginRight, display: 'flex', height: 32, alignItems: 'center', fontFamily: 'Arial, sans-serif', fontSize: 14, color: '#000', pointerEvents: 'none', zIndex: 10 }}>
                 <div style={{ flex: 1, textAlign: 'left' }}>{pageSetup.footerL}</div>
                 <div style={{ flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 'bold', fontFamily: 'Times New Roman, serif' }}>
-                  {pageSetup.footerC || (pi + 1)}
+                  {pageSetup.footerC ?? (page.section.footers === undefined ? (pi + 1) : '')}
                 </div>
                 <div style={{ flex: 1, textAlign: 'right' }}>{pageSetup.footerR}</div>
               </div>

@@ -1,8 +1,25 @@
 import { CommandDefinition } from '../CommandDispatcher';
 import { InsertHeaderFooterEngine } from './InsertHeaderFooterEngine';
 
-function cmd(id: string, name: string, handler: (payload?: any) => void): CommandDefinition {
+function cmd(id: string, name: string, handler: (api?: any, payload?: any) => void): CommandDefinition {
   return { id, name, handler };
+}
+
+function focusHFSlot(kind: 'header' | 'footer') {
+  const candidates = [`${kind}-input-r-0`, `${kind}-input-c-0`, `${kind}-input-l-0`];
+  for (const id of candidates) {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (el && el.value) {
+      el.focus();
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      return;
+    }
+  }
+  const fallback = document.getElementById(`${kind}-input-c-0`) as HTMLInputElement | null;
+  if (fallback) {
+    fallback.focus();
+    fallback.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
 }
 
 export class InsertHeaderFooterCommandRegistry {
@@ -28,7 +45,7 @@ export class InsertHeaderFooterCommandRegistry {
       cmd('WORD.INSERT.HEADER.BUSINESS', 'Business Header', () => InsertHeaderFooterEngine.Header('business')),
       cmd('WORD.INSERT.HEADER.CORPORATE', 'Corporate Header', () => InsertHeaderFooterEngine.Header('corporate')),
       cmd('WORD.INSERT.HEADER.CUSTOM', 'Custom Header', () => InsertHeaderFooterEngine.Header('custom')),
-      cmd('WORD.INSERT.HEADER.REMOVE', 'Remove Header', () => InsertHeaderFooterEngine.Header('remove')),
+      cmd('WORD.INSERT.HEADER.REMOVE', 'Remove Header', (api) => { InsertHeaderFooterEngine.Header('remove'); api?.getLegacy?.()?.removeHeaderFooter?.('header'); }),
       cmd('WORD.INSERT.HEADER.EDIT', 'Edit Header', () => InsertHeaderFooterEngine.Header('edit')),
 
       // FOOTER
@@ -40,11 +57,18 @@ export class InsertHeaderFooterCommandRegistry {
       cmd('WORD.INSERT.FOOTER.BUSINESS', 'Business Footer', () => InsertHeaderFooterEngine.Footer('business')),
       cmd('WORD.INSERT.FOOTER.CORPORATE', 'Corporate Footer', () => InsertHeaderFooterEngine.Footer('corporate')),
       cmd('WORD.INSERT.FOOTER.CUSTOM', 'Custom Footer', () => InsertHeaderFooterEngine.Footer('custom')),
-      cmd('WORD.INSERT.FOOTER.REMOVE', 'Remove Footer', () => InsertHeaderFooterEngine.Footer('remove')),
+      cmd('WORD.INSERT.FOOTER.REMOVE', 'Remove Footer', (api) => { InsertHeaderFooterEngine.Footer('remove'); api?.getLegacy?.()?.removeHeaderFooter?.('footer'); }),
       cmd('WORD.INSERT.FOOTER.EDIT', 'Edit Footer', () => InsertHeaderFooterEngine.Footer('edit')),
 
       // PAGE NUMBER
       cmd('WORD.INSERT.PAGENUMBER', 'Insert Page Number', () => InsertHeaderFooterEngine.PageNumber('dialog')),
+      cmd('WORD.INSERT.PAGE_NUMBER.TOP_LEFT', 'Page Number Top Left', (api, payload) => api?.getLegacy?.()?.insertPageNumberSlot?.('header', 'L', payload?.includeTotal)),
+      cmd('WORD.INSERT.PAGE_NUMBER.TOP_CENTER', 'Page Number Top Center', (api, payload) => api?.getLegacy?.()?.insertPageNumberSlot?.('header', 'C', payload?.includeTotal)),
+      cmd('WORD.INSERT.PAGE_NUMBER.TOP_RIGHT', 'Page Number Top Right', (api, payload) => api?.getLegacy?.()?.insertPageNumberSlot?.('header', 'R', payload?.includeTotal)),
+      cmd('WORD.INSERT.PAGE_NUMBER.BOTTOM_LEFT', 'Page Number Bottom Left', (api, payload) => api?.getLegacy?.()?.insertPageNumberSlot?.('footer', 'L', payload?.includeTotal)),
+      cmd('WORD.INSERT.PAGE_NUMBER.BOTTOM_CENTER', 'Page Number Bottom Center', (api, payload) => api?.getLegacy?.()?.insertPageNumberSlot?.('footer', 'C', payload?.includeTotal)),
+      cmd('WORD.INSERT.PAGE_NUMBER.BOTTOM_RIGHT', 'Page Number Bottom Right', (api, payload) => api?.getLegacy?.()?.insertPageNumberSlot?.('footer', 'R', payload?.includeTotal)),
+      cmd('WORD.INSERT.PAGE_NUMBER.REMOVE', 'Remove Page Number', (api) => api?.getLegacy?.()?.removeHeaderFooter?.('footer')),
       cmd('WORD.INSERT.PAGENUMBER.TOP', 'Top Of Page', () => InsertHeaderFooterEngine.PageNumber('top')),
       cmd('WORD.INSERT.PAGENUMBER.BOTTOM', 'Bottom Of Page', () => InsertHeaderFooterEngine.PageNumber('bottom')),
       cmd('WORD.INSERT.PAGENUMBER.LEFT', 'Left', () => InsertHeaderFooterEngine.PageNumber('left')),
@@ -86,10 +110,10 @@ export class InsertHeaderFooterCommandRegistry {
       cmd('WORD.INSERT.FOOTER.UNLINKPREVIOUS', 'Unlink Footer', () => InsertHeaderFooterEngine.LinkPrevious('footer', 'unlink')),
 
       // PAGE OPTIONS
-      cmd('WORD.INSERT.HEADER.DIFFERENTFIRSTPAGE', 'Different First Page', () => InsertHeaderFooterEngine.PageOptions('firstpage')),
-      cmd('WORD.INSERT.HEADER.DIFFERENTODDEVEN', 'Different Odd Even', () => InsertHeaderFooterEngine.PageOptions('oddeven')),
-      cmd('WORD.INSERT.HEADER.FIRSTPAGE', 'First Page Header', () => InsertHeaderFooterEngine.PageOptions('firstpage')),
-      cmd('WORD.INSERT.FOOTER.FIRSTPAGE', 'First Page Footer', () => InsertHeaderFooterEngine.PageOptions('firstpage')),
+      cmd('WORD.INSERT.HEADER.DIFFERENTFIRSTPAGE', 'Different First Page', (api) => { InsertHeaderFooterEngine.PageOptions('firstpage'); api?.getLegacy?.()?.toggleHeaderFooterOption?.('differentFirstPage'); }),
+      cmd('WORD.INSERT.HEADER.DIFFERENTODDEVEN', 'Different Odd Even', (api) => { InsertHeaderFooterEngine.PageOptions('oddeven'); api?.getLegacy?.()?.toggleHeaderFooterOption?.('differentOddEven'); }),
+      cmd('WORD.INSERT.HEADER.FIRSTPAGE', 'First Page Header', (api) => { InsertHeaderFooterEngine.PageOptions('firstpage'); api?.getLegacy?.()?.toggleHeaderFooterOption?.('differentFirstPage'); }),
+      cmd('WORD.INSERT.FOOTER.FIRSTPAGE', 'First Page Footer', (api) => { InsertHeaderFooterEngine.PageOptions('firstpage'); api?.getLegacy?.()?.toggleHeaderFooterOption?.('differentFirstPage'); }),
 
       // TEMPLATE
       cmd('WORD.INSERT.HEADER.TEMPLATE', 'Header Template', () => InsertHeaderFooterEngine.Template('header', 'apply')),
@@ -102,18 +126,18 @@ export class InsertHeaderFooterCommandRegistry {
 
       // HEADER FOOTER CONTEXTUAL TAB COMMANDS
       cmd('WORD.HEADER_FOOTER.CLOSE', 'Close Header and Footer', () => {}),
-      cmd('WORD.HEADER_FOOTER.GO_TO_HEADER', 'Go to Header', () => document.getElementById('header-input-c')?.focus()),
-      cmd('WORD.HEADER_FOOTER.GO_TO_FOOTER', 'Go to Footer', () => document.getElementById('footer-input-c')?.focus()),
-      cmd('WORD.HEADER_FOOTER.PREV', 'Previous Header', () => {
-        // Trong mockup hiện tại: Trước nhảy lên Đầu trang
-        document.getElementById('header-input-c')?.focus();
+      cmd('WORD.HEADER_FOOTER.GO_TO_HEADER', 'Go to Header', () => focusHFSlot('header')),
+      cmd('WORD.HEADER_FOOTER.GO_TO_FOOTER', 'Go to Footer', () => focusHFSlot('footer')),
+      cmd('WORD.HEADER_FOOTER.PREV', 'Previous Header', () => focusHFSlot('header')),
+      cmd('WORD.HEADER_FOOTER.NEXT', 'Next Header', () => focusHFSlot('footer')),
+      cmd('WORD.HEADER_FOOTER.REMOVE_HEADER', 'Remove Header', (api) => {
+        InsertHeaderFooterEngine.Header('remove');
+        api?.getLegacy?.()?.removeHeaderFooter?.('header');
       }),
-      cmd('WORD.HEADER_FOOTER.NEXT', 'Next Header', () => {
-        // Trong mockup hiện tại: Tiếp nhảy xuống Chân trang
-        document.getElementById('footer-input-c')?.focus();
+      cmd('WORD.HEADER_FOOTER.REMOVE_FOOTER', 'Remove Footer', (api) => {
+        InsertHeaderFooterEngine.Footer('remove');
+        api?.getLegacy?.()?.removeHeaderFooter?.('footer');
       }),
-      cmd('WORD.HEADER_FOOTER.REMOVE_HEADER', 'Remove Header', () => InsertHeaderFooterEngine.Header('remove')),
-      cmd('WORD.HEADER_FOOTER.REMOVE_FOOTER', 'Remove Footer', () => InsertHeaderFooterEngine.Footer('remove')),
     ];
   }
 }
