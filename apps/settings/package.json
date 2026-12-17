@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@officex/auth": "workspace:*",
+    "@officex/icons": "workspace:*",
     "@officex/theme": "workspace:*",
     "@officex/ui": "workspace:*",
     "clsx": "^2.1.1",

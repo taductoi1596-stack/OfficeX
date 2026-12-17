@@ -265,11 +265,29 @@ export const App = () => {
   const [showCertificateModal, setShowCertificateModal] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<boolean>(false);
   const [authTab, setAuthTab] = useState<'register' | 'login' | 'upgrade'>('register');
-  const [authForm, setAuthForm] = useState({
-    fullName: '',
-    email: '',
-    password: '',
-    planId: 'trial_3d' as 'trial_3d' | '1m' | '3m' | '6m' | '1y',
+  const [authForm, setAuthForm] = useState(() => {
+    try {
+      const raw = localStorage.getItem('talos.saved_credentials');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const decoded = parsed?.p ? decodeURIComponent(escape(atob(parsed.p))) : '';
+        return {
+          fullName: '',
+          email: typeof parsed?.email === 'string' ? parsed.email : '',
+          password: decoded,
+          planId: 'trial_3d' as 'trial_3d' | '1m' | '3m' | '6m' | '1y',
+        };
+      }
+    } catch {}
+    return {
+      fullName: '',
+      email: '',
+      password: '',
+      planId: 'trial_3d' as 'trial_3d' | '1m' | '3m' | '6m' | '1y',
+    };
+  });
+  const [rememberPassword, setRememberPassword] = useState<boolean>(() => {
+    try { return Boolean(localStorage.getItem('talos.saved_credentials')); } catch { return false; }
   });
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -648,6 +666,17 @@ export const App = () => {
     try {
       const res = await ipc.invoke('license:login', { email: authForm.email, password: authForm.password });
       if (res && res.success) {
+        try {
+          if (rememberPassword) {
+            const encoded = btoa(unescape(encodeURIComponent(authForm.password)));
+            localStorage.setItem('talos.saved_credentials', JSON.stringify({
+              email: authForm.email.trim().toLowerCase(),
+              p: encoded,
+            }));
+          } else {
+            localStorage.removeItem('talos.saved_credentials');
+          }
+        } catch {}
         showToast('Đăng nhập thành công!', res.message, 'success');
         await fetchLicense();
         setShowAuthModal(false);
@@ -2063,6 +2092,16 @@ export const App = () => {
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
+
+                  <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberPassword}
+                      onChange={(e) => setRememberPassword(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded border-slate-600 bg-slate-800 text-blue-500 focus:ring-blue-500"
+                    />
+                    <span>Ghi nhớ mật khẩu</span>
+                  </label>
 
                   <p className="text-[11px] text-slate-400 text-center">
                     Chưa có tài khoản? Nhập email để tự động kích hoạt <strong>3 ngày dùng thử miễn phí</strong>!

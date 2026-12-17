@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.3",
-    "releasedAt":  "2026-12-16T23:55:59Z",
-    "sha256":  "941c02151f93483077913099c2725723ded4b3cdecb106b4a8f1764f37cd2825",
-    "sizeBytes":  1360882,
+    "version":  "1.0.4",
+    "releasedAt":  "2026-12-17T00:02:30Z",
+    "sha256":  "a5270e200895386a487bed9f81030b1efe8a7aae68e2dc1856803ff1917240f8",
+    "sizeBytes":  1372384,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Sua loi xuong dong thanh tieu de Launcher, dua cap nhat OTA vao Cai dat -\u003e Gioi thieu"
+    "notes":  "Them ghi nho mat khau khi dang nhap va gan logo chinh thuc Talos Office trong Cai dat"
 }

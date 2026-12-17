@@ -595,6 +595,9 @@ importers:
       '@officex/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@officex/icons':
+        specifier: workspace:*
+        version: link:../../packages/icons
       '@officex/theme':
         specifier: workspace:*
         version: link:../../packages/theme

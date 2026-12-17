@@ -4,6 +4,7 @@ import {
   Bell, Shield, Cpu, Check, ChevronRight, LogIn, LogOut, Mail, Lock, 
   UserPlus, KeyRound, AlertCircle, RefreshCw, Sparkles, UserCheck, ShieldCheck, Copy, Crown, Download, ArrowUpCircle 
 } from 'lucide-react';
+import { IconLauncher } from '@officex/icons';
 
 // ─── Translations ─────────────────────────────────────────────────────────────
 type Lang = 'en' | 'vi' | 'zh' | 'ja' | 'ko' | 'fr' | 'de' | 'es';
@@ -24,8 +25,8 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     accent: 'Accent Color', compact: 'Compact Mode', compact_desc: 'Reduce spacing.',
     animations: 'Animations', animations_desc: 'Enable smooth transitions.',
     font_size: 'Font Size', small: 'Small (13px)', medium: 'Medium (15px)', large: 'Large (17px)',
-    sign_in: 'Sign in to OfficeX', sign_in_desc: 'Sync your settings across devices.',
-    sign_up: 'Create OfficeX Account', sign_up_desc: 'Join OfficeX to store and sync your documents.',
+    sign_in: 'Sign in to Talos Office', sign_in_desc: 'Sync your settings across devices.',
+    sign_up: 'Create Talos Office Account', sign_up_desc: 'Join Talos Office to store and sync your documents.',
     email: 'Email address', password: 'Password', confirm_password: 'Confirm Password',
     full_name: 'Full Name', login: 'Sign In', register: 'Sign Up', logout: 'Sign Out',
     no_account: "Don't have an account? Sign Up", have_account: 'Already have an account? Sign In',
@@ -64,8 +65,8 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     accent: 'Màu nhấn', compact: 'Chế độ gọn', compact_desc: 'Giảm khoảng cách bố cục.',
     animations: 'Hiệu ứng', animations_desc: 'Bật chuyển động mượt mà.',
     font_size: 'Cỡ chữ', small: 'Nhỏ (13px)', medium: 'Vừa (15px)', large: 'Lớn (17px)',
-    sign_in: 'Đăng nhập OfficeX', sign_in_desc: 'Đồng bộ cài đặt trên nhiều thiết bị.',
-    sign_up: 'Đăng ký tài khoản OfficeX', sign_up_desc: 'Tạo tài khoản mới để lưu và đồng bộ tài liệu.',
+    sign_in: 'Đăng nhập Talos Office', sign_in_desc: 'Đồng bộ cài đặt và tài khoản trên nhiều thiết bị.',
+    sign_up: 'Đăng ký tài khoản Talos Office', sign_up_desc: 'Tạo tài khoản mới để lưu và đồng bộ tài liệu.',
     email: 'Địa chỉ email', password: 'Mật khẩu', confirm_password: 'Xác nhận mật khẩu',
     full_name: 'Họ và tên', login: 'Đăng nhập', register: 'Đăng ký ngay', logout: 'Đăng xuất',
     no_account: 'Chưa có tài khoản? Đăng ký ngay', have_account: 'Đã có tài khoản? Đăng nhập',
@@ -653,15 +654,46 @@ interface LicenseStatus {
   };
 }
 
+const SAVED_CREDENTIALS_KEY = 'talos.saved_credentials';
+
+function loadSavedCredentials(): { email: string; password: string; remember: boolean } {
+  try {
+    const raw = localStorage.getItem(SAVED_CREDENTIALS_KEY);
+    if (!raw) return { email: '', password: '', remember: false };
+    const parsed = JSON.parse(raw);
+    const decoded = parsed?.p ? decodeURIComponent(escape(atob(parsed.p))) : '';
+    return {
+      email: typeof parsed?.email === 'string' ? parsed.email : '',
+      password: decoded,
+      remember: Boolean(parsed?.email),
+    };
+  } catch {
+    return { email: '', password: '', remember: false };
+  }
+}
+
+function saveCredentials(remember: boolean, email: string, password: string): void {
+  try {
+    if (!remember) {
+      localStorage.removeItem(SAVED_CREDENTIALS_KEY);
+      return;
+    }
+    const encoded = btoa(unescape(encodeURIComponent(password)));
+    localStorage.setItem(SAVED_CREDENTIALS_KEY, JSON.stringify({ email: email.trim().toLowerCase(), p: encoded }));
+  } catch {}
+}
+
 const AccountPanel = () => {
   const { t } = useI18n();
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot'>('login');
 
-  // Form fields
+  // Form fields (prefill from remembered credentials if saved)
+  const initialSaved = React.useMemo(() => loadSavedCredentials(), []);
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState(initialSaved.email);
+  const [password, setPassword] = useState(initialSaved.password);
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [rememberPassword, setRememberPassword] = useState(initialSaved.remember);
   const [planId, setPlanId] = useState<'trial_3d' | '1m' | '3m' | '6m' | '1y'>('trial_3d');
 
   const [loading, setLoading] = useState(false);
@@ -782,8 +814,9 @@ const AccountPanel = () => {
       if (!res?.success) {
         setError(res?.message || t('error_invalid_login'));
       } else {
+        saveCredentials(rememberPassword, payload.email, password);
         setSuccess(res.message || '');
-        setPassword('');
+        if (!rememberPassword) setPassword('');
         await fetchAccountStatus();
       }
     } catch (err: any) {
@@ -816,8 +849,10 @@ const AccountPanel = () => {
         await invoke('license:logout');
       }
       localStorage.removeItem('officex.user');
-      setEmail('');
-      setPassword('');
+      const saved = loadSavedCredentials();
+      setEmail(saved.email);
+      setPassword(saved.password);
+      setRememberPassword(saved.remember);
       setConfirmPassword('');
       setName('');
       setError('');
@@ -986,9 +1021,15 @@ const AccountPanel = () => {
             </div>
 
             <div className="text-center mb-6">
-              <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/30 text-blue-500 flex items-center justify-center mx-auto mb-3 shadow-inner">
-                {authMode === 'register' ? <UserPlus size={26} /> : authMode === 'forgot' ? <KeyRound size={26} /> : <User size={26} />}
-              </div>
+              {authMode === 'login' ? (
+                <div className="flex justify-center mb-3">
+                  <IconLauncher size={56} className="drop-shadow-md" />
+                </div>
+              ) : (
+                <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/30 text-blue-500 flex items-center justify-center mx-auto mb-3 shadow-inner">
+                  {authMode === 'register' ? <UserPlus size={26} /> : <KeyRound size={26} />}
+                </div>
+              )}
               <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100">
                 {authMode === 'register' ? t('sign_up') : authMode === 'forgot' ? t('reset_password') : t('sign_in')}
               </h3>
@@ -1139,6 +1180,16 @@ const AccountPanel = () => {
                     />
                   </div>
                 </div>
+
+                <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberPassword}
+                    onChange={e => setRememberPassword(e.target.checked)}
+                    className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Ghi nhớ mật khẩu</span>
+                </label>
 
                 <Btn type="submit" loading={loading} disabled={loading} className="w-full justify-center py-3 mt-2 text-base font-semibold shadow-md">
                   <LogIn size={16} /> {t('login')}
@@ -1346,7 +1397,7 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
       <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('about_title')}</h2>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 space-y-4">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white text-xl font-extrabold shadow-lg">T&amp;L</div>
+          <IconLauncher size={64} className="drop-shadow-md shrink-0" />
           <div>
             <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100">Talos Office</h3>
             <p className="text-gray-500 dark:text-gray-400 text-sm">Phiên bản v{updateInfo.currentVersion} • T&amp;L Ecosystem</p>
