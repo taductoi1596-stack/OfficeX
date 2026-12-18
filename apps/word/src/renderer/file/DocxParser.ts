@@ -1258,32 +1258,38 @@ export class DocxParser {
   private static resolveNumberingFmt(numId: string, ilvl: number, numbering: NumberingInfo): Partial<ParaFmt> {
     const numEntry = numbering.nums.get(numId);
     if (!numEntry) return {};
-    const lvl = numEntry.overrides.get(ilvl) || numbering.abstractNums.get(numEntry.abstractNumId)?.get(ilvl);
-    if (!lvl) return {};
+      const lvl = numEntry.overrides.get(ilvl) || numbering.abstractNums.get(numEntry.abstractNumId)?.get(ilvl);
+      if (!lvl) return {};
 
-    if (lvl.numFmt === 'bullet') {
+      const indentPatch: Partial<ParaFmt> = {};
+      if (lvl.leftIndent !== undefined) indentPatch.leftIndent = lvl.leftIndent;
+      if (lvl.hangingIndent !== undefined) indentPatch.firstLineIndent = -lvl.hangingIndent;
+
+      if (lvl.numFmt === 'bullet') {
+        return {
+          ...indentPatch,
+          listType: 'bullet',
+          listLevel: ilvl,
+          bulletType: 'symbol',
+          bulletChar: lvl.bulletChar || ['•', '◦', '▪'][ilvl % 3],
+        };
+      }
+
+      let listFormat = 'decimal';
+      if (lvl.numFmt === 'lowerLetter') listFormat = 'lower-alpha';
+      else if (lvl.numFmt === 'upperLetter') listFormat = 'upper-alpha';
+      else if (lvl.numFmt === 'lowerRoman') listFormat = 'lower-roman';
+      else if (lvl.numFmt === 'upperRoman') listFormat = 'upper-roman';
+
+      const suffix = lvl.lvlText.endsWith(')') ? ')' : lvl.lvlText.endsWith('.') ? '.' : '.';
       return {
-        listType: 'bullet',
+        ...indentPatch,
+        listType: /%[2-9]/.test(lvl.lvlText) ? 'multilevel' : 'number',
         listLevel: ilvl,
-        bulletType: 'symbol',
-        bulletChar: lvl.bulletChar || ['•', '◦', '▪'][ilvl % 3],
+        listFormat,
+        numberSuffix: suffix,
+        listStartAt: lvl.start > 1 ? lvl.start : undefined,
       };
-    }
-
-    let listFormat = 'decimal';
-    if (lvl.numFmt === 'lowerLetter') listFormat = 'lower-alpha';
-    else if (lvl.numFmt === 'upperLetter') listFormat = 'upper-alpha';
-    else if (lvl.numFmt === 'lowerRoman') listFormat = 'lower-roman';
-    else if (lvl.numFmt === 'upperRoman') listFormat = 'upper-roman';
-
-    const suffix = lvl.lvlText.endsWith(')') ? ')' : lvl.lvlText.endsWith('.') ? '.' : '.';
-    return {
-      listType: /%[2-9]/.test(lvl.lvlText) ? 'multilevel' : 'number',
-      listLevel: ilvl,
-      listFormat,
-      numberSuffix: suffix,
-      listStartAt: lvl.start > 1 ? lvl.start : undefined,
-    };
   }
 
   // ── Page Setup & Headers / Footers ─────────────────────────────────────

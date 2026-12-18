@@ -4,7 +4,7 @@ import { ColorPicker } from '@officex/ui';
 
 interface DrawingModalProps {
   onClose: () => void;
-  onSave: () => void;
+  onSave: (imageDataUrl?: string, width?: number, height?: number) => void;
 }
 
 export function DrawingModal({ onClose, onSave }: DrawingModalProps) {
@@ -622,7 +622,35 @@ export function DrawingModal({ onClose, onSave }: DrawingModalProps) {
             </button>
             <button 
               className="px-4 py-1.5 text-[13px] font-medium text-white bg-[#1a73e8] rounded hover:bg-[#1557b0] transition-colors"
-              onClick={onSave}
+              onClick={() => {
+                if (shapes.length === 0) {
+                  onSave();
+                  return;
+                }
+                const svgParts = shapes.map(s => {
+                  const fill = s.fill || '#e0f2fe';
+                  const stroke = s.stroke || '#0284c7';
+                  const sw = s.strokeWidth || 2;
+                  if (s.points && s.points.length > 1) {
+                    const pts = s.points.map(p => `${p.x},${p.y}`).join(' ');
+                    return `<polyline points="${pts}" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" />`;
+                  }
+                  const label = s.text ? `<text x="${s.x + s.width / 2}" y="${s.y + s.height / 2 + 4}" text-anchor="middle" font-size="${s.fontSize || 14}" fill="${s.textColor || '#0f172a'}">${s.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>` : '';
+                  if (s.type === 2 || s.type === 3) {
+                    return `<ellipse cx="${s.x + s.width / 2}" cy="${s.y + s.height / 2}" rx="${Math.max(1, s.width / 2)}" ry="${Math.max(1, s.height / 2)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />${label}`;
+                  }
+                  return `<rect x="${s.x}" y="${s.y}" width="${Math.max(2, s.width)}" height="${Math.max(2, s.height)}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />${label}`;
+                }).join('');
+                const minX = Math.max(0, Math.min(...shapes.map(s => s.x)) - 12);
+                const minY = Math.max(0, Math.min(...shapes.map(s => s.y)) - 12);
+                const maxX = Math.max(...shapes.map(s => s.x + Math.max(s.width || 40, 40))) + 12;
+                const maxY = Math.max(...shapes.map(s => s.y + Math.max(s.height || 40, 40))) + 12;
+                const w = Math.max(120, Math.round(maxX - minX));
+                const h = Math.max(80, Math.round(maxY - minY));
+                const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${minX} ${minY} ${w} ${h}">${svgParts}</svg>`;
+                const dataUrl = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+                onSave(dataUrl, Math.min(480, w), Math.min(360, h));
+              }}
             >
               Lưu và Đóng
             </button>

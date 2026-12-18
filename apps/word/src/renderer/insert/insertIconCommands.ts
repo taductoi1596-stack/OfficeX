@@ -6,10 +6,8 @@ export class InsertIconCommandRegistry {
   static all(): CommandDefinition[] {
     return [
 
-      // --- Canonical Spec IDs ---
+      // --- Canonical Spec IDs (do not clobber symbol commands) ---
       cmd('WORD.INSERT.ICON', 'Office Icons', () => {}),
-      cmd('WORD.INSERT.SVG', 'SVG', () => {}),
-      cmd('WORD.INSERT.EMOJI', 'Emoji', () => {}),
       cmd('WORD.INSERT.STICKER', 'Sticker', () => {}),
 
       

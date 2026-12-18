@@ -268,7 +268,7 @@ export class CsvParser {
     let maxC = 1;
 
     for (const cell of cellsMap.values()) {
-      if (cell.value !== null && cell.value !== undefined && cell.value !== '') {
+      if ((cell.value !== null && cell.value !== undefined && cell.value !== '') || cell.formula) {
         maxR = Math.max(maxR, cell.row);
         maxC = Math.max(maxC, cell.col);
       }
@@ -279,7 +279,9 @@ export class CsvParser {
       const rowValues: string[] = [];
       for (let c = 1; c <= maxC; c++) {
         const cell = sheet.getCell(r, c);
-        const val = cell.formula ? cell.formula : cell.value !== null && cell.value !== undefined ? String(cell.value) : '';
+        const val = cell.value !== null && cell.value !== undefined && cell.value !== ''
+          ? String(cell.value)
+          : cell.formula ? cell.formula : '';
 
         // Escape if contains delimiter, quote, or newline
         if (val.includes(delimiter) || val.includes('"') || val.includes('\n')) {

@@ -468,7 +468,24 @@ class FileEngineImpl {
     );
     
     if (!path) return false;
-    
+
+    if (format === 'pdf') {
+      const html = this.getWorkbookContent(path);
+      const ipc = (window as any).ipc || (window as any).electronAPI;
+      if (ipc?.invoke) {
+        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html }).catch(() => null);
+        if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) {
+          this.currentFile.path = path;
+          this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
+          this.currentFile.isModified = false;
+          this.currentFile.modified = new Date();
+          this.emit('file:saved', this.currentFile);
+          return true;
+        }
+      }
+      return false;
+    }
+
     const content = await this.getWorkbookExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
@@ -539,12 +556,13 @@ class FileEngineImpl {
       const html = this.getWorkbookContent(path);
       const ipc = (window as any).ipc || (window as any).electronAPI;
       if (ipc?.invoke) {
-        const pdfOk = await ipc.invoke('pdf:exportHtml', { path, html }).catch(() => false);
-        if (pdfOk) {
+        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html }).catch(() => null);
+        if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) {
           this.emit('file:exported', { path, format });
           return true;
         }
       }
+      return false;
     }
 
     const content = await this.getWorkbookExportContent(path);
@@ -586,7 +604,7 @@ class FileEngineImpl {
           const pdfjsLib = await this._loadPdfJs();
           if (pdfjsLib) {
             const arrayBuffer = await file.arrayBuffer();
-            const pdf = await pdfjsLib.getWorkbook({ data: arrayBuffer }).promise;
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
             let allText = '';
             for (let i = 1; i <= pdf.numPages; i++) {
               const page = await pdf.getPage(i);
@@ -767,7 +785,11 @@ class FileEngineImpl {
   async restoreVersion(versionId: string): Promise<boolean> {
     const ver = FileRecoveryEngine.getVersion(versionId);
     if (!ver) return false;
-    EditorAPI.getLegacy()?.insertTextAtSelection?.(ver.content);
+    if (this._onLoad) {
+      await this._onLoad(ver.content);
+    } else {
+      EditorAPI.getLegacy()?.insertTextAtSelection?.(ver.content);
+    }
     this.emit('version:restored', ver);
     return true;
   }
@@ -780,7 +802,11 @@ class FileEngineImpl {
     const points = this.getRecoveryPoints();
     const point = points.find(p => p.id === id);
     if (!point) return false;
-    EditorAPI.getLegacy()?.insertTextAtSelection?.(point.content);
+    if (this._onLoad) {
+      await this._onLoad(point.content);
+    } else {
+      EditorAPI.getLegacy()?.insertTextAtSelection?.(point.content);
+    }
     this.emit('file:recovery', point);
     return true;
   }

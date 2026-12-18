@@ -455,14 +455,13 @@ class FileEngineImpl {
 
     const filterMap: Record<string, { name: string; ext: string }> = {
       pdf:      { name: 'PDF Presentation', ext: 'pdf' },
-      pptx:     { name: 'PPT Presentation', ext: 'pptx' },
-      ppt:      { name: 'PPT 97-2003', ext: 'ppt' },
-      ods:      { name: 'OpenDocument Spreadsheet', ext: 'ods' },
-      csv:      { name: 'CSV File', ext: 'csv' },
+      pptx:     { name: 'PowerPoint Presentation', ext: 'pptx' },
+      ppt:      { name: 'PowerPoint 97-2003 (PPTX Compatible)', ext: 'pptx' },
+      potx:     { name: 'PowerPoint Template', ext: 'potx' },
       html:     { name: 'HTML Presentation', ext: 'html' },
       markdown: { name: 'Markdown', ext: 'md' },
       txt:      { name: 'Plain Text', ext: 'txt' },
-      xml:      { name: 'XML Presentation', ext: 'xml' },
+      json:     { name: 'Talos Presentation JSON', ext: 'json' },
     };
     
     const filter = filterMap[format];
@@ -534,14 +533,11 @@ class FileEngineImpl {
 
     const filterMap: Record<string, { name: string; ext: string }> = {
       pdf:      { name: 'PDF Presentation', ext: 'pdf' },
-      docx:     { name: 'PPT Presentation', ext: 'docx' },
-      odt:      { name: 'OpenPresentation Text', ext: 'odt' },
+      pptx:     { name: 'PowerPoint Presentation', ext: 'pptx' },
       html:     { name: 'HTML Presentation', ext: 'html' },
       markdown: { name: 'Markdown', ext: 'md' },
       txt:      { name: 'Plain Text', ext: 'txt' },
-      xml:      { name: 'XML Presentation', ext: 'xml' },
       json:     { name: 'JSON', ext: 'json' },
-      epub:     { name: 'EPUB eBook', ext: 'epub' },
     };
 
     const filter = filterMap[format];
@@ -741,13 +737,23 @@ class FileEngineImpl {
 
   getFileInfo(): FileInfo | null {
     if (!this.currentFile) return null;
-    // Update PPT/char counts from editor
-    const api = EditorAPI.getLegacy();
-    const text = api?.getSelectedText?.() ?? '';
+    const text = this.getPresentationContent() || EditorAPI.getLegacy()?.getSelectedText?.() || '';
+    let slideCount = this.currentFile.pageCount || 1;
+    let plain = text;
+    if (text.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed?.slides)) {
+          slideCount = parsed.slides.length;
+          plain = parsed.slides.flatMap((s: any) => (s.shapes || []).map((sh: any) => sh.content || '')).join(' ');
+        }
+      } catch {}
+    }
     return {
       ...this.currentFile,
-      PPTCount: text ? text.split(/\s+/).filter(Boolean).length : this.currentFile.PPTCount,
-      charCount: text ? text.length : this.currentFile.charCount,
+      pageCount: slideCount,
+      PPTCount: plain ? plain.split(/\s+/).filter(Boolean).length : 0,
+      charCount: plain ? plain.length : 0,
     };
   }
 
@@ -781,7 +787,11 @@ class FileEngineImpl {
   async restoreVersion(versionId: string): Promise<boolean> {
     const ver = FileRecoveryEngine.getVersion(versionId);
     if (!ver) return false;
-    EditorAPI.getLegacy()?.insertTextAtSelection?.(ver.content);
+    if (this._onLoad) {
+      await this._onLoad(ver.content);
+    } else {
+      EditorAPI.getLegacy()?.insertTextAtSelection?.(ver.content);
+    }
     this.emit('version:restored', ver);
     return true;
   }
@@ -794,7 +804,11 @@ class FileEngineImpl {
     const points = this.getRecoveryPoints();
     const point = points.find(p => p.id === id);
     if (!point) return false;
-    EditorAPI.getLegacy()?.insertTextAtSelection?.(point.content);
+    if (this._onLoad) {
+      await this._onLoad(point.content);
+    } else {
+      EditorAPI.getLegacy()?.insertTextAtSelection?.(point.content);
+    }
     this.emit('file:recovery', point);
     return true;
   }
@@ -824,8 +838,8 @@ class FileEngineImpl {
     const html = this.getPresentationContent(targetPath.replace(/\.pdf$/i, '.html'));
     const ipc = (window as any).ipc || (window as any).electronAPI;
     if (ipc?.invoke) {
-      const ok = await ipc.invoke('pdf:exportHtml', { path: targetPath, html }).catch(() => false);
-      if (ok) return true;
+      const res = await ipc.invoke('pdf:exportHtml', { outputPath: targetPath, html, orientation: 'landscape' }).catch(() => null);
+      if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) return true;
     }
     return false;
   }

@@ -101,6 +101,14 @@ export class PaginationEngine {
       if (paraSection.breakType === 'NextPage' || paraSection.breakType === 'OddPage' || paraSection.breakType === 'EvenPage') {
         if (page.lines.length > 0) {
           pushCurrentPage();
+          // OddPage / EvenPage parity: human page numbers are (pIdx + 1)
+          const humanPageNum = pIdx + 1;
+          if (
+            (paraSection.breakType === 'OddPage' && humanPageNum % 2 === 0) ||
+            (paraSection.breakType === 'EvenPage' && humanPageNum % 2 === 1)
+          ) {
+            pushCurrentPage();
+          }
           if (firstRawY !== undefined && firstRawY + yShift < gTop) {
             yShift = gTop - firstRawY;
           }

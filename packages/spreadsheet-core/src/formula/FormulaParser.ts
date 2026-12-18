@@ -31,11 +31,50 @@ function toNum(v: any): number {
   return isNaN(n) ? 0 : n;
 }
 
+function isExcelError(v: any): v is string {
+  return typeof v === 'string' && /^#(DIV\/0!|VALUE!|NAME\?|REF!|N\/A|NUM!|NULL!|ERROR!)$/.test(v);
+}
+
+function toNumStrict(v: any): number | string {
+  if (isExcelError(v)) return v;
+  if (typeof v === 'number') return isNaN(v) ? '#NUM!' : v;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  if (v === null || v === undefined || v === '') return 0;
+  const s = String(v).trim();
+  if (s === '') return 0;
+  const n = Number(s);
+  return isNaN(n) ? '#VALUE!' : n;
+}
+
+function excelSerialToDate(serial: number): Date {
+  // Excel epoch: 1899-12-30 (accounting for 1900 leap-year bug)
+  const utcDays = Math.floor(serial) - 25569;
+  const ms = utcDays * 86400000 + Math.round((serial - Math.floor(serial)) * 86400000);
+  return new Date(ms);
+}
+
+function parseExcelDateInput(v: any): Date | null {
+  if (v instanceof Date && !isNaN(v.getTime())) return v;
+  if (typeof v === 'number' && !isNaN(v)) return excelSerialToDate(v);
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  if (/^-?\d+(\.\d+)?$/.test(s)) return excelSerialToDate(Number(s));
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
 function expandRangeRefs(rangeStr: string): { row: number; col: number; ref: string }[] | null {
-  const parts = rangeStr.split(':');
+  let target = rangeStr.trim();
+  let prefix = '';
+  const bangIdx = target.indexOf('!');
+  if (bangIdx !== -1) {
+    prefix = target.slice(0, bangIdx + 1);
+    target = target.slice(bangIdx + 1).trim();
+  }
+  const parts = target.split(':');
   if (parts.length !== 2) return null;
-  const start = parseCellRef(parts[0].trim());
-  const end = parseCellRef(parts[1].trim());
+  const start = parseCellRef(parts[0].replace(/\$/g, '').trim());
+  const end = parseCellRef(parts[1].replace(/\$/g, '').trim());
   if (!start || !end) return null;
   const minR = Math.min(start.row, end.row);
   const maxR = Math.max(start.row, end.row);
@@ -44,7 +83,7 @@ function expandRangeRefs(rangeStr: string): { row: number; col: number; ref: str
   const out: { row: number; col: number; ref: string }[] = [];
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
-      out.push({ row: r, col: c, ref: `${getColName(c)}${r}` });
+      out.push({ row: r, col: c, ref: `${prefix}${getColName(c)}${r}` });
     }
   }
   return out;
@@ -55,17 +94,22 @@ function matchCriteria(val: any, criteriaRaw: any): boolean {
   const opMatch = critStr.match(/^(>=|<=|<>|>|<|=)(.*)$/);
   if (opMatch) {
     const [, op, rhs] = opMatch;
-    const rhsNum = Number(rhs.trim());
+    const rhsTrim = rhs.trim();
+    const rhsNum = Number(rhsTrim);
     const lhsNum = Number(val);
-    const cmpNum = !isNaN(rhsNum) && rhs.trim() !== '' && val !== '' && val !== null && !isNaN(lhsNum);
+    const cmpNum = !isNaN(rhsNum) && rhsTrim !== '' && val !== '' && val !== null && !isNaN(lhsNum);
     const a: any = cmpNum ? lhsNum : String(val ?? '').toLowerCase();
-    const b: any = cmpNum ? rhsNum : rhs.trim().toLowerCase();
+    const b: any = cmpNum ? rhsNum : rhsTrim.toLowerCase();
     if (op === '>') return a > b;
     if (op === '<') return a < b;
     if (op === '>=') return a >= b;
     if (op === '<=') return a <= b;
     if (op === '<>') return a !== b;
     return a === b;
+  }
+  if (critStr.includes('*') || critStr.includes('?')) {
+    const escaped = critStr.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    return new RegExp(`^${escaped}$`, 'i').test(String(val ?? ''));
   }
   const nCrit = Number(critStr);
   if (!isNaN(nCrit) && critStr !== '' && val !== '' && val !== null && !isNaN(Number(val))) {
@@ -80,19 +124,21 @@ export class FormulaParser {
     const stripped = formula.replace(/"[^"]*"/g, '');
     const out = new Set<string>();
 
-    const rangeRegex = /\b([A-Z]+[0-9]+):([A-Z]+[0-9]+)\b/gi;
+    const rangeRegex = /(?:^|[^A-Z0-9_$])(\$?[A-Z]+\$?[0-9]+):(\$?[A-Z]+\$?[0-9]+)(?![A-Z0-9_])/gi;
     let rm: RegExpExecArray | null;
     while ((rm = rangeRegex.exec(stripped)) !== null) {
-      const cells = expandRangeRefs(`${rm[1]}:${rm[2]}`);
+      const a = rm[1].replace(/\$/g, '');
+      const b = rm[2].replace(/\$/g, '');
+      const cells = expandRangeRefs(`${a}:${b}`);
       if (cells) {
         cells.forEach(c => out.add(c.ref));
       }
     }
 
-    const refRegex = /\b([A-Z]+[0-9]+)\b/gi;
+    const refRegex = /(?:^|[^A-Z0-9_$])(\$?[A-Z]+\$?[0-9]+)(?![A-Z0-9_(])/gi;
     let m: RegExpExecArray | null;
     while ((m = refRegex.exec(stripped)) !== null) {
-      out.add(m[1].toUpperCase());
+      out.add(m[1].replace(/\$/g, '').toUpperCase());
     }
     return Array.from(out);
   }
@@ -112,7 +158,7 @@ export class FormulaParser {
     try {
       return this.evalExpression(expr, getCellValue);
     } catch {
-      return '#ERROR!';
+      return '#VALUE!';
     }
   }
 
@@ -145,9 +191,16 @@ export class FormulaParser {
     const ev = (i: number) => (i < args.length ? this.evalExpression(args[i], getCellValue) : undefined);
 
     switch (nameUpper) {
-      case 'SUM':
+      case 'SUM': {
+        const raw = this.collectArgRawValues(args, getCellValue);
+        const err = raw.find(isExcelError);
+        if (err) return err;
         return this.collectNumericValues(args, getCellValue).reduce((a, b) => a + b, 0);
+      }
       case 'AVERAGE': {
+        const raw = this.collectArgRawValues(args, getCellValue);
+        const err = raw.find(isExcelError);
+        if (err) return err;
         const vals = this.collectNumericValues(args, getCellValue);
         return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : '#DIV/0!';
       }
@@ -158,15 +211,55 @@ export class FormulaParser {
       case 'COUNTBLANK':
         return this.collectArgRawValues(args, getCellValue).filter(v => v === null || v === undefined || v === '').length;
       case 'MAX': {
+        const raw = this.collectArgRawValues(args, getCellValue);
+        const err = raw.find(isExcelError);
+        if (err) return err;
         const vals = this.collectNumericValues(args, getCellValue);
         return vals.length ? Math.max(...vals) : 0;
       }
       case 'MIN': {
+        const raw = this.collectArgRawValues(args, getCellValue);
+        const err = raw.find(isExcelError);
+        if (err) return err;
         const vals = this.collectNumericValues(args, getCellValue);
         return vals.length ? Math.min(...vals) : 0;
       }
-      case 'ROUND':
-        return Number(toNum(ev(0)).toFixed(Math.max(0, Math.min(20, Math.trunc(toNum(ev(1)))))));
+      case 'ROUND': {
+        const n = toNumStrict(ev(0));
+        if (typeof n === 'string') return n;
+        const d = Math.trunc(toNum(ev(1)));
+        const factor = Math.pow(10, d);
+        return Math.round((n + Number.EPSILON) * factor) / factor;
+      }
+      case 'ROUNDUP': {
+        const n = toNumStrict(ev(0));
+        if (typeof n === 'string') return n;
+        const d = Math.trunc(toNum(ev(1)));
+        const factor = Math.pow(10, d);
+        return (n >= 0 ? Math.ceil(n * factor) : Math.floor(n * factor)) / factor;
+      }
+      case 'ROUNDDOWN':
+      case 'TRUNC': {
+        const n = toNumStrict(ev(0));
+        if (typeof n === 'string') return n;
+        const d = args.length > 1 ? Math.trunc(toNum(ev(1))) : 0;
+        const factor = Math.pow(10, d);
+        return Math.trunc(n * factor) / factor;
+      }
+      case 'CEILING': {
+        const n = toNum(ev(0));
+        const sig = args.length > 1 ? toNum(ev(1)) : 1;
+        return sig === 0 ? 0 : Math.ceil(n / sig) * sig;
+      }
+      case 'FLOOR': {
+        const n = toNum(ev(0));
+        const sig = args.length > 1 ? toNum(ev(1)) : 1;
+        return sig === 0 ? '#DIV/0!' : Math.floor(n / sig) * sig;
+      }
+      case 'SIGN': {
+        const n = toNum(ev(0));
+        return n > 0 ? 1 : n < 0 ? -1 : 0;
+      }
       case 'ABS':
         return Math.abs(toNum(ev(0)));
       case 'INT':
@@ -175,6 +268,23 @@ export class FormulaParser {
         const n = toNum(ev(0));
         return n < 0 ? '#NUM!' : Math.sqrt(n);
       }
+      case 'LN': {
+        const n = toNum(ev(0));
+        return n <= 0 ? '#NUM!' : Math.log(n);
+      }
+      case 'LOG10': {
+        const n = toNum(ev(0));
+        return n <= 0 ? '#NUM!' : Math.log10(n);
+      }
+      case 'LOG': {
+        const n = toNum(ev(0));
+        const base = args.length > 1 ? toNum(ev(1)) : 10;
+        return (n <= 0 || base <= 0 || base === 1) ? '#NUM!' : Math.log(n) / Math.log(base);
+      }
+      case 'EXP':
+        return Math.exp(toNum(ev(0)));
+      case 'PI':
+        return Math.PI;
       case 'POWER':
         return Math.pow(toNum(ev(0)), toNum(ev(1)));
       case 'MOD': {
@@ -182,20 +292,50 @@ export class FormulaParser {
         return d === 0 ? '#DIV/0!' : toNum(ev(0)) % d;
       }
       case 'IF': {
-        const cond = Boolean(ev(0));
+        const c = ev(0);
+        if (isExcelError(c)) return c;
+        const cond = Boolean(c);
         return cond ? (ev(1) ?? true) : (args.length > 2 ? ev(2) : false);
+      }
+      case 'IFS': {
+        for (let i = 0; i + 1 < args.length; i += 2) {
+          if (Boolean(ev(i))) return ev(i + 1);
+        }
+        return '#N/A';
       }
       case 'IFERROR': {
         const v = ev(0);
-        if (typeof v === 'string' && v.startsWith('#')) return ev(1) ?? '';
+        if (isExcelError(v)) return ev(1) ?? '';
+        return v;
+      }
+      case 'IFNA': {
+        const v = ev(0);
+        if (v === '#N/A') return ev(1) ?? '';
         return v;
       }
       case 'AND':
-        return args.every((_, i) => Boolean(ev(i)));
+        return this.collectArgRawValues(args, getCellValue).every(Boolean);
       case 'OR':
-        return args.some((_, i) => Boolean(ev(i)));
+        return this.collectArgRawValues(args, getCellValue).some(Boolean);
       case 'NOT':
         return !Boolean(ev(0));
+      case 'ISBLANK': {
+        const raw = args[0]?.trim() || '';
+        const v = (raw && !raw.includes('(') && !raw.includes(':')) ? getCellValue(raw) : ev(0);
+        return v === null || v === undefined || v === '';
+      }
+      case 'ISNUMBER': {
+        const v = ev(0);
+        return typeof v === 'number' && !isNaN(v);
+      }
+      case 'ISTEXT': {
+        const v = ev(0);
+        return typeof v === 'string' && !isExcelError(v);
+      }
+      case 'ISERROR':
+        return isExcelError(ev(0));
+      case 'ISNA':
+        return ev(0) === '#N/A';
       case 'CONCAT':
       case 'CONCATENATE':
         return this.collectArgRawValues(args, getCellValue).map(v => (v == null ? '' : String(v))).join('');
@@ -220,21 +360,149 @@ export class FormulaParser {
         const count = Math.max(0, Math.trunc(toNum(ev(2))));
         return s.slice(start - 1, start - 1 + count);
       }
+      case 'FIND': {
+        const needle = String(ev(0) ?? '');
+        const hay = String(ev(1) ?? '');
+        const start = args.length > 2 ? Math.max(1, Math.trunc(toNum(ev(2)))) : 1;
+        const idx = hay.indexOf(needle, start - 1);
+        return idx === -1 ? '#VALUE!' : idx + 1;
+      }
+      case 'SEARCH': {
+        const needle = String(ev(0) ?? '').toLowerCase();
+        const hay = String(ev(1) ?? '').toLowerCase();
+        const start = args.length > 2 ? Math.max(1, Math.trunc(toNum(ev(2)))) : 1;
+        const idx = hay.indexOf(needle, start - 1);
+        return idx === -1 ? '#VALUE!' : idx + 1;
+      }
+      case 'SUBSTITUTE': {
+        const str = String(ev(0) ?? '');
+        const oldS = String(ev(1) ?? '');
+        const newS = String(ev(2) ?? '');
+        if (!oldS) return str;
+        if (args.length > 3) {
+          const nth = Math.trunc(toNum(ev(3)));
+          let count = 0;
+          return str.split(oldS).reduce((acc, part, idx) => idx === 0 ? part : (++count === nth ? acc + newS + part : acc + oldS + part), '');
+        }
+        return str.split(oldS).join(newS);
+      }
+      case 'REPLACE': {
+        const str = String(ev(0) ?? '');
+        const start = Math.max(1, Math.trunc(toNum(ev(1)))) - 1;
+        const count = Math.max(0, Math.trunc(toNum(ev(2))));
+        const rep = String(ev(3) ?? '');
+        return str.slice(0, start) + rep + str.slice(start + count);
+      }
+      case 'PROPER':
+        return String(ev(0) ?? '').replace(/\w\S*/g, w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+      case 'REPT':
+        return String(ev(0) ?? '').repeat(Math.max(0, Math.trunc(toNum(ev(1)))));
+      case 'VALUE': {
+        const n = toNumStrict(ev(0));
+        return typeof n === 'number' ? n : '#VALUE!';
+      }
+      case 'TEXT': {
+        const val = ev(0);
+        const fmt = String(ev(1) ?? '').toLowerCase();
+        if (fmt.includes('%')) return `${(toNum(val) * 100).toFixed(fmt.includes('.') ? fmt.split('.')[1].replace(/[^0#]/g, '').length : 0)}%`;
+        const d = parseExcelDateInput(val);
+        if (d && (fmt.includes('yyyy') || fmt.includes('dd') || fmt.includes('mm'))) {
+          const yyyy = String(d.getUTCFullYear());
+          const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+          const dd = String(d.getUTCDate()).padStart(2, '0');
+          return fmt.replace(/yyyy/g, yyyy).replace(/mm/g, mm).replace(/dd/g, dd);
+        }
+        const n = toNum(val);
+        const dec = fmt.includes('.') ? fmt.split('.')[1].replace(/[^0#]/g, '').length : 0;
+        return fmt.includes(',') ? n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : n.toFixed(dec);
+      }
       case 'TODAY':
         return new Date().toISOString().slice(0, 10);
       case 'NOW':
         return new Date().toLocaleString();
+      case 'DATE': {
+        const y = Math.trunc(toNum(ev(0)));
+        const m = Math.trunc(toNum(ev(1))) - 1;
+        const d = Math.trunc(toNum(ev(2)));
+        const dt = new Date(Date.UTC(y, m, d));
+        return Math.floor(dt.getTime() / 86400000) + 25569;
+      }
+      case 'YEAR': {
+        const d = parseExcelDateInput(ev(0));
+        return d ? d.getUTCFullYear() : '#VALUE!';
+      }
+      case 'MONTH': {
+        const d = parseExcelDateInput(ev(0));
+        return d ? d.getUTCMonth() + 1 : '#VALUE!';
+      }
+      case 'DAY': {
+        const d = parseExcelDateInput(ev(0));
+        return d ? d.getUTCDate() : '#VALUE!';
+      }
+      case 'HOUR': {
+        const d = parseExcelDateInput(ev(0));
+        return d ? d.getUTCHours() : '#VALUE!';
+      }
+      case 'MINUTE': {
+        const d = parseExcelDateInput(ev(0));
+        return d ? d.getUTCMinutes() : '#VALUE!';
+      }
+      case 'SECOND': {
+        const d = parseExcelDateInput(ev(0));
+        return d ? d.getUTCSeconds() : '#VALUE!';
+      }
+      case 'ROW': {
+        const m = (args[0] || '').trim().match(/([0-9]+)/);
+        return m ? parseInt(m[1], 10) : 1;
+      }
+      case 'COLUMN': {
+        const m = (args[0] || '').trim().replace(/\$/g, '').match(/^([A-Z]+)/i);
+        if (!m) return 1;
+        let col = 0;
+        for (let k = 0; k < m[1].length; k++) col = col * 26 + (m[1].toUpperCase().charCodeAt(k) - 64);
+        return col;
+      }
       case 'COUNTIF': {
         const cells = expandRangeRefs(args[0] || '');
         const crit = ev(1);
         if (!cells) return 0;
         return cells.filter(c => matchCriteria(getCellValue(c.ref), crit)).length;
       }
+      case 'COUNTIFS': {
+        if (args.length < 2) return 0;
+        const base = expandRangeRefs(args[0] || '');
+        if (!base) return 0;
+        let matched = 0;
+        for (let i = 0; i < base.length; i++) {
+          let ok = true;
+          for (let p = 0; p + 1 < args.length; p += 2) {
+            const rCells = expandRangeRefs(args[p] || '');
+            const crit = ev(p + 1);
+            if (!rCells || !rCells[i] || !matchCriteria(getCellValue(rCells[i].ref), crit)) { ok = false; break; }
+          }
+          if (ok) matched++;
+        }
+        return matched;
+      }
       case 'SUMIF': {
         const rangeCells = expandRangeRefs(args[0] || '');
         const crit = ev(1);
-        const sumCells = args[2] ? expandRangeRefs(args[2]) : rangeCells;
-        if (!rangeCells || !sumCells) return 0;
+        if (!rangeCells) return 0;
+        let sumCells = rangeCells;
+        if (args[2]) {
+          const rawSumArg = args[2].trim();
+          const parsedSum = expandRangeRefs(rawSumArg);
+          if (parsedSum) sumCells = parsedSum;
+          else {
+            const bang = rawSumArg.indexOf('!');
+            const pref = bang !== -1 ? rawSumArg.slice(0, bang + 1) : '';
+            const single = parseCellRef((bang !== -1 ? rawSumArg.slice(bang + 1) : rawSumArg).replace(/\$/g, ''));
+            if (single && rangeCells.length > 0) {
+              const r0 = rangeCells[0].row, c0 = rangeCells[0].col;
+              sumCells = rangeCells.map(rc => ({ row: single.row + (rc.row - r0), col: single.col + (rc.col - c0), ref: `${pref}${getColName(single.col + (rc.col - c0))}${single.row + (rc.row - r0)}` }));
+            }
+          }
+        }
         let sum = 0;
         for (let i = 0; i < rangeCells.length; i++) {
           if (matchCriteria(getCellValue(rangeCells[i].ref), crit)) {
@@ -244,25 +512,142 @@ export class FormulaParser {
         }
         return sum;
       }
+      case 'SUMIFS': {
+        if (args.length < 3) return 0;
+        const sumCells = expandRangeRefs(args[0] || '');
+        if (!sumCells) return 0;
+        let sum = 0;
+        for (let i = 0; i < sumCells.length; i++) {
+          let ok = true;
+          for (let p = 1; p + 1 < args.length; p += 2) {
+            const rCells = expandRangeRefs(args[p] || '');
+            const crit = ev(p + 1);
+            if (!rCells || !rCells[i] || !matchCriteria(getCellValue(rCells[i].ref), crit)) { ok = false; break; }
+          }
+          if (ok) sum += toNum(getCellValue(sumCells[i].ref));
+        }
+        return sum;
+      }
+      case 'AVERAGEIF': {
+        const rangeCells = expandRangeRefs(args[0] || '');
+        const crit = ev(1);
+        const avgCells = args[2] ? (expandRangeRefs(args[2]) || rangeCells) : rangeCells;
+        if (!rangeCells || !avgCells) return '#DIV/0!';
+        let sum = 0, cnt = 0;
+        for (let i = 0; i < rangeCells.length; i++) {
+          if (matchCriteria(getCellValue(rangeCells[i].ref), crit) && avgCells[i]) {
+            const v = getCellValue(avgCells[i].ref);
+            if (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v)))) {
+              sum += Number(v); cnt++;
+            }
+          }
+        }
+        return cnt ? sum / cnt : '#DIV/0!';
+      }
+      case 'AVERAGEIFS': {
+        if (args.length < 3) return '#DIV/0!';
+        const avgCells = expandRangeRefs(args[0] || '');
+        if (!avgCells) return '#DIV/0!';
+        let sum = 0, cnt = 0;
+        for (let i = 0; i < avgCells.length; i++) {
+          let ok = true;
+          for (let p = 1; p + 1 < args.length; p += 2) {
+            const rCells = expandRangeRefs(args[p] || '');
+            const crit = ev(p + 1);
+            if (!rCells || !rCells[i] || !matchCriteria(getCellValue(rCells[i].ref), crit)) { ok = false; break; }
+          }
+          if (ok) {
+            const v = getCellValue(avgCells[i].ref);
+            if (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v)))) {
+              sum += Number(v); cnt++;
+            }
+          }
+        }
+        return cnt ? sum / cnt : '#DIV/0!';
+      }
       case 'VLOOKUP': {
         const lookup = ev(0);
         const rangeCells = expandRangeRefs(args[1] || '');
         const colIdx = Math.max(1, Math.trunc(toNum(ev(2))));
+        const approx = args.length > 3 ? Boolean(ev(3)) : true;
         if (!rangeCells || rangeCells.length === 0) return '#N/A';
         const rowsMap = new Map<number, { col: number; ref: string }[]>();
         for (const rc of rangeCells) {
           if (!rowsMap.has(rc.row)) rowsMap.set(rc.row, []);
           rowsMap.get(rc.row)!.push({ col: rc.col, ref: rc.ref });
         }
-        for (const rowCols of rowsMap.values()) {
-          rowCols.sort((a, b) => a.col - b.col);
+        const sortedRows = Array.from(rowsMap.entries()).sort((a, b) => a[0] - b[0]).map(e => e[1].sort((a, b) => a.col - b.col));
+        let lastMatch: { col: number; ref: string }[] | null = null;
+        for (const rowCols of sortedRows) {
           const firstVal = getCellValue(rowCols[0].ref);
           if (String(firstVal ?? '').toLowerCase() === String(lookup ?? '').toLowerCase()) {
             const target = rowCols[colIdx - 1];
             return target ? (getCellValue(target.ref) ?? '') : '#REF!';
           }
+          if (approx && typeof lookup === 'number' && typeof firstVal === 'number' && firstVal <= lookup) {
+            lastMatch = rowCols;
+          }
+        }
+        if (approx && lastMatch) {
+          const target = lastMatch[colIdx - 1];
+          return target ? (getCellValue(target.ref) ?? '') : '#REF!';
         }
         return '#N/A';
+      }
+      case 'HLOOKUP': {
+        const lookup = ev(0);
+        const rangeCells = expandRangeRefs(args[1] || '');
+        const rowIdx = Math.max(1, Math.trunc(toNum(ev(2))));
+        if (!rangeCells || rangeCells.length === 0) return '#N/A';
+        const colsMap = new Map<number, { row: number; ref: string }[]>();
+        for (const rc of rangeCells) {
+          if (!colsMap.has(rc.col)) colsMap.set(rc.col, []);
+          colsMap.get(rc.col)!.push({ row: rc.row, ref: rc.ref });
+        }
+        for (const colRows of colsMap.values()) {
+          colRows.sort((a, b) => a.row - b.row);
+          const firstVal = getCellValue(colRows[0].ref);
+          if (String(firstVal ?? '').toLowerCase() === String(lookup ?? '').toLowerCase()) {
+            const target = colRows[rowIdx - 1];
+            return target ? (getCellValue(target.ref) ?? '') : '#REF!';
+          }
+        }
+        return '#N/A';
+      }
+      case 'MATCH': {
+        const lookup = ev(0);
+        const rangeCells = expandRangeRefs(args[1] || '');
+        const matchType = args.length > 2 ? Math.trunc(toNum(ev(2))) : 1;
+        if (!rangeCells || rangeCells.length === 0) return '#N/A';
+        for (let i = 0; i < rangeCells.length; i++) {
+          const v = getCellValue(rangeCells[i].ref);
+          if (matchType === 0 && String(v ?? '').toLowerCase() === String(lookup ?? '').toLowerCase()) return i + 1;
+          if (matchType !== 0 && String(v ?? '').toLowerCase() === String(lookup ?? '').toLowerCase()) return i + 1;
+        }
+        return '#N/A';
+      }
+      case 'INDEX': {
+        const rangeCells = expandRangeRefs(args[0] || '');
+        if (!rangeCells || rangeCells.length === 0) return '#REF!';
+        const rNum = Math.max(1, Math.trunc(toNum(ev(1))));
+        const cNum = args.length > 2 ? Math.max(1, Math.trunc(toNum(ev(2)))) : 1;
+        const minR = Math.min(...rangeCells.map(c => c.row));
+        const minC = Math.min(...rangeCells.map(c => c.col));
+        const found = rangeCells.find(c => c.row === minR + rNum - 1 && c.col === minC + cNum - 1);
+        return found ? (getCellValue(found.ref) ?? '') : '#REF!';
+      }
+      case 'XLOOKUP': {
+        const lookup = ev(0);
+        const lookupArr = expandRangeRefs(args[1] || '');
+        const returnArr = expandRangeRefs(args[2] || '');
+        if (!lookupArr || !returnArr) return args.length > 3 ? ev(3) : '#N/A';
+        for (let i = 0; i < lookupArr.length; i++) {
+          const v = getCellValue(lookupArr[i].ref);
+          if (String(v ?? '').toLowerCase() === String(lookup ?? '').toLowerCase()) {
+            return returnArr[i] ? (getCellValue(returnArr[i].ref) ?? '') : '#N/A';
+          }
+        }
+        return args.length > 3 ? ev(3) : '#N/A';
       }
       default:
         return '#NAME?';
@@ -281,6 +666,8 @@ export class FormulaParser {
       while (peek() && peek()!.type === 'op' && ['=', '<>', '<', '>', '<=', '>='].includes(peek()!.val)) {
         const op = next()!.val;
         const right = parseConcat();
+        if (isExcelError(left)) return left;
+        if (isExcelError(right)) return right;
         const lNum = typeof left === 'number' ? left : Number(left);
         const rNum = typeof right === 'number' ? right : Number(right);
         const bothNum = left !== '' && right !== '' && !isNaN(lNum) && !isNaN(rNum);
@@ -301,6 +688,8 @@ export class FormulaParser {
       while (peek() && peek()!.type === 'op' && peek()!.val === '&') {
         next();
         const right = parseAddSub();
+        if (isExcelError(left)) return left;
+        if (isExcelError(right)) return right;
         left = String(left ?? '') + String(right ?? '');
       }
       return left;
@@ -311,9 +700,13 @@ export class FormulaParser {
       while (peek() && peek()!.type === 'op' && (peek()!.val === '+' || peek()!.val === '-')) {
         const op = next()!.val;
         const right = parseMulDiv();
-        if (typeof left === 'string' && left.startsWith('#')) return left;
-        if (typeof right === 'string' && right.startsWith('#')) return right;
-        left = op === '+' ? toNum(left) + toNum(right) : toNum(left) - toNum(right);
+        if (isExcelError(left)) return left;
+        if (isExcelError(right)) return right;
+        const lNum = toNumStrict(left);
+        const rNum = toNumStrict(right);
+        if (typeof lNum === 'string') return lNum;
+        if (typeof rNum === 'string') return rNum;
+        left = op === '+' ? lNum + rNum : lNum - rNum;
       }
       return left;
     };
@@ -323,13 +716,14 @@ export class FormulaParser {
       while (peek() && peek()!.type === 'op' && (peek()!.val === '*' || peek()!.val === '/')) {
         const op = next()!.val;
         const right = parsePower();
-        if (typeof left === 'string' && left.startsWith('#')) return left;
-        if (typeof right === 'string' && right.startsWith('#')) return right;
-        if (op === '*') left = toNum(left) * toNum(right);
-        else {
-          const d = toNum(right);
-          left = d === 0 ? '#DIV/0!' : toNum(left) / d;
-        }
+        if (isExcelError(left)) return left;
+        if (isExcelError(right)) return right;
+        const lNum = toNumStrict(left);
+        const rNum = toNumStrict(right);
+        if (typeof lNum === 'string') return lNum;
+        if (typeof rNum === 'string') return rNum;
+        if (op === '*') left = lNum * rNum;
+        else left = rNum === 0 ? '#DIV/0!' : lNum / rNum;
       }
       return left;
     };
@@ -339,7 +733,13 @@ export class FormulaParser {
       while (peek() && peek()!.type === 'op' && peek()!.val === '^') {
         next();
         const right = parseUnary();
-        left = Math.pow(toNum(left), toNum(right));
+        if (isExcelError(left)) return left;
+        if (isExcelError(right)) return right;
+        const lNum = toNumStrict(left);
+        const rNum = toNumStrict(right);
+        if (typeof lNum === 'string') return lNum;
+        if (typeof rNum === 'string') return rNum;
+        left = Math.pow(lNum, rNum);
       }
       return left;
     };
@@ -348,7 +748,10 @@ export class FormulaParser {
       if (peek() && peek()!.type === 'op' && (peek()!.val === '-' || peek()!.val === '+')) {
         const op = next()!.val;
         const v = parseUnary();
-        return op === '-' ? -toNum(v) : toNum(v);
+        if (isExcelError(v)) return v;
+        const n = toNumStrict(v);
+        if (typeof n === 'string') return n;
+        return op === '-' ? -n : n;
       }
       return parsePrimary();
     };
@@ -356,29 +759,37 @@ export class FormulaParser {
     const parsePrimary = (): any => {
       const tok = peek();
       if (!tok) return 0;
-      if (tok.type === 'num') { next(); return Number(tok.val); }
-      if (tok.type === 'str') { next(); return tok.val; }
-      if (tok.type === 'bool') { next(); return tok.val === 'TRUE'; }
-      if (tok.type === 'func') {
+      let val: any;
+      if (tok.type === 'num') { next(); val = Number(tok.val); }
+      else if (tok.type === 'str') { next(); val = tok.val; }
+      else if (tok.type === 'bool') { next(); val = tok.val === 'TRUE'; }
+      else if (tok.type === 'func') {
         next();
         const args = splitTopLevelArgs(tok.args || '');
-        return this.evalFunction(tok.val.toUpperCase(), args, getCellValue);
-      }
-      if (tok.type === 'ref') {
+        val = this.evalFunction(tok.val.toUpperCase(), args, getCellValue);
+      } else if (tok.type === 'ref') {
         next();
-        const v = getCellValue(tok.val.toUpperCase());
-        return v === null || v === undefined ? 0 : v;
-      }
-      if (tok.type === 'paren') {
+        const v = getCellValue(tok.val);
+        val = (v === null || v === undefined) ? 0 : v;
+      } else if (tok.type === 'paren') {
         next();
-        return this.evalExpression(tok.val, getCellValue);
+        val = this.evalExpression(tok.val, getCellValue);
+      } else {
+        next();
+        return '#NAME?';
       }
-      next();
-      return '#NAME?';
+      while (peek() && peek()!.type === 'op' && peek()!.val === '%') {
+        next();
+        if (isExcelError(val)) return val;
+        const n = toNumStrict(val);
+        if (typeof n === 'string') return n;
+        val = n / 100;
+      }
+      return val;
     };
 
     const res = parseComparison();
-    if (pos < tokens.length) return '#ERROR!';
+    if (pos < tokens.length) return '#VALUE!';
     return res;
   }
 
@@ -391,10 +802,33 @@ export class FormulaParser {
       if (ch === '"') {
         let j = i + 1;
         let str = '';
-        while (j < expr.length && expr[j] !== '"') { str += expr[j]; j++; }
+        while (j < expr.length) {
+          if (expr[j] === '"') {
+            if (expr[j + 1] === '"') { str += '"'; j += 2; continue; }
+            break;
+          }
+          str += expr[j];
+          j++;
+        }
         out.push({ type: 'str', val: str });
         i = j + 1;
         continue;
+      }
+      if (ch === "'") {
+        // Quoted sheet reference: 'Sheet Name'!A1
+        let j = i + 1;
+        while (j < expr.length && expr[j] !== "'") {
+          if (expr[j] === "'" && expr[j + 1] === "'") j += 2;
+          else j++;
+        }
+        if (j < expr.length && expr[j + 1] === '!') {
+          let k = j + 2;
+          while (k < expr.length && /[A-Za-z0-9_$]/.test(expr[k])) k++;
+          const fullRef = expr.slice(i, k);
+          out.push({ type: 'ref', val: fullRef });
+          i = k;
+          continue;
+        }
       }
       if (ch === '(') {
         let depth = 1;
@@ -418,7 +852,7 @@ export class FormulaParser {
         i += 2;
         continue;
       }
-      if ('+-*/^=<>&'.includes(ch)) {
+      if ('+-*/^=<>&%'.includes(ch)) {
         out.push({ type: 'op', val: ch });
         i++;
         continue;
@@ -426,6 +860,14 @@ export class FormulaParser {
       if (/[0-9.]/.test(ch)) {
         let j = i;
         while (j < expr.length && /[0-9.]/.test(expr[j])) j++;
+        if (j < expr.length && (expr[j] === 'e' || expr[j] === 'E')) {
+          let k = j + 1;
+          if (k < expr.length && (expr[k] === '+' || expr[k] === '-')) k++;
+          if (k < expr.length && /[0-9]/.test(expr[k])) {
+            while (k < expr.length && /[0-9]/.test(expr[k])) k++;
+            j = k;
+          }
+        }
         out.push({ type: 'num', val: expr.slice(i, j) });
         i = j;
         continue;
@@ -433,6 +875,13 @@ export class FormulaParser {
       if (/[A-Za-z_$]/.test(ch)) {
         let j = i;
         while (j < expr.length && /[A-Za-z0-9_$]/.test(expr[j])) j++;
+        if (expr[j] === '!') {
+          let k = j + 1;
+          while (k < expr.length && /[A-Za-z0-9_$]/.test(expr[k])) k++;
+          out.push({ type: 'ref', val: expr.slice(i, k) });
+          i = k;
+          continue;
+        }
         const word = expr.slice(i, j).replace(/\$/g, '');
         if (expr[j] === '(') {
           let depth = 1;

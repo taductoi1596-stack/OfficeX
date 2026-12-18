@@ -31,10 +31,10 @@ interface MediaItem {
 }
 
 function decodeDataUrl(dataUrl: string): { bytes: Uint8Array; ext: string } | null {
-  const m = dataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
+  const m = dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
   if (!m) return null;
   const rawExt = m[1].toLowerCase();
-  const ext = rawExt === 'jpeg' ? 'jpg' : rawExt.includes('png') ? 'png' : 'png';
+  const ext = rawExt === 'jpeg' ? 'jpg' : rawExt.includes('png') ? 'png' : rawExt.includes('gif') ? 'gif' : 'png';
   const b64 = m[2];
   if (typeof Buffer !== 'undefined') {
     return { bytes: new Uint8Array(Buffer.from(b64, 'base64')), ext };
@@ -54,10 +54,25 @@ function serializeRunXml(run: DocRun, mediaList: MediaItem[], nextRidFn: () => s
   }
   if (f.bold) rPrParts.push('<w:b/>');
   if (f.italic) rPrParts.push('<w:i/>');
-  if (f.underline) rPrParts.push('<w:u w:val="single"/>');
-  if (f.strike) rPrParts.push('<w:strike/>');
+  if (f.doubleUnderline) rPrParts.push('<w:u w:val="double"/>');
+  else if (f.underline) rPrParts.push('<w:u w:val="single"/>');
+  if (f.doubleStrike) rPrParts.push('<w:dstrike/>');
+  else if (f.strike) rPrParts.push('<w:strike/>');
+  if (f.smallCaps) rPrParts.push('<w:smallCaps/>');
+  if (f.allCaps) rPrParts.push('<w:caps/>');
+  if (f.superscript) rPrParts.push('<w:vertAlign w:val="superscript"/>');
+  else if (f.subscript) rPrParts.push('<w:vertAlign w:val="subscript"/>');
   const col = hexColor(f.color);
   if (col) rPrParts.push(`<w:color w:val="${col}"/>`);
+  if (f.highlight && f.highlight !== 'transparent') {
+    const hlMap: Record<string, string> = {
+      '#ffff00': 'yellow', '#fef08a': 'yellow', '#00ff00': 'green', '#bbf7d0': 'green',
+      '#00ffff': 'cyan', '#a5f3fc': 'cyan', '#ff00ff': 'magenta', '#fbcfe8': 'magenta',
+      '#0000ff': 'blue', '#ff0000': 'red', '#000000': 'black',
+    };
+    const hl = hlMap[f.highlight.toLowerCase()] || 'yellow';
+    rPrParts.push(`<w:highlight w:val="${hl}"/>`);
+  }
   if (f.fontSize) rPrParts.push(`<w:sz w:val="${Math.round(f.fontSize * 2)}"/><w:szCs w:val="${Math.round(f.fontSize * 2)}"/>`);
   const rPr = rPrParts.length ? `<w:rPr>${rPrParts.join('')}</w:rPr>` : '';
 
@@ -88,10 +103,23 @@ function serializeRunXml(run: DocRun, mediaList: MediaItem[], nextRidFn: () => s
   }).join('');
 }
 
-function serializeParaXml(para: DocPara, mediaList: MediaItem[], nextRidFn: () => string, imgIdxFn: () => number, extraPrefix = ''): string {
+function serializeParaXml(
+  para: DocPara,
+  mediaList: MediaItem[],
+  nextRidFn: () => string,
+  imgIdxFn: () => number,
+  extraSectPrXml = ''
+): string {
   const f = para.fmt || {};
   const pPr: string[] = [];
   if (f.pageBreak) pPr.push('<w:pageBreakBefore/>');
+  if (f.keepTogether) pPr.push('<w:keepLines/>');
+  if (f.keepNext) pPr.push('<w:keepNext/>');
+  if (f.listType) {
+    const ilvl = Math.max(0, Math.min(8, f.listLevel ?? 0));
+    const numId = f.listType === 'bullet' ? 1 : 2;
+    pPr.push(`<w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="${numId}"/></w:numPr>`);
+  }
   if (f.align) {
     const jc = f.align === 'justify' ? 'both' : f.align;
     pPr.push(`<w:jc w:val="${jc}"/>`);
@@ -105,21 +133,32 @@ function serializeParaXml(para: DocPara, mediaList: MediaItem[], nextRidFn: () =
   if (f.spaceBefore !== undefined || f.spaceAfter !== undefined || f.lineSpacing) {
     const sb = f.spaceBefore ? ` w:before="${pxToTwip(f.spaceBefore)}"` : '';
     const sa = f.spaceAfter ? ` w:after="${pxToTwip(f.spaceAfter)}"` : '';
-    const ls = f.lineSpacing ? ` w:line="${Math.round(f.lineSpacing * 240)}" w:lineRule="auto"` : '';
-    pPr.push(`<w:spacing${sb}${sa}${ls}/>`);
+    const lsVal = f.lineSpacing
+      ? (f.lineSpacingRule === 'exact' || f.lineSpacingRule === 'atLeast')
+        ? ` w:line="${pxToTwip(f.lineSpacing)}" w:lineRule="${f.lineSpacingRule}"`
+        : ` w:line="${Math.round(f.lineSpacing * 240)}" w:lineRule="auto"`
+      : '';
+    pPr.push(`<w:spacing${sb}${sa}${lsVal}/>`);
   }
   if (f.leftIndent || f.rightIndent || f.firstLineIndent) {
     const li = f.leftIndent ? ` w:left="${pxToTwip(f.leftIndent)}"` : '';
     const ri = f.rightIndent ? ` w:right="${pxToTwip(f.rightIndent)}"` : '';
-    const fl = f.firstLineIndent ? ` w:firstLine="${pxToTwip(f.firstLineIndent)}"` : '';
+    const fl = f.firstLineIndent
+      ? (f.firstLineIndent < 0 ? ` w:hanging="${pxToTwip(-f.firstLineIndent)}"` : ` w:firstLine="${pxToTwip(f.firstLineIndent)}"`)
+      : '';
     pPr.push(`<w:ind${li}${ri}${fl}/>`);
+  }
+  if (!f.tableId) {
+    const sh = hexColor(f.shading);
+    if (sh) pPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${sh}"/>`);
+  }
+  if (extraSectPrXml) {
+    pPr.push(extraSectPrXml);
   }
   const pPrXml = pPr.length ? `<w:pPr>${pPr.join('')}</w:pPr>` : '';
 
-  const listPrefix = extraPrefix || (f.listType === 'bullet' ? '• ' : '');
-  const prefixRun = listPrefix ? `<w:r><w:t xml:space="preserve">${esc(listPrefix)}</w:t></w:r>` : '';
   const runsXml = (para.runs || []).map(r => serializeRunXml(r, mediaList, nextRidFn, imgIdxFn)).join('');
-  return `<w:p>${pPrXml}${prefixRun}${runsXml}</w:p>`;
+  return `<w:p>${pPrXml}${runsXml}</w:p>`;
 }
 
 function serializeTableXml(tblParas: DocPara[], mediaList: MediaItem[], nextRidFn: () => string, imgIdxFn: () => number): string {
@@ -148,7 +187,7 @@ function serializeTableXml(tblParas: DocPara[], mediaList: MediaItem[], nextRidF
   const rowIndices = Array.from(rowMap.keys()).sort((a, b) => a - b);
   const rowsXml = rowIndices.map(rIdx => {
     const cells = rowMap.get(rIdx)!.sort((a, b) => (a[0].fmt?.tableColIdx ?? 0) - (b[0].fmt?.tableColIdx ?? 0));
-    const tcsXml = cells.filter(cp => !cp[0].fmt?.isCovered).map(cellParas => {
+    const tcsXml = cells.map(cellParas => {
       const cf = cellParas[0].fmt || {};
       const tcPr: string[] = [];
       const colSpan = cf.tableColSpan || 1;
@@ -156,6 +195,10 @@ function serializeTableXml(tblParas: DocPara[], mediaList: MediaItem[], nextRidF
       const cellW = colWidths.slice(cIdx, cIdx + colSpan).reduce((a, b) => a + b, 0) || 120;
       tcPr.push(`<w:tcW w:w="${pxToTwip(cellW)}" w:type="dxa"/>`);
       if (colSpan > 1) tcPr.push(`<w:gridSpan w:val="${colSpan}"/>`);
+      if (cf.isCovered) {
+        tcPr.push('<w:vMerge/>');
+        return `<w:tc><w:tcPr>${tcPr.join('')}</w:tcPr><w:p/></w:tc>`;
+      }
       if ((cf.tableRowSpan || 1) > 1) tcPr.push('<w:vMerge w:val="restart"/>');
       const bg = hexColor(cf.shading || cf.tableBg);
       if (bg) tcPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${bg}"/>`);
@@ -178,8 +221,12 @@ function serializeTableXml(tblParas: DocPara[], mediaList: MediaItem[], nextRidF
       const pXml = cellParas.map(cp => serializeParaXml(cp, mediaList, nextRidFn, imgIdxFn)).join('');
       return `<w:tc><w:tcPr>${tcPr.join('')}</w:tcPr>${pXml || '<w:p/>'}</w:tc>`;
     }).join('');
-    const hPx = cells[0]?.[0]?.fmt?.minRowHeight;
-    const trPr = hPx ? `<w:trPr><w:trHeight w:val="${pxToTwip(hPx)}"/></w:trPr>` : '';
+    const rowFmt = cells[0]?.[0]?.fmt;
+    const trPrParts: string[] = [];
+    if (rowFmt?.minRowHeight) trPrParts.push(`<w:trHeight w:val="${pxToTwip(rowFmt.minRowHeight)}"/>`);
+    if (rowFmt?.tableHeaderRow) trPrParts.push('<w:tblHeader/>');
+    if (rowFmt?.cantSplit) trPrParts.push('<w:cantSplit/>');
+    const trPr = trPrParts.length ? `<w:trPr>${trPrParts.join('')}</w:trPr>` : '';
     return `<w:tr>${trPr}${tcsXml}</w:tr>`;
   }).join('');
 
@@ -187,9 +234,16 @@ function serializeTableXml(tblParas: DocPara[], mediaList: MediaItem[], nextRidF
   return `<w:tbl>${tblPr}<w:tblGrid>${gridCols}</w:tblGrid>${rowsXml}</w:tbl>`;
 }
 
-function serializeBlocks(paras: DocPara[], mediaList: MediaItem[], nextRidFn: () => string, imgIdxFn: () => number): string {
+function serializeBlocks(
+  paras: DocPara[],
+  mediaList: MediaItem[],
+  nextRidFn: () => string,
+  imgIdxFn: () => number,
+  trailingSectPrXml = ''
+): string {
   const out: string[] = [];
   let i = 0;
+  let embeddedSectPr = false;
   while (i < paras.length) {
     const p = paras[i];
     if (p.fmt?.tableId) {
@@ -201,9 +255,15 @@ function serializeBlocks(paras: DocPara[], mediaList: MediaItem[], nextRidFn: ()
       }
       out.push(serializeTableXml(tblParas, mediaList, nextRidFn, imgIdxFn));
     } else {
-      out.push(serializeParaXml(p, mediaList, nextRidFn, imgIdxFn));
+      const isLast = i === paras.length - 1;
+      const sectXml = isLast && trailingSectPrXml ? trailingSectPrXml : '';
+      if (sectXml) embeddedSectPr = true;
+      out.push(serializeParaXml(p, mediaList, nextRidFn, imgIdxFn, sectXml));
       i++;
     }
+  }
+  if (trailingSectPrXml && !embeddedSectPr) {
+    out.push(`<w:p><w:pPr>${trailingSectPrXml}</w:pPr></w:p>`);
   }
   return out.join('');
 }
@@ -211,61 +271,130 @@ function serializeBlocks(paras: DocPara[], mediaList: MediaItem[], nextRidFn: ()
 export class DocxExporter {
   public static async exportToUint8Array(doc: DocModel): Promise<Uint8Array> {
     const zip = new JSZip();
-    const mediaList: MediaItem[] = [];
+    const docMedia: MediaItem[] = [];
     let ridCounter = 1;
     let imgCounter = 1;
+    let hfFileCounter = 1;
     const nextRid = () => `rId${ridCounter++}`;
     const nextImgIdx = () => imgCounter++;
 
-    const bodyXml = serializeBlocks(doc.paras || [], mediaList, nextRid, nextImgIdx);
+    const sectionsList = (doc.sections && doc.sections.length > 0)
+      ? doc.sections
+      : [{
+          id: 'sec_0',
+          startParaIdx: 0,
+          endParaIdx: Math.max(0, (doc.paras || []).length - 1),
+          breakType: 'Continuous' as const,
+          pageSetup: { width: 794, height: 1123, marginTop: 96, marginBottom: 96, marginLeft: 96, marginRight: 96 },
+          headers: [],
+          footers: [],
+          headerFooterSettings: { differentFirstPage: false, differentOddEven: false, linkToPrevious: false },
+        }];
 
-    const sec = doc.sections?.[0];
-    const ps = sec?.pageSetup || { width: 794, height: 1123, marginTop: 96, marginBottom: 96, marginLeft: 96, marginRight: 96 };
-    const isLandscape = ps.width > ps.height;
-
-    const hfRefs: string[] = [];
     const hfOverrides: string[] = [];
-    const hfRels: string[] = [];
+    const docRels: string[] = [];
+    const paras = doc.paras || [];
 
-    const firstHeader = sec?.headers?.find(h => h.type === 'default' && h.paras?.length) || sec?.headers?.[0];
-    if (firstHeader && firstHeader.paras?.length) {
-      const hXml = serializeBlocks(firstHeader.paras, mediaList, nextRid, nextImgIdx);
-      zip.file('word/header1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${hXml}</w:hdr>`);
-      const rId = nextRid();
-      hfRels.push(`<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>`);
-      hfRefs.push(`<w:headerReference w:type="default" r:id="${rId}"/>`);
-      hfOverrides.push('<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>');
+    const buildSectionPrXml = (sec: any, nextSecBreakType?: string): string => {
+      const ps = sec?.pageSetup || { width: 794, height: 1123, marginTop: 96, marginBottom: 96, marginLeft: 96, marginRight: 96 };
+      const isLandscape = ps.width > ps.height;
+      const hfRefs: string[] = [];
+
+      const emitHfPart = (kind: 'header' | 'footer', part: any) => {
+        if (!part || !part.paras?.length) return;
+        const partMedia: MediaItem[] = [];
+        let partRid = 1;
+        const partXml = serializeBlocks(part.paras, partMedia, () => `rId${partRid++}`, nextImgIdx);
+        const idx = hfFileCounter++;
+        const fileName = `${kind}${idx}.xml`;
+        const rootTag = kind === 'header' ? 'w:hdr' : 'w:ftr';
+        zip.file(`word/${fileName}`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${rootTag} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${partXml}</${rootTag}>`);
+        for (const m of partMedia) {
+          zip.file(`word/media/${m.fileName}`, m.bytes);
+        }
+        if (partMedia.length > 0) {
+          const partRels = partMedia.map(m =>
+            `<Relationship Id="${m.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.fileName}"/>`
+          ).join('');
+          zip.file(`word/_rels/${fileName}.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${partRels}</Relationships>`);
+        }
+        const rId = nextRid();
+        const relType = kind === 'header'
+          ? 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/header'
+          : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer';
+        const cType = kind === 'header'
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml'
+          : 'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml';
+        docRels.push(`<Relationship Id="${rId}" Type="${relType}" Target="${fileName}"/>`);
+        hfRefs.push(`<w:${kind}Reference w:type="${part.type || 'default'}" r:id="${rId}"/>`);
+        hfOverrides.push(`<Override PartName="/word/${fileName}" ContentType="${cType}"/>`);
+      };
+
+      (['default', 'first', 'even'] as const).forEach(t => {
+        emitHfPart('header', sec?.headers?.find((h: any) => h.type === t && h.paras?.length));
+        emitHfPart('footer', sec?.footers?.find((f: any) => f.type === t && f.paras?.length));
+      });
+
+      const titlePg = sec?.headerFooterSettings?.differentFirstPage ? '<w:titlePg/>' : '';
+      const breakVal = nextSecBreakType === 'Continuous' ? 'continuous'
+        : nextSecBreakType === 'OddPage' ? 'oddPage'
+        : nextSecBreakType === 'EvenPage' ? 'evenPage'
+        : nextSecBreakType ? 'nextPage' : '';
+      const typeXml = breakVal ? `<w:type w:val="${breakVal}"/>` : '';
+      return `<w:sectPr>${hfRefs.join('')}${titlePg}${typeXml}<w:pgSz w:w="${pxToTwip(ps.width)}" w:h="${pxToTwip(ps.height)}"${isLandscape ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${pxToTwip(ps.marginTop)}" w:right="${pxToTwip(ps.marginRight)}" w:bottom="${pxToTwip(ps.marginBottom)}" w:left="${pxToTwip(ps.marginLeft)}" w:header="${pxToTwip(ps.headerDist ?? 36)}" w:footer="${pxToTwip(ps.footerDist ?? 36)}" w:gutter="0"/></w:sectPr>`;
+    };
+
+    const bodyChunks: string[] = [];
+    let finalSectPrXml = '';
+    for (let sIdx = 0; sIdx < sectionsList.length; sIdx++) {
+      const sec = sectionsList[sIdx];
+      const isLastSec = sIdx === sectionsList.length - 1;
+      const startIdx = Math.max(0, sec.startParaIdx ?? 0);
+      const endIdx = isLastSec ? paras.length - 1 : Math.min(paras.length - 1, sec.endParaIdx ?? paras.length - 1);
+      const slice = startIdx <= endIdx ? paras.slice(startIdx, endIdx + 1) : [];
+      const sectXml = buildSectionPrXml(sec, isLastSec ? undefined : sectionsList[sIdx + 1]?.breakType);
+      if (isLastSec) {
+        finalSectPrXml = sectXml;
+        bodyChunks.push(serializeBlocks(slice, docMedia, nextRid, nextImgIdx));
+      } else {
+        bodyChunks.push(serializeBlocks(slice, docMedia, nextRid, nextImgIdx, sectXml));
+      }
     }
 
-    const firstFooter = sec?.footers?.find(f => f.type === 'default' && f.paras?.length) || sec?.footers?.[0];
-    if (firstFooter && firstFooter.paras?.length) {
-      const fXml = serializeBlocks(firstFooter.paras, mediaList, nextRid, nextImgIdx);
-      zip.file('word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${fXml}</w:ftr>`);
-      const rId = nextRid();
-      hfRels.push(`<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>`);
-      hfRefs.push(`<w:footerReference w:type="default" r:id="${rId}"/>`);
-      hfOverrides.push('<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>');
+    const hasOddEven = sectionsList.some((s: any) => s?.headerFooterSettings?.differentOddEven);
+    const hasLists = paras.some(p => Boolean(p.fmt?.listType));
+
+    const numRid = hasLists ? nextRid() : '';
+    if (hasLists) {
+      docRels.push(`<Relationship Id="${numRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>`);
+      hfOverrides.push('<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>');
+      zip.file('word/numbering.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="2"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num></w:numbering>`);
     }
 
-    const sectPrXml = `<w:sectPr>${hfRefs.join('')}<w:pgSz w:w="${pxToTwip(ps.width)}" w:h="${pxToTwip(ps.height)}"${isLandscape ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${pxToTwip(ps.marginTop)}" w:right="${pxToTwip(ps.marginRight)}" w:bottom="${pxToTwip(ps.marginBottom)}" w:left="${pxToTwip(ps.marginLeft)}" w:header="${pxToTwip(ps.headerDist ?? 36)}" w:footer="${pxToTwip(ps.footerDist ?? 36)}" w:gutter="0"/></w:sectPr>`;
+    const setRid = hasOddEven ? nextRid() : '';
+    if (hasOddEven) {
+      docRels.push(`<Relationship Id="${setRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>`);
+      hfOverrides.push('<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>');
+      zip.file('word/settings.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:evenAndOddHeaders/></w:settings>`);
+    }
 
     const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <w:body>${bodyXml}${sectPrXml}</w:body>
+  <w:body>${bodyChunks.join('')}${finalSectPrXml}</w:body>
 </w:document>`;
     zip.file('word/document.xml', docXml);
 
-    for (const m of mediaList) {
+    for (const m of docMedia) {
       zip.file(`word/media/${m.fileName}`, m.bytes);
     }
 
-    const mediaRels = mediaList.map(m =>
+    const mediaRels = docMedia.map(m =>
       `<Relationship Id="${m.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.fileName}"/>`
     ).join('');
 
     zip.file('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${hfRels.join('')}
+  ${docRels.join('')}
   ${mediaRels}
 </Relationships>`);
 
@@ -280,6 +409,7 @@ export class DocxExporter {
   <Default Extension="xml" ContentType="application/xml"/>
   <Default Extension="png" ContentType="image/png"/>
   <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Default Extension="gif" ContentType="image/gif"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   ${hfOverrides.join('')}
 </Types>`);
@@ -319,9 +449,21 @@ export class DocxExporter {
           const tds = rows.get(rIdx)!
             .filter(cp => !cp.fmt?.isCovered)
             .map(cp => {
-              const txt = (cp.runs || []).map(r => esc(r.text || '')).join('') || '&nbsp;';
+              const runsHtml = (cp.runs || []).map(r => {
+                if (r.fmt?.inlineImage) return `<img src="${r.fmt.inlineImage}" style="max-width:100%;width:${r.fmt.imageWidth || 160}px" />`;
+                const rf = r.fmt || {};
+                const rst = [
+                  rf.bold ? 'font-weight:bold' : '',
+                  rf.italic ? 'font-style:italic' : '',
+                  rf.underline ? 'text-decoration:underline' : '',
+                  rf.color ? `color:${rf.color}` : '',
+                ].filter(Boolean).join(';');
+                return `<span style="${rst}">${esc(r.text || '')}</span>`;
+              }).join('') || '&nbsp;';
+              const cs = cp.fmt?.tableColSpan && cp.fmt.tableColSpan > 1 ? ` colspan="${cp.fmt.tableColSpan}"` : '';
+              const rs = cp.fmt?.tableRowSpan && cp.fmt.tableRowSpan > 1 ? ` rowspan="${cp.fmt.tableRowSpan}"` : '';
               const bg = cp.fmt?.shading || cp.fmt?.tableBg || 'transparent';
-              return `<td style="border:1px solid #cbd5e1;padding:6px;background:${bg}">${txt}</td>`;
+              return `<td${cs}${rs} style="border:1px solid #cbd5e1;padding:6px;background:${bg}">${runsHtml}</td>`;
             }).join('');
           return `<tr>${tds}</tr>`;
         }).join('');
@@ -350,8 +492,22 @@ export class DocxExporter {
   }
 
   public static exportToMarkdown(doc: DocModel): string {
-    return (doc.paras || [])
-      .map(p => (p.runs || []).map(r => r.text || '').join(''))
-      .join('\n\n');
+    return (doc.paras || []).map(p => {
+      const text = (p.runs || []).map(r => {
+        let t = r.text || '';
+        if (!t) return '';
+        if (r.fmt?.bold) t = `**${t}**`;
+        if (r.fmt?.italic) t = `*${t}*`;
+        if (r.fmt?.strike) t = `~~${t}~~`;
+        return t;
+      }).join('');
+      const st = (p.fmt?.styleId || '').toLowerCase();
+      if (st.includes('heading1') || st === 'h1') return `# ${text}`;
+      if (st.includes('heading2') || st === 'h2') return `## ${text}`;
+      if (st.includes('heading3') || st === 'h3') return `### ${text}`;
+      if (p.fmt?.listType === 'bullet') return `- ${text}`;
+      if (p.fmt?.listType === 'number' || p.fmt?.listType === 'multilevel') return `1. ${text}`;
+      return text;
+    }).join('\n\n');
   }
 }

@@ -11,10 +11,15 @@ export interface XlsxParseResult {
 interface CellStyleInfo {
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  fontFamily?: string;
   fontSize?: number;
   color?: string;
   backgroundColor?: string;
   textAlign?: 'left' | 'center' | 'right';
+  whiteSpace?: 'normal' | 'nowrap';
+  numberFormat?: string;
 }
 
 function getDOMParser(): { parseFromString: (xml: string, mime: string) => any } {
@@ -86,13 +91,27 @@ export class XlsxParser {
           }
         }
 
+        // Parse custom numFmts
+        const customNumFmts = new Map<number, string>();
+        const numFmtNodes = stylesDoc.getElementsByTagName('numFmt');
+        for (let i = 0; i < numFmtNodes.length; i++) {
+          const nid = parseInt(numFmtNodes[i].getAttribute('numFmtId') || '-1', 10);
+          const code = numFmtNodes[i].getAttribute('formatCode') || '';
+          if (nid >= 0 && code) customNumFmts.set(nid, code);
+        }
+
         // Parse fonts
-        const fonts: { bold?: boolean; italic?: boolean; fontSize?: number; color?: string }[] = [];
-        const fontNodes = stylesDoc.getElementsByTagName('font');
+        const fonts: { bold?: boolean; italic?: boolean; underline?: boolean; strikethrough?: boolean; fontFamily?: string; fontSize?: number; color?: string }[] = [];
+        const fontsParent = stylesDoc.getElementsByTagName('fonts')[0] || stylesDoc;
+        const fontNodes = fontsParent.getElementsByTagName('font');
         for (let i = 0; i < fontNodes.length; i++) {
           const fontNode = fontNodes[i];
           const b = fontNode.getElementsByTagName('b').length > 0;
           const it = fontNode.getElementsByTagName('i').length > 0;
+          const u = fontNode.getElementsByTagName('u').length > 0;
+          const st = fontNode.getElementsByTagName('strike').length > 0;
+          const nameNode = fontNode.getElementsByTagName('name')[0];
+          const fontFamily = nameNode?.getAttribute('val') || undefined;
           const szNode = fontNode.getElementsByTagName('sz')[0];
           const sz = szNode ? parseFloat(szNode.getAttribute('val') || '11') : 11;
           const colorNode = fontNode.getElementsByTagName('color')[0];
@@ -101,7 +120,7 @@ export class XlsxParser {
             const rgb = colorNode.getAttribute('rgb');
             if (rgb) color = rgb.length === 8 ? `#${rgb.substring(2)}` : `#${rgb}`;
           }
-          fonts.push({ bold: b, italic: it, fontSize: sz, color });
+          fonts.push({ bold: b, italic: it, underline: u, strikethrough: st, fontFamily, fontSize: sz, color });
         }
 
         // Parse cellXfs (style index mapping)
@@ -112,16 +131,33 @@ export class XlsxParser {
             const xf = xfNodes[i];
             const fontId = parseInt(xf.getAttribute('fontId') || '0', 10);
             const fillId = parseInt(xf.getAttribute('fillId') || '0', 10);
+            const numFmtId = parseInt(xf.getAttribute('numFmtId') || '0', 10);
             const applyAlignment = xf.getAttribute('applyAlignment') === '1';
             let textAlign: 'left' | 'center' | 'right' | undefined;
-            if (applyAlignment) {
-              const alignNode = xf.getElementsByTagName('alignment')[0];
-              if (alignNode) {
-                const hAlign = alignNode.getAttribute('horizontal');
-                if (hAlign === 'center') textAlign = 'center';
-                else if (hAlign === 'right') textAlign = 'right';
-                else if (hAlign === 'left') textAlign = 'left';
-              }
+            let whiteSpace: 'normal' | 'nowrap' | undefined;
+            const alignNode = xf.getElementsByTagName('alignment')[0];
+            if (alignNode && (applyAlignment || alignNode.getAttribute('wrapText') || alignNode.getAttribute('horizontal'))) {
+              const hAlign = alignNode.getAttribute('horizontal');
+              if (hAlign === 'center') textAlign = 'center';
+              else if (hAlign === 'right') textAlign = 'right';
+              else if (hAlign === 'left') textAlign = 'left';
+              if (alignNode.getAttribute('wrapText') === '1') whiteSpace = 'normal';
+            }
+
+            let numberFormat: string | undefined;
+            const fmtCode = customNumFmts.get(numFmtId) || '';
+            if ((numFmtId >= 14 && numFmtId <= 17) || (fmtCode && /[ydm]/i.test(fmtCode) && !/h:mm/i.test(fmtCode) && !fmtCode.includes('#') && !fmtCode.includes('0.'))) {
+              numberFormat = 'short_date';
+            } else if ((numFmtId >= 18 && numFmtId <= 21) || (fmtCode && /h+[:.]m+/i.test(fmtCode))) {
+              numberFormat = 'time';
+            } else if (numFmtId === 22) {
+              numberFormat = 'short_date';
+            } else if (numFmtId === 9 || numFmtId === 10 || fmtCode.includes('%')) {
+              numberFormat = 'percentage';
+            } else if (numFmtId === 49) {
+              numberFormat = 'text';
+            } else if (numFmtId === 3 || numFmtId === 4) {
+              numberFormat = 'number';
             }
 
             const font = fonts[fontId] || {};
@@ -130,10 +166,15 @@ export class XlsxParser {
             cellStyles.push({
               bold: font.bold,
               italic: font.italic,
+              underline: font.underline,
+              strikethrough: font.strikethrough,
+              fontFamily: font.fontFamily,
               fontSize: font.fontSize,
               color: font.color,
               backgroundColor: bg && bg !== '#000000' && bg !== '#FFFFFF' ? bg : undefined,
               textAlign,
+              whiteSpace,
+              numberFormat,
             });
           }
         }
@@ -219,6 +260,9 @@ export class XlsxParser {
         }
       }
 
+      // Track shared formulas (t="shared" si="...")
+      const sharedFormulas = new Map<string, { masterRow: number; masterCol: number; text: string }>();
+
       // Cell Data
       const cNodes = wsDoc.getElementsByTagName('c');
       for (let i = 0; i < cNodes.length; i++) {
@@ -245,7 +289,35 @@ export class XlsxParser {
         let formula: string | null = null;
 
         if (fNode) {
-          formula = `=${fNode.textContent || ''}`;
+          const fType = fNode.getAttribute('t');
+          const si = fNode.getAttribute('si');
+          const fText = (fNode.textContent || '').trim();
+          if (fType === 'shared' && si !== null) {
+            if (fText) {
+              sharedFormulas.set(si, { masterRow: row, masterCol: col, text: fText });
+              formula = `=${fText}`;
+            } else {
+              const master = sharedFormulas.get(si);
+              if (master) {
+                const dRow = row - master.masterRow;
+                const dCol = col - master.masterCol;
+                const shifted = master.text.replace(/("[^"]*")|(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(])/gi, (full, strLit, cPin, cStr, rPin, rStr) => {
+                  if (strLit) return full;
+                  let nc = 0;
+                  for (let k = 0; k < cStr.length; k++) nc = nc * 26 + (cStr.toUpperCase().charCodeAt(k) - 64);
+                  let nr = parseInt(rStr, 10);
+                  if (!cPin) nc = Math.max(1, nc + dCol);
+                  if (!rPin) nr = Math.max(1, nr + dRow);
+                  let cOut = '';
+                  while (nc > 0) { const mod = (nc - 1) % 26; cOut = String.fromCharCode(65 + mod) + cOut; nc = Math.floor((nc - 1) / 26); }
+                  return `${cPin}${cOut}${rPin}${nr}`;
+                });
+                formula = `=${shifted}`;
+              }
+            }
+          } else if (fText) {
+            formula = `=${fText}`;
+          }
         }
 
         if (t === 's' && vNode) {
@@ -271,10 +343,15 @@ export class XlsxParser {
           const fmt: any = {};
           if (style.bold) fmt.fontWeight = 'bold';
           if (style.italic) fmt.fontStyle = 'italic';
+          if (style.underline) fmt.textDecoration = 'underline';
+          else if (style.strikethrough) fmt.textDecoration = 'line-through';
+          if (style.fontFamily) fmt.fontFamily = style.fontFamily;
           if (style.fontSize) fmt.fontSize = style.fontSize;
           if (style.color) fmt.color = style.color;
           if (style.backgroundColor) fmt.backgroundColor = style.backgroundColor;
           if (style.textAlign) fmt.textAlign = style.textAlign;
+          if (style.whiteSpace) fmt.whiteSpace = style.whiteSpace;
+          if (style.numberFormat) fmt.numberFormat = style.numberFormat;
           cell.format = { ...cell.format, ...fmt };
         }
 

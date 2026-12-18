@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.0",
-    "releasedAt":  "2026-12-18T00:22:17Z",
-    "sha256":  "95d319119084132abd8a6c74eb8451d1b4f4551c49098ad4c3da5054506d0ea5",
-    "sizeBytes":  1411303,
+    "version":  "1.2.1",
+    "releasedAt":  "2026-12-18T08:20:47Z",
+    "sha256":  "d51f7c020bf9bc78c023f67dc166d264e86342e6f4f51c4c455e81c065d9b2c7",
+    "sizeBytes":  1428066,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.0: Sua crash va mat du lieu Word/Excel/PowerPoint, xuat DOCX/XLSX/PPTX/PDF thuc, cong thuc Excel, slideshow/animation PPTX, bao mat DPAPI \u0026 OTA staging an toan"
+    "notes":  "v1.2.1: Hoan thien chuan Microsoft Office cho Word (Selection, Rich Paste, Ruler margin, Multi-cell Table, Odd/Even, Design/Review/View), Excel (50+ ham, Cross-sheet, Shared Formula, Wrap Text, AutoFill, Sort/Filter, Find/Replace, Print), PowerPoint (textRuns sync, Multi-select, Rotate, SlideShow Animations, Presenter View, Print, PPTX Export)"
 }

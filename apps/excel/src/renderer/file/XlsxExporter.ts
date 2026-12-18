@@ -70,10 +70,14 @@ function parseBorderSide(val: any): BorderSide | null {
 function resolveNumFmtCode(fmt: any): string | null {
   const nf = fmt?.numberFormat;
   if (!nf || nf === 'general') return null;
-  if (nf === 'number') return '#,##0.00';
-  if (nf === 'currency') return '#,##0" ₫"';
+  if (nf === 'number' || nf === 'comma') return '#,##0.00';
+  if (nf === 'currency' || nf === 'accounting') return '#,##0" ₫"';
   if (nf === 'percentage') return '0.00%';
-  if (nf === 'date') return 'yyyy-mm-dd';
+  if (nf === 'scientific') return '0.00E+00';
+  if (nf === 'short_date' || nf === 'date') return 'yyyy-mm-dd';
+  if (nf === 'long_date') return 'mmmm d, yyyy';
+  if (nf === 'time') return 'hh:mm:ss';
+  if (nf === 'fraction') return '# ?/?';
   if (nf === 'text') return '@';
   return typeof nf === 'string' && nf.length > 0 ? nf : null;
 }

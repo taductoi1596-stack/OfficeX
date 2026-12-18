@@ -122,7 +122,22 @@ reg({ id: 'WORD.HOME.FONT.FAMILY', label: 'Font Family', group: 'Font', handler:
 reg({ id: 'WORD.HOME.FONT.SIZE',   label: 'Font Size',   group: 'Font', handler: (a, p) => a.getLegacy()!.setFontSize(Number(p)) });
 reg({ id: 'WORD.HOME.FONTCOLOR',   label: 'Font Color',  group: 'Font', handler: (a, p) => a.getLegacy()!.setFontColor(p as string ?? '#FF0000') });
 reg({ id: 'WORD.HOME.HIGHLIGHT',   label: 'Highlight',   group: 'Font', handler: (a, p) => a.getLegacy()!.setHighlight(p as string ?? '#FFFF00') });
-reg({ id: 'WORD.HOME.CHANGECASE',  label: 'Change Case', group: 'Font', handler: a => {} /* TODO */ });
+reg({
+  id: 'WORD.HOME.CHANGECASE', label: 'Change Case', group: 'Font',
+  handler: (a, mode?: any) => {
+    const leg = a.getLegacy?.();
+    const selected = leg?.getSelectedText?.() || '';
+    if (!selected) return;
+    let next = selected;
+    if (mode === 'upper') next = selected.toUpperCase();
+    else if (mode === 'lower') next = selected.toLowerCase();
+    else if (mode === 'title') next = selected.replace(/\b\w/g, (c: string) => c.toUpperCase());
+    else if (selected === selected.toUpperCase()) next = selected.toLowerCase();
+    else if (selected === selected.toLowerCase()) next = selected.replace(/\b\w/g, (c: string) => c.toUpperCase());
+    else next = selected.toUpperCase();
+    leg?.insertTextAtSelection?.(next);
+  }
+});
 reg({ id: 'WORD.HOME.DOUBLE_UNDERLINE', label: 'Double Underline', shortcut: 'Ctrl+Shift+D', group: 'Font', handler: a => a.getLegacy()!.toggleDoubleUnderline(), isActive: s => s.doubleUnderline });
 reg({ id: 'WORD.HOME.DOUBLE_STRIKETHROUGH', label: 'Double Strikethrough', group: 'Font', handler: a => a.getLegacy()!.toggleDoubleStrike(), isActive: s => s.doubleStrike });
 reg({ id: 'WORD.HOME.SMALL_CAPS', label: 'Small Caps', shortcut: 'Ctrl+Shift+K', group: 'Font', handler: a => a.getLegacy()!.toggleSmallCaps(), isActive: s => s.smallCaps });

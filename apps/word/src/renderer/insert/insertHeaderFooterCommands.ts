@@ -30,10 +30,7 @@ export class InsertHeaderFooterCommandRegistry {
       cmd('WORD.INSERT.HEADER', 'Header', () => InsertHeaderFooterEngine.Header()),
       cmd('WORD.INSERT.FOOTER', 'Footer', () => InsertHeaderFooterEngine.Footer()),
       cmd('WORD.INSERT.PAGE_NUMBER', 'Page Number', () => InsertHeaderFooterEngine.PageNumber()),
-      cmd('WORD.INSERT.DATE', 'Date & Time', () => {}),
-      cmd('WORD.INSERT.QUICKPART', 'Quick Parts', () => {}),
       cmd('WORD.INSERT.FIELD', 'Field', () => InsertHeaderFooterEngine.Field()),
-      cmd('WORD.INSERT.DOCINFO', 'Document Info', () => {}),
 
       // HEADER
       cmd('WORD.INSERT.HEADER.DIALOG', 'Insert Header Dialog', () => InsertHeaderFooterEngine.Header('dialog')),

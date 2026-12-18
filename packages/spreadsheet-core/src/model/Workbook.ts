@@ -73,10 +73,16 @@ function colNumToLetters(col: number): string {
 }
 
 function shiftFormulaRefs(formula: string, axis: 'row' | 'col', atIdx: number, delta: number): string {
-  return formula.replace(/\b(\$?)([A-Z]+)(\$?)([0-9]+)\b/g, (_m, colPin, colStr, rowPin, rowStr) => {
-    let col = colLettersToNum(colStr.toUpperCase());
+  // Preserve quoted string literals and external sheet-qualified references untouched
+  const tokenRegex = /("[^"]*")|((?:'[^']+'|[A-Za-z0-9_]+)!\$?[A-Z]+\$?[0-9]+(?::\$?[A-Z]+\$?[0-9]+)?)|((?<![A-Z0-9_])(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(]))/gi;
+  return formula.replace(tokenRegex, (full, strLit, extRef, _refMatch, colPin, colStr, rowPin, rowStr) => {
+    if (strLit || extRef) return full;
+    let col = colLettersToNum(String(colStr).toUpperCase());
     let row = parseInt(rowStr, 10);
-    if (axis === 'row' && ((delta > 0 && row >= atIdx) || (delta < 0 && row > atIdx))) {
+    if (delta < 0 && ((axis === 'row' && row === atIdx) || (axis === 'col' && col === atIdx))) {
+      return '#REF!';
+    }
+    if (axis === 'row' && ((delta > 0 && row >= atRowVal(atIdx)) || (delta < 0 && row > atIdx))) {
       row = Math.max(1, row + delta);
     } else if (axis === 'col' && ((delta > 0 && col >= atIdx) || (delta < 0 && col > atIdx))) {
       col = Math.max(1, col + delta);
@@ -84,6 +90,7 @@ function shiftFormulaRefs(formula: string, axis: 'row' | 'col', atIdx: number, d
     return `${colPin}${colNumToLetters(col)}${rowPin}${row}`;
   });
 }
+function atRowVal(n: number) { return n; }
 
 export class Worksheet {
   public id: string;
@@ -133,6 +140,13 @@ export class Worksheet {
     const nextHidden = new Set<number>();
     this.hiddenRows.forEach(r => nextHidden.add(r >= atRow ? r + 1 : r));
     this.hiddenRows = nextHidden;
+    this.tables = this.tables.map(t => ({
+      ...t,
+      range: {
+        start: { row: t.range.start.row >= atRow ? t.range.start.row + 1 : t.range.start.row, col: t.range.start.col },
+        end: { row: t.range.end.row >= atRow ? t.range.end.row + 1 : t.range.end.row, col: t.range.end.col },
+      },
+    }));
   }
 
   /** Shift all rows > atRow up by 1 (delete row atRow) */
@@ -159,6 +173,15 @@ export class Worksheet {
     const nextHidden = new Set<number>();
     this.hiddenRows.forEach(r => { if (r !== atRow) nextHidden.add(r > atRow ? r - 1 : r); });
     this.hiddenRows = nextHidden;
+    this.tables = this.tables
+      .filter(t => !(t.range.start.row === atRow && t.range.end.row === atRow))
+      .map(t => ({
+        ...t,
+        range: {
+          start: { row: t.range.start.row > atRow ? t.range.start.row - 1 : t.range.start.row, col: t.range.start.col },
+          end: { row: t.range.end.row > atRow ? t.range.end.row - 1 : (t.range.end.row === atRow ? atRow - 1 : t.range.end.row), col: t.range.end.col },
+        },
+      }));
   }
 
   /** Shift all cols >= atCol right by 1 (insert empty column before atCol) */
@@ -178,6 +201,13 @@ export class Worksheet {
     this.mergedCells = this.mergedCells.map(m => ({
       start: { row: m.start.row, col: m.start.col >= atCol ? m.start.col + 1 : m.start.col },
       end: { row: m.end.row, col: m.end.col >= atCol ? m.end.col + 1 : m.end.col },
+    }));
+    this.tables = this.tables.map(t => ({
+      ...t,
+      range: {
+        start: { row: t.range.start.row, col: t.range.start.col >= atCol ? t.range.start.col + 1 : t.range.start.col },
+        end: { row: t.range.end.row, col: t.range.end.col >= atCol ? t.range.end.col + 1 : t.range.end.col },
+      },
     }));
   }
 
@@ -201,6 +231,15 @@ export class Worksheet {
       .map(m => ({
         start: { row: m.start.row, col: m.start.col > atCol ? m.start.col - 1 : m.start.col },
         end: { row: m.end.row, col: m.end.col > atCol ? m.end.col - 1 : (m.end.col === atCol ? atCol - 1 : m.end.col) },
+      }));
+    this.tables = this.tables
+      .filter(t => !(t.range.start.col === atCol && t.range.end.col === atCol))
+      .map(t => ({
+        ...t,
+        range: {
+          start: { row: t.range.start.row, col: t.range.start.col > atCol ? t.range.start.col - 1 : t.range.start.col },
+          end: { row: t.range.end.row, col: t.range.end.col > atCol ? t.range.end.col - 1 : (t.range.end.col === atCol ? atCol - 1 : t.range.end.col) },
+        },
       }));
   }
 

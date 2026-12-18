@@ -37,11 +37,25 @@ function mapGeom(type: string): string {
   switch (type) {
     case 'circle':
     case 'ellipse': return 'ellipse';
-    case 'roundRect': return 'roundRect';
+    case 'roundRect':
+    case 'rounded-rect': return 'roundRect';
     case 'triangle': return 'triangle';
     case 'diamond': return 'diamond';
-    case 'star': return 'star5';
-    case 'arrow': return 'rightArrow';
+    case 'star':
+    case 'star5': return 'star5';
+    case 'star6': return 'star6';
+    case 'arrow':
+    case 'arrow-right': return 'rightArrow';
+    case 'arrow-left': return 'leftArrow';
+    case 'arrow-up': return 'upArrow';
+    case 'arrow-down': return 'downArrow';
+    case 'pentagon': return 'pentagon';
+    case 'hexagon': return 'hexagon';
+    case 'octagon': return 'octagon';
+    case 'heart': return 'heart';
+    case 'plus': return 'plus';
+    case 'cloud': return 'cloud';
+    case 'callout': return 'wedgeRectCallout';
     case 'line': return 'line';
     default: return 'rect';
   }
@@ -58,9 +72,24 @@ function serializeTextBody(shape: Shape): string {
     const b = (r.bold ?? fmt.bold) ? ' b="1"' : '';
     const i = (r.italic ?? fmt.italic) ? ' i="1"' : '';
     const u = (r.underline ?? fmt.underline) ? ' u="sng"' : '';
+    const st = (r.strikethrough ?? fmt.strikethrough) ? ' strike="sngStrike"' : '';
     const col = hex6(r.color || fmt.color) || '0F172A';
+    const hlHex = hex6(r.highlightColor || fmt.highlightColor);
+    const hlXml = hlHex ? `<a:highlight><a:srgbClr val="${hlHex}"/></a:highlight>` : '';
     const font = esc((r.fontFamily || fmt.fontFamily || 'Inter').split(',')[0].replace(/['"]/g, '').trim());
-    return `<a:rPr lang="en-US" sz="${sz}"${b}${i}${u}><a:solidFill><a:srgbClr val="${col}"/></a:solidFill><a:latin typeface="${font}"/></a:rPr>`;
+    return `<a:rPr lang="en-US" sz="${sz}"${b}${i}${u}${st}><a:solidFill><a:srgbClr val="${col}"/></a:solidFill>${hlXml}<a:latin typeface="${font}"/></a:rPr>`;
+  };
+
+  const makePPr = (algn: string, bulletPrefix?: string, firstLine?: string) => {
+    const listXml = bulletPrefix
+      ? (/\d+/.test(bulletPrefix) ? '<a:buAutoNum type="arabicPeriod"/>' : `<a:buChar char="${esc(bulletPrefix.trim()[0] || '•')}"/>`)
+      : fmt.bullet && firstLine && /^[•○■➢✔\-\*]\s/.test(firstLine)
+      ? `<a:buChar char="${esc(firstLine[0])}"/>`
+      : fmt.numbering && firstLine && /^\d+[\.\)]\s/.test(firstLine)
+      ? '<a:buAutoNum type="arabicPeriod"/>'
+      : '';
+    const spcPct = fmt.lineHeight ? `<a:lnSpc><a:spcPct val="${Math.round(fmt.lineHeight * 100000)}"/></a:lnSpc>` : '';
+    return `<a:pPr algn="${algn}">${spcPct}${listXml}</a:pPr>`;
   };
 
   if (runs) {
@@ -76,9 +105,10 @@ function serializeTextBody(shape: Shape): string {
     if (cur.length > 0) paras.push(cur);
 
     const pXml = paras.map(pRuns => {
-      const algn = pRuns[0]?.align === 'center' ? 'ctr' : pRuns[0]?.align === 'right' ? 'r' : pRuns[0]?.align === 'justify' ? 'just' : 'l';
+      const algn = pRuns[0]?.align === 'center' ? 'ctr' : pRuns[0]?.align === 'right' ? 'r' : pRuns[0]?.align === 'justify' ? 'just' : (fmt.textAlign === 'center' ? 'ctr' : fmt.textAlign === 'right' ? 'r' : fmt.textAlign === 'justify' ? 'just' : 'l');
+      const bp = pRuns[0]?.bulletPrefix;
       const rXml = pRuns.map(r => `<a:r>${makeRPr(r)}<a:t>${esc(r.text || '')}</a:t></a:r>`).join('');
-      return `<a:p><a:pPr algn="${algn}"/>${rXml}</a:p>`;
+      return `<a:p>${makePPr(algn, bp)}${rXml}</a:p>`;
     }).join('');
     return `<p:txBody>${bodyPr}<a:lstStyle/>${pXml || '<a:p/>'}</p:txBody>`;
   }
@@ -86,7 +116,7 @@ function serializeTextBody(shape: Shape): string {
   const lines = String(shape.content || '').split('\n');
   const algn = fmt.textAlign === 'center' ? 'ctr' : fmt.textAlign === 'right' ? 'r' : fmt.textAlign === 'justify' ? 'just' : 'l';
   const pXml = lines.map(line =>
-    `<a:p><a:pPr algn="${algn}"/><a:r>${makeRPr({})}<a:t>${esc(line)}</a:t></a:r></a:p>`
+    `<a:p>${makePPr(algn, undefined, line)}<a:r>${makeRPr({})}<a:t>${esc(line.replace(/^[•○■➢✔\-\*]\s+/, '').replace(/^\d+[\.\)]\s+/, ''))}</a:t></a:r></a:p>`
   ).join('');
   return `<p:txBody>${bodyPr}<a:lstStyle/>${pXml}</p:txBody>`;
 }
@@ -109,13 +139,18 @@ export class PptxExporter {
       let spId = 2;
       const shapesXml: string[] = [];
 
-      for (const shape of slide.shapes) {
+      const orderedShapes = [...slide.shapes].sort((a, b) => (a.format?.zIndex || 0) - (b.format?.zIndex || 0));
+      for (const shape of orderedShapes) {
         const id = spId++;
         const x = pxToEmu(shape.x);
         const y = pxToEmu(shape.y);
         const cx = Math.max(9525, pxToEmu(shape.width));
         const cy = Math.max(9525, pxToEmu(shape.height));
-        const xfrm = `<a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`;
+        const fmt = shape.format || {};
+        const rotAttr = fmt.rotation ? ` rot="${Math.round(fmt.rotation * 60000)}"` : '';
+        const flipHAttr = fmt.flipH ? ' flipH="1"' : '';
+        const flipVAttr = fmt.flipV ? ' flipV="1"' : '';
+        const xfrm = `<a:xfrm${rotAttr}${flipHAttr}${flipVAttr}><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`;
 
         if (shape.type === 'image' && shape.imageUrl) {
           const decoded = decodeImage(shape.imageUrl);
@@ -133,18 +168,32 @@ export class PptxExporter {
           const rows: any[][] = Array.isArray(shape.tableData)
             ? shape.tableData
             : ((shape.tableData as any).rows || []);
-          const cellStyles = (shape.tableData as any).cellStyles || {};
+          const legacyCellStyles = (shape.tableData as any).cellStyles || {};
+          const richStyles = fmt.tableCellStyles;
+          const colWidthsPct = fmt.tableColWidths;
           const numCols = Math.max(1, rows[0]?.length || 1);
           const colW = Math.round(cx / numCols);
           const rowH = Math.round(cy / Math.max(1, rows.length));
-          const gridCols = Array.from({ length: numCols }).map(() => `<a:gridCol w="${colW}"/>`).join('');
+          const gridCols = Array.from({ length: numCols }).map((_, ci) => {
+            const w = Array.isArray(colWidthsPct) && colWidthsPct[ci] ? Math.round((cx * colWidthsPct[ci]) / 100) : colW;
+            return `<a:gridCol w="${w}"/>`;
+          }).join('');
           const trs = rows.map((row: any[], rIdx: number) => {
             const tcs = row.map((cell: any, cIdx: number) => {
               const txt = typeof cell === 'object' ? String(cell?.text ?? '') : String(cell ?? '');
-              const st = cellStyles[`${rIdx},${cIdx}`];
-              const fill = hex6(st?.fillColor);
+              const rSt = richStyles?.[rIdx]?.[cIdx];
+              const lSt = legacyCellStyles[`${rIdx},${cIdx}`];
+              const fill = hex6(rSt?.fill || lSt?.fillColor || fmt.fillColor);
+              const colorHex = hex6(rSt?.color || lSt?.color || fmt.color) || '0F172A';
+              const sz = Math.round((rSt?.fontSize || 12) * 100);
+              const b = rSt?.bold ? ' b="1"' : '';
+              const it = rSt?.italic ? ' i="1"' : '';
+              const algn = rSt?.align === 'center' ? 'ctr' : rSt?.align === 'right' ? 'r' : 'l';
               const fillXml = fill ? `<a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>` : '';
-              return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1400"/><a:t>${esc(txt)}</a:t></a:r></a:p></a:txBody><a:tcPr>${fillXml}</a:tcPr></a:tc>`;
+              const gridSpan = rSt?.colSpan && rSt.colSpan > 1 ? ` gridSpan="${rSt.colSpan}"` : '';
+              const rowSpan = rSt?.rowSpan && rSt.rowSpan > 1 ? ` rowSpan="${rSt.rowSpan}"` : '';
+              const covered = rSt?.covered ? ' hMerge="1"' : '';
+              return `<a:tc${gridSpan}${rowSpan}${covered}><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="${algn}"/><a:r><a:rPr lang="en-US" sz="${sz}"${b}${it}><a:solidFill><a:srgbClr val="${colorHex}"/></a:solidFill></a:rPr><a:t>${esc(txt)}</a:t></a:r></a:p></a:txBody><a:tcPr>${fillXml}</a:tcPr></a:tc>`;
             }).join('');
             return `<a:tr h="${rowH}">${tcs}</a:tr>`;
           }).join('');
@@ -152,10 +201,16 @@ export class PptxExporter {
           continue;
         }
 
-        const fillHex = hex6(shape.format?.fillColor);
-        const fillXml = fillHex ? `<a:solidFill><a:srgbClr val="${fillHex}"/></a:solidFill>` : '<a:noFill/>';
-        const lnHex = hex6(shape.format?.borderColor);
-        const lnW = shape.format?.borderWidth ? pxToEmu(shape.format.borderWidth) : 12700;
+        const fillHex = hex6(fmt.fillColor);
+        let fillXml = fillHex ? `<a:solidFill><a:srgbClr val="${fillHex}"/></a:solidFill>` : '<a:noFill/>';
+        if (!fillHex && fmt.fillGradient) {
+          const gradCols = Array.from(fmt.fillGradient.matchAll(/#[0-9a-fA-F]{3,6}/g)).map(m => hex6(m[0])).filter(Boolean);
+          if (gradCols.length >= 2) {
+            fillXml = `<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="${gradCols[0]}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${gradCols[gradCols.length - 1]}"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="1"/></a:gradFill>`;
+          }
+        }
+        const lnHex = hex6(fmt.borderColor);
+        const lnW = fmt.borderWidth ? pxToEmu(fmt.borderWidth) : 12700;
         const lnXml = lnHex ? `<a:ln w="${lnW}"><a:solidFill><a:srgbClr val="${lnHex}"/></a:solidFill></a:ln>` : '<a:ln><a:noFill/></a:ln>';
         const geom = mapGeom(shape.type);
         const spPr = `<p:spPr>${xfrm}<a:prstGeom prst="${geom}"><a:avLst/></a:prstGeom>${fillXml}${lnXml}</p:spPr>`;
@@ -163,7 +218,13 @@ export class PptxExporter {
       }
 
       const bgHex = hex6(slide.background);
-      const bgXml = bgHex ? `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${bgHex}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>` : '';
+      let bgXml = bgHex ? `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${bgHex}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>` : '';
+      if (!bgHex && slide.background && slide.background.includes('gradient')) {
+        const bgCols = Array.from(slide.background.matchAll(/#[0-9a-fA-F]{3,6}/g)).map(m => hex6(m[0])).filter(Boolean);
+        if (bgCols.length >= 2) {
+          bgXml = `<p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="${bgCols[0]}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${bgCols[bgCols.length - 1]}"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="1"/></a:gradFill><a:effectLst/></p:bgPr></p:bg>`;
+        }
+      }
 
       zip.file(`ppt/slides/slide${sIdx + 1}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">

@@ -146,6 +146,7 @@ export class RuleEvaluator {
         return this.evaluateRangeRule(val, rule, ctx);
       case 'dataBar':
       case 'colorScale':
+      case 'iconSet':
         return this.evaluateAdvancedVisuals(val, rule, ctx);
       default:
         return false; 

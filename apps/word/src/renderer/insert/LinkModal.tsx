@@ -10,8 +10,15 @@ export function LinkModal({ onClose }: LinkModalProps) {
   const [linkUrl, setLinkUrl] = useState('');
 
   const handleInsert = () => {
-    // In a real app, this would dispatch to the engine to insert the link at the cursor
-    // CommandDispatcher.dispatch('WORD.INSERT.HYPERLINK', { text: displayText, url: linkUrl });
+    const url = linkUrl.trim();
+    const txt = (displayText || url).trim();
+    if (txt) {
+      CommandDispatcher.dispatch('WORD.INSERT.HYPERLINK', { text: txt, url: url || txt });
+      import('../editorApi').then(({ EditorAPI }) => {
+        const leg = EditorAPI.getLegacy();
+        leg?.insertTextAtSelection?.(url ? `${txt} (${url})` : txt);
+      });
+    }
     onClose();
   };
 

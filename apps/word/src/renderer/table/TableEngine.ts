@@ -272,14 +272,22 @@ export const TableEngine = {
   },
 
   setTableShading(doc: DocModel, caret: Caret, sel: any, color: string): { doc: DocModel; caret: Caret } | null {
-    // Basic implementation: if sel is single cell (caret), apply to cell.
-    // Full implementation requires mapping selection to cells. For now, apply to current cell.
     const para = doc.paras[caret.paraIdx];
     if (!para || !para.fmt?.tableId) return null;
     const { tableId, tableCellId } = para.fmt;
-    
+    const targetCellIds = new Set<string>();
+    if (tableCellId) targetCellIds.add(tableCellId);
+    if (sel) {
+      const startP = Math.min(sel.anchor?.paraIdx ?? caret.paraIdx, sel.focus?.paraIdx ?? caret.paraIdx);
+      const endP = Math.max(sel.anchor?.paraIdx ?? caret.paraIdx, sel.focus?.paraIdx ?? caret.paraIdx);
+      for (let i = Math.max(0, startP); i <= Math.min(doc.paras.length - 1, endP); i++) {
+        const pf = doc.paras[i]?.fmt;
+        if (pf?.tableId === tableId && pf.tableCellId) targetCellIds.add(pf.tableCellId);
+      }
+    }
+
     const resultParas = doc.paras.map(p => {
-      if (p.fmt?.tableId === tableId && p.fmt?.tableCellId === tableCellId) {
+      if (p.fmt?.tableId === tableId && p.fmt?.tableCellId && targetCellIds.has(p.fmt.tableCellId)) {
         return { ...p, fmt: { ...p.fmt, shading: color } };
       }
       return p;
@@ -292,13 +300,21 @@ export const TableEngine = {
     const para = doc.paras[caret.paraIdx];
     if (!para || !para.fmt?.tableId) return null;
     const { tableId, tableCellId } = para.fmt;
-    
+    const targetCellIds = new Set<string>();
+    if (tableCellId) targetCellIds.add(tableCellId);
+    if (sel) {
+      const startP = Math.min(sel.anchor?.paraIdx ?? caret.paraIdx, sel.focus?.paraIdx ?? caret.paraIdx);
+      const endP = Math.max(sel.anchor?.paraIdx ?? caret.paraIdx, sel.focus?.paraIdx ?? caret.paraIdx);
+      for (let i = Math.max(0, startP); i <= Math.min(doc.paras.length - 1, endP); i++) {
+        const pf = doc.paras[i]?.fmt;
+        if (pf?.tableId === tableId && pf.tableCellId) targetCellIds.add(pf.tableCellId);
+      }
+    }
     const borderDef = type === 'none' ? undefined : { width, style: style as any, color };
-    
+
     const resultParas = doc.paras.map(p => {
-      if (p.fmt?.tableId === tableId && p.fmt?.tableCellId === tableCellId) {
+      if (p.fmt?.tableId === tableId && p.fmt?.tableCellId && targetCellIds.has(p.fmt.tableCellId)) {
         let borders: any = { ...(p.fmt.borders || {}) };
-        
         if (type === 'all') borders = { top: borderDef, bottom: borderDef, left: borderDef, right: borderDef };
         else if (type === 'none') borders = { top: undefined, bottom: undefined, left: undefined, right: undefined };
         else if (type === 'outside') borders = { top: borderDef, bottom: borderDef, left: borderDef, right: borderDef };
@@ -307,10 +323,8 @@ export const TableEngine = {
         else if (type === 'left') borders.left = borders.left ? undefined : borderDef;
         else if (type === 'right') borders.right = borders.right ? undefined : borderDef;
         else if (type === 'inside' || type === 'inside_h' || type === 'inside_v') {
-          // For a single cell, inside borders don't technically exist, but we can treat it as 'all' or ignore.
           borders = { ...borders, top: borderDef, bottom: borderDef, left: borderDef, right: borderDef };
         }
-        
         return { ...p, fmt: { ...p.fmt, borders } };
       }
       return p;

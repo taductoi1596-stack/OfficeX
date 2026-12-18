@@ -165,6 +165,10 @@ const ribbonTabs = [
   { id: 'home', label: 'Home' },
   { id: 'insert', label: 'Insert' },
   { id: 'layout', label: 'Layout' },
+  { id: 'design', label: 'Design' },
+  { id: 'references', label: 'References' },
+  { id: 'review', label: 'Review' },
+  { id: 'view', label: 'View' },
   { id: 'ai', label: 'AI' },
 ];
 
@@ -405,6 +409,12 @@ function WordEditor() {
     const unsubPara = CommandDispatcher.subscribe('WORD.PARAGRAPH.DIALOG', () => {
       setShowParaDialog(true);
     });
+    const unsubHomePara = CommandDispatcher.subscribe('WORD.HOME.PARAGRAPH.DIALOG', () => {
+      setShowParaDialog(true);
+    });
+    const unsubHomeFont = CommandDispatcher.subscribe('WORD.HOME.FONT.DIALOG', () => {
+      setShowParaDialog(true);
+    });
     const unsubStylePane = CommandDispatcher.subscribe('WORD.STYLEPANE.TOGGLE', () => {
       setShowStylePane(prev => !prev);
     });
@@ -433,6 +443,8 @@ function WordEditor() {
     });
     return () => {
       unsubPara();
+      unsubHomePara();
+      unsubHomeFont();
       unsubStylePane();
       unsubInspector();
       unsubManager();

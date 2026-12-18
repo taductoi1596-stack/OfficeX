@@ -56,7 +56,7 @@ export function ImageToolbar({ onAction }: {
 }
 
 function ImageToken({
-  src, w, h, transform, isSelected, tokX, lineHeight, onSelect, onAction
+  src, w, h, transform, isSelected, tokX, lineHeight, onSelect, onAction, onResize
 }: {
   src: string;
   w: number;
@@ -67,7 +67,32 @@ function ImageToken({
   lineHeight: number;
   onSelect: (e: React.MouseEvent) => void;
   onAction?: (action: 'rotateLeft' | 'rotateRight' | 'flipH' | 'flipV' | 'delete') => void;
+  onResize?: (newW: number, newH: number) => void;
 }) {
+  const startResize = (corner: 'nw' | 'ne' | 'sw' | 'se', e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = w;
+    const startH = h;
+    const aspect = startW / Math.max(1, startH);
+    const onMove = (me: MouseEvent) => {
+      const dx = (me.clientX - startX) * (corner.includes('w') ? -1 : 1);
+      const dy = (me.clientY - startY) * (corner.includes('n') ? -1 : 1);
+      const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy * aspect;
+      const nextW = Math.max(24, Math.round(startW + delta));
+      const nextH = Math.max(24, Math.round(nextW / aspect));
+      onResize?.(nextW, nextH);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
   return (
     <span
       style={{
@@ -98,6 +123,26 @@ function ImageToken({
           pointerEvents: 'none',
         }}
       />
+      {isSelected && onResize && (['nw', 'ne', 'sw', 'se'] as const).map(c => (
+        <span
+          key={c}
+          onMouseDown={(e) => startResize(c, e)}
+          style={{
+            position: 'absolute',
+            width: 8,
+            height: 8,
+            background: '#2563eb',
+            border: '1px solid #fff',
+            borderRadius: 1,
+            cursor: (c === 'nw' || c === 'se') ? 'nwse-resize' : 'nesw-resize',
+            left: c.includes('w') ? -4 : undefined,
+            right: c.includes('e') ? -4 : undefined,
+            top: c.includes('n') ? -4 : undefined,
+            bottom: c.includes('s') ? -4 : undefined,
+            zIndex: 20,
+          }}
+        />
+      ))}
     </span>
   );
 }
@@ -121,6 +166,7 @@ export interface RenderPageProps {
   selectedImage?: { paraIdx: number; runIdx: number } | null;
   onImageClick?: (paraIdx: number, runIdx: number, e: React.MouseEvent) => void;
   onImageAction?: (action: 'rotateLeft' | 'rotateRight' | 'flipH' | 'flipV' | 'delete', paraIdx: number, runIdx: number) => void;
+  onImageResize?: (paraIdx: number, runIdx: number, newW: number, newH: number) => void;
   selectedSmartArtId?: string;
   selectedSmartArtNodeId?: string;
   onSmartArtClick?: (saId: string, nodeId?: string) => void;
@@ -129,7 +175,7 @@ export interface RenderPageProps {
 }
 
 function renderPageImpl(props: RenderPageProps): React.ReactNode {
-    const { page, pages, doc, layout, sel, sc, formatMarks, onMouseDown, onMouseMove, forceUpdate, vis, showMiniToolbar, setShowMiniToolbar, selectedImage, onImageClick, onImageAction, selectedSmartArtId, selectedSmartArtNodeId, onSmartArtClick, onSmartArtDoubleClick, isEditingHeaderFooter } = props;
+    const { page, pages, doc, layout, sel, sc, formatMarks, onMouseDown, onMouseMove, forceUpdate, vis, showMiniToolbar, setShowMiniToolbar, selectedImage, onImageClick, onImageAction, onImageResize, selectedSmartArtId, selectedSmartArtNodeId, onSmartArtClick, onSmartArtDoubleClick, isEditingHeaderFooter } = props;
     if (!page) return null;
     const pi = page.pageIdx;
     
@@ -875,6 +921,7 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                             lineHeight={line.height}
                             onSelect={(e?: React.MouseEvent) => { if (onImageClick && runIdx >= 0) onImageClick(line.paraIdx, runIdx, e as React.MouseEvent); }}
                             onAction={onImageAction ? (action) => onImageAction(action, line.paraIdx, runIdx) : undefined}
+                            onResize={onImageResize ? (nw, nh) => onImageResize(line.paraIdx, runIdx, nw, nh) : undefined}
                           />
                         );
                       }

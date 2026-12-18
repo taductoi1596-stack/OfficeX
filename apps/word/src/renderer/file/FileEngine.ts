@@ -955,8 +955,8 @@ class FileEngineImpl {
     const html = model ? DocxExporter.exportToHtml(model, this.currentFile?.name || 'Document') : `<pre>${this.getFullDocumentText()}</pre>`;
     const ipc = (window as any).ipc || (window as any).electronAPI;
     if (ipc?.invoke) {
-      const ok = await ipc.invoke('pdf:exportHtml', { path: targetPath, html }).catch(() => false);
-      if (ok) return true;
+      const res = await ipc.invoke('pdf:exportHtml', { outputPath: targetPath, html }).catch(() => null);
+      if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) return true;
     }
     return false;
   }

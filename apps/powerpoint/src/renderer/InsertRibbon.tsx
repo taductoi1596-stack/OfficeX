@@ -184,8 +184,15 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
   const handleVideoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const videoUrl = URL.createObjectURL(file);
-      onInsertVideo(videoUrl);
+      if (file.size <= 25 * 1024 * 1024) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          onInsertVideo(typeof reader.result === 'string' ? reader.result : URL.createObjectURL(file));
+        };
+        reader.readAsDataURL(file);
+      } else {
+        onInsertVideo(URL.createObjectURL(file));
+      }
       setShowVideoMenu(false);
     }
   };
@@ -193,8 +200,15 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
   const handleAudioFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const audioUrl = URL.createObjectURL(file);
-      onInsertAudio(audioUrl, file.name);
+      if (file.size <= 25 * 1024 * 1024) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          onInsertAudio(typeof reader.result === 'string' ? reader.result : URL.createObjectURL(file), file.name);
+        };
+        reader.readAsDataURL(file);
+      } else {
+        onInsertAudio(URL.createObjectURL(file), file.name);
+      }
       setShowAudioMenu(false);
     }
   };
@@ -215,8 +229,11 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
 
       mediaRecorder.onstop = () => {
         const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
-        const url = URL.createObjectURL(audioBlob);
-        setRecordedBlobUrl(url);
+        const reader = new FileReader();
+        reader.onload = () => {
+          setRecordedBlobUrl(typeof reader.result === 'string' ? reader.result : URL.createObjectURL(audioBlob));
+        };
+        reader.readAsDataURL(audioBlob);
         stream.getTracks().forEach(track => track.stop());
       };
 
@@ -553,19 +570,29 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
                   />
                 </div>
                 <div className="flex-1 overflow-y-auto p-3 max-h-[400px] flex flex-col gap-3">
-                  {ALL_SHAPE_SECTIONS.map(sec => (
-                    <div key={sec.title} className="flex flex-col gap-1">
-                      <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">
-                        {sec.title}
-                      </div>
-                      <div className="grid grid-cols-7 gap-1">
-                        {sec.items.map(item => (
-                          <button
-                            key={item.type}
-                            className="h-10 w-12 flex items-center justify-center rounded hover:bg-orange-100 dark:hover:bg-orange-950/70 border border-transparent hover:border-orange-500 transition-all hover:scale-105"
-                            onClick={() => {
-                              onInsertShape(item.type);
-                              setShowShapeMenu(false);
+                  {ALL_SHAPE_SECTIONS.map(sec => {
+                    const q = shapeSearch.trim().toLowerCase();
+                    const items = q
+                      ? sec.items.filter(it =>
+                          (it.label || '').toLowerCase().includes(q) ||
+                          (it.type || '').toLowerCase().includes(q) ||
+                          sec.title.toLowerCase().includes(q)
+                        )
+                      : sec.items;
+                    if (items.length === 0) return null;
+                    return (
+                      <div key={sec.title} className="flex flex-col gap-1">
+                        <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">
+                          {sec.title}
+                        </div>
+                        <div className="grid grid-cols-7 gap-1">
+                          {items.map(item => (
+                            <button
+                              key={item.type}
+                              className="h-10 w-12 flex items-center justify-center rounded hover:bg-orange-100 dark:hover:bg-orange-950/70 border border-transparent hover:border-orange-500 transition-all hover:scale-105"
+                              onClick={() => {
+                                onInsertShape(item.type);
+                                setShowShapeMenu(false);
                             }}
                             title={item.label}
                           >
@@ -574,7 +601,8 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
                         ))}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

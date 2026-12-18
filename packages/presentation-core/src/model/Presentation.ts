@@ -167,10 +167,25 @@ export class Shape {
   }
 
   public clone(): Shape {
-    const s = new Shape(this.type, this.x + 20, this.y + 20, this.width, this.height, this.content, { ...this.format }, this.imageUrl, this.tableData ? JSON.parse(JSON.stringify(this.tableData)) : undefined, this.chartData ? JSON.parse(JSON.stringify(this.chartData)) : undefined);
+    const clonedFormat = JSON.parse(JSON.stringify(this.format || {}));
+    const s = new Shape(
+      this.type,
+      this.x + 20,
+      this.y + 20,
+      this.width,
+      this.height,
+      this.content,
+      clonedFormat,
+      this.imageUrl,
+      this.tableData ? JSON.parse(JSON.stringify(this.tableData)) : undefined,
+      this.chartData ? JSON.parse(JSON.stringify(this.chartData)) : undefined
+    );
     s.videoUrl = this.videoUrl;
     s.audioUrl = this.audioUrl;
     if (this.animation) s.animation = { ...this.animation };
+    if ((this as any).tableStylePreset) (s as any).tableStylePreset = JSON.parse(JSON.stringify((this as any).tableStylePreset));
+    if ((this as any).tableOptions) (s as any).tableOptions = { ...(this as any).tableOptions };
+    if ((this as any).cellPadding) (s as any).cellPadding = (this as any).cellPadding;
     return s;
   }
 }
@@ -505,6 +520,9 @@ export class Presentation {
               shape.videoUrl = shapeData.videoUrl;
               shape.audioUrl = shapeData.audioUrl;
               if (shapeData.animation) shape.animation = shapeData.animation;
+              if (shapeData.tableStylePreset) (shape as any).tableStylePreset = shapeData.tableStylePreset;
+              if (shapeData.tableOptions) (shape as any).tableOptions = shapeData.tableOptions;
+              if (shapeData.cellPadding) (shape as any).cellPadding = shapeData.cellPadding;
               return shape;
             });
           }

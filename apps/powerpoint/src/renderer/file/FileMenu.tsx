@@ -1472,13 +1472,15 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
     // Poll for the container because React updates might be async
     let attempts = 0;
     const interval = setInterval(() => {
-      const container = document.getElementById('PPT-print-container');
-      const box = container?.querySelector('.ox-page-box');
-      if (box && box.innerHTML) {
-        setPPTPreviewHtml(box.innerHTML);
-        clearInterval(interval);
+      const container = document.getElementById('ppt-print-container') || document.getElementById('PPT-print-container');
+      if (container) {
+        const boxes = Array.from(container.querySelectorAll('.ox-page-box'));
+        if (boxes.length > 0) {
+          setPPTPreviewHtml(boxes.map(b => b.outerHTML).join('<div style="height:16px"></div>'));
+          clearInterval(interval);
+        }
       }
-      if (attempts++ > 10) clearInterval(interval); // give up after 1s
+      if (attempts++ > 15) clearInterval(interval); // give up after 1.5s
     }, 100);
     
     return () => clearInterval(interval);
@@ -1601,11 +1603,11 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
 
     // Step 2: wait for React to re-render all pages into DOM
     setTimeout(() => {
-      const editorEl = document.getElementById('canvas-editor') || document.getElementById('pages-container') || document.body;
+      const editorEl = document.getElementById('ppt-print-container') || document.getElementById('canvas-editor') || document.getElementById('pages-container') || document.body;
       const pageBoxes = Array.from(editorEl.querySelectorAll('.ox-page-box'));
       const firstBox = pageBoxes[0] as HTMLElement | undefined;
-      const pageW = firstBox ? firstBox.offsetWidth : 816;
-      const pageH = firstBox ? firstBox.offsetHeight : 1056;
+      const pageW = firstBox ? firstBox.offsetWidth : 960;
+      const pageH = firstBox ? firstBox.offsetHeight : 540;
       doPrint(pageBoxes, pageW, pageH);
     }, 300); // 300ms enough for React to commit all page renders
   };

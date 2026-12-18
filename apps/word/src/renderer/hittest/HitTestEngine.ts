@@ -107,7 +107,10 @@ export class HitTestEngine {
     const printH = ps.height - ps.marginTop - ps.marginBottom;
 
     // Build a lookup of enriched lines from the page if available
-    const pageLines = pages?.[pageIdx]?.lines ?? [];
+    const targetPage = pages?.[pageIdx];
+    const pageSetup = targetPage?.section?.pageSetup || ps;
+    const effPrintH = pageSetup.height - pageSetup.marginTop - pageSetup.marginBottom;
+    const pageLines = targetPage?.lines ?? [];
 
     for (let pi = ns.startPara; pi <= ns.endPara; pi++) {
       const lp = layout.paras[pi];
@@ -121,15 +124,15 @@ export class HitTestEngine {
 
         let localY: number;
         if (enriched) {
-          localY = enriched.yVisual ?? (ps.marginTop + (enriched.y - pageIdx * printH));
+          localY = enriched.yVisual ?? (pageSetup.marginTop + (enriched.y - pageIdx * effPrintH));
         } else {
-          const lpi = Math.floor(rawLine.y / printH);
+          const lpi = Math.floor(rawLine.y / effPrintH);
           if (lpi !== pageIdx) continue;
-          localY = ps.marginTop + (rawLine.y - lpi * printH);
+          localY = pageSetup.marginTop + (rawLine.y - lpi * effPrintH);
         }
 
         const line = enriched ?? rawLine;
-        const xBase = ps.marginLeft + (line.xOffset || 0);
+        const xBase = pageSetup.marginLeft + (line.xOffset || 0);
 
         const from = pi === ns.startPara ? ns.startChar : line.charStart;
         const to = pi === ns.endPara ? ns.endChar : line.charEnd;

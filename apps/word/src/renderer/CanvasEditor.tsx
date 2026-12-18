@@ -28,7 +28,7 @@ import { PaginationEngine } from './pagination/PaginationEngine';
 import { PageBox } from './pagination/PaginationTypes';
 import { LayoutEngine } from './layout/LayoutEngine';
 import { SectionEngine } from './section/SectionEngine';
-import { DEF_FONT, DEF_SIZE } from './layout/Measurer';
+import { DEF_FONT, DEF_SIZE, Measurer } from './layout/Measurer';
 import { LayoutResult, LayoutLine, LayoutToken, LayoutPara } from './layout/LayoutTypes';
 import { RenderEngine } from './render/RenderEngine';
 import { DocModel, DocPara, DocRun, Caret, SelRange, RunFmt, ParaFmt, STYLES } from './document/DocumentTypes';
@@ -102,6 +102,7 @@ export function CanvasEditor() {
   const compBuf = useRef('');
   const dragging = useRef(false);
   const mouseAnchor = useRef<Caret | null>(null);
+  const preferredXRef = useRef<number | null>(null);
 
   const inputRef  = useRef<HTMLTextAreaElement>(null);
         const [formatPainterState, setFormatPainterState] = useState<{runFmt: RunFmt, paraFmt: ParaFmt} | null>(null);
@@ -374,12 +375,17 @@ export function CanvasEditor() {
       return;
     }
 
-    if (e.shiftKey && (caret.paraIdx !== newCaret.paraIdx || caret.charOffset !== newCaret.charOffset)) {
-      setSel({ anchor: caret, focus: newCaret });
+    if (e.shiftKey) {
+      const anchor = sel?.anchor ?? caret;
+      setSel({ anchor, focus: newCaret });
+      setCaret(newCaret);
+      mouseAnchor.current = anchor;
     } else {
-      setCaret(newCaret); setSel(null);
+      setCaret(newCaret);
+      setSel(null);
+      mouseAnchor.current = newCaret;
     }
-    mouseAnchor.current = newCaret;
+    preferredXRef.current = null;
     dragging.current = true;
     focus();
     e.preventDefault();
@@ -799,7 +805,99 @@ export function CanvasEditor() {
                     }
                   }
                 }
-                commit(cur.doc, cur.caret, null); // ← only ONE commit
+                commit(cur.doc, cur.caret, null);
+                return;
+              }
+
+              // ── Rich formatted HTML without images (MS Word / Web styling) ──
+              const parsedBlocks: Array<{ fmt: ParaFmt; runs: Array<{ text: string; fmt: RunFmt }> }> = [];
+              const collectStyledRuns = (node: Node, curFmt: RunFmt, outRuns: Array<{ text: string; fmt: RunFmt }>) => {
+                if (node.nodeType === Node.TEXT_NODE) {
+                  const t = (node.textContent || '').replace(/\r/g, '');
+                  if (t) outRuns.push({ text: t, fmt: curFmt });
+                  return;
+                }
+                if (node.nodeType !== Node.ELEMENT_NODE) return;
+                const el = node as HTMLElement;
+                const tag = el.tagName.toUpperCase();
+                if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'META' || tag === 'LINK') return;
+                if (tag === 'BR') { outRuns.push({ text: '\n', fmt: curFmt }); return; }
+                const st = el.style;
+                const nextFmt: RunFmt = { ...curFmt };
+                if (tag === 'B' || tag === 'STRONG' || st?.fontWeight === 'bold' || parseInt(st?.fontWeight || '0', 10) >= 600) nextFmt.bold = true;
+                if (tag === 'I' || tag === 'EM' || st?.fontStyle === 'italic') nextFmt.italic = true;
+                if (tag === 'U' || st?.textDecoration?.includes('underline')) nextFmt.underline = true;
+                if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL' || st?.textDecoration?.includes('line-through')) nextFmt.strike = true;
+                if (tag === 'SUP') nextFmt.superscript = true;
+                if (tag === 'SUB') nextFmt.subscript = true;
+                if (st?.color) nextFmt.color = st.color;
+                if (st?.backgroundColor && st.backgroundColor !== 'transparent' && st.backgroundColor !== 'rgba(0, 0, 0, 0)') nextFmt.highlight = st.backgroundColor;
+                if (st?.fontFamily) nextFmt.fontFamily = st.fontFamily.replace(/['"]/g, '').split(',')[0].trim();
+                if (st?.fontSize) {
+                  const num = parseFloat(st.fontSize);
+                  if (!isNaN(num) && num > 0) nextFmt.fontSize = st.fontSize.includes('px') ? Math.round(num * 0.75) : Math.round(num);
+                }
+                if (tag === 'A' && !nextFmt.color) { nextFmt.color = '#2563eb'; nextFmt.underline = true; }
+                el.childNodes.forEach(ch => collectStyledRuns(ch, nextFmt, outRuns));
+              };
+              const walkBlocks = (root: Node, listMode?: 'bullet' | 'number') => {
+                root.childNodes.forEach(node => {
+                  if (node.nodeType === Node.TEXT_NODE) {
+                    const t = (node.textContent || '').trim();
+                    if (t) parsedBlocks.push({ fmt: {}, runs: [{ text: t, fmt: {} }] });
+                    return;
+                  }
+                  if (node.nodeType !== Node.ELEMENT_NODE) return;
+                  const el = node as HTMLElement;
+                  const tag = el.tagName.toUpperCase();
+                  if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'META' || tag === 'LINK') return;
+                  if (tag === 'UL') { walkBlocks(el, 'bullet'); return; }
+                  if (tag === 'OL') { walkBlocks(el, 'number'); return; }
+                  if (['P', 'DIV', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE'].includes(tag)) {
+                    const hasBlockChildren = Array.from(el.children).some(ch => ['P', 'DIV', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4'].includes(ch.tagName.toUpperCase()));
+                    if (hasBlockChildren) { walkBlocks(el, listMode); return; }
+                    const baseFmt: RunFmt = {};
+                    if (tag === 'H1') { baseFmt.bold = true; baseFmt.fontSize = 20; }
+                    else if (tag === 'H2') { baseFmt.bold = true; baseFmt.fontSize = 16; }
+                    else if (tag === 'H3') { baseFmt.bold = true; baseFmt.fontSize = 13; }
+                    const runs: Array<{ text: string; fmt: RunFmt }> = [];
+                    collectStyledRuns(el, baseFmt, runs);
+                    const pFmt: ParaFmt = {};
+                    if (el.style?.textAlign && ['left', 'center', 'right', 'justify'].includes(el.style.textAlign)) pFmt.align = el.style.textAlign as any;
+                    if (tag === 'LI' || listMode) pFmt.listType = listMode || 'bullet';
+                    if (runs.length > 0) parsedBlocks.push({ fmt: pFmt, runs });
+                  } else {
+                    walkBlocks(el, listMode);
+                  }
+                });
+              };
+              walkBlocks(htmlDoc2.body);
+              if (parsedBlocks.length > 0) {
+                for (let bi = 0; bi < parsedBlocks.length; bi++) {
+                  const blk = parsedBlocks[bi];
+                  if (bi > 0) { const sp = splitPara(cur.doc, cur.caret); cur = { doc: sp.doc, caret: sp.caret }; }
+                  if (Object.keys(blk.fmt).length > 0) {
+                    cur = { doc: applyParaFmt(cur.doc, null, cur.caret, blk.fmt), caret: cur.caret };
+                  }
+                  for (const sr of blk.runs) {
+                    if (!sr.text) continue;
+                    const subLines = sr.text.split('\n');
+                    for (let si = 0; si < subLines.length; si++) {
+                      if (si > 0) { const sp = splitPara(cur.doc, cur.caret); cur = { doc: sp.doc, caret: sp.caret }; }
+                      if (subLines[si]) {
+                        const startC = cur.caret;
+                        const ins = insertText(cur.doc, startC, subLines[si]);
+                        cur = {
+                          doc: Object.keys(sr.fmt).length > 0
+                            ? applyRunFmt(ins.doc, { anchor: startC, focus: ins.caret }, ins.caret, sr.fmt)
+                            : ins.doc,
+                          caret: ins.caret,
+                        };
+                      }
+                    }
+                  }
+                }
+                commit(cur.doc, cur.caret, null);
                 return;
               }
             }
@@ -947,6 +1045,7 @@ export function CanvasEditor() {
       }
       case 'ArrowLeft': {
         e.preventDefault();
+        preferredXRef.current = null;
         let prevPi = caret.paraIdx - 1;
         while (prevPi >= 0 && doc.paras[prevPi]?.fmt?.isCovered) prevPi--;
         const newC = caret.charOffset > 0
@@ -954,12 +1053,18 @@ export function CanvasEditor() {
           : prevPi >= 0
             ? { paraIdx: prevPi, charOffset: paraLen(doc.paras[prevPi]) }
             : caret;
-        if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
-        else { setSel(null); setCaret(newC); }
+        if (shiftKey) {
+          setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
+          setCaret(newC);
+        } else {
+          setSel(null);
+          setCaret(newC);
+        }
         break;
       }
       case 'ArrowRight': {
         e.preventDefault();
+        preferredXRef.current = null;
         const len = paraLen(doc.paras[caret.paraIdx]);
         let nextPi = caret.paraIdx + 1;
         while (nextPi < doc.paras.length && doc.paras[nextPi]?.fmt?.isCovered) nextPi++;
@@ -968,56 +1073,149 @@ export function CanvasEditor() {
           : nextPi < doc.paras.length
             ? { paraIdx: nextPi, charOffset: 0 }
             : caret;
-        if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
-        else { setSel(null); setCaret(newC); }
+        if (shiftKey) {
+          setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
+          setCaret(newC);
+        } else {
+          setSel(null);
+          setCaret(newC);
+        }
         break;
       }
       case 'ArrowUp': {
         e.preventDefault();
         const lp = layout.paras[caret.paraIdx];
         const cl = lp?.lines.find(l => caret.charOffset >= l.charStart && caret.charOffset <= l.charEnd);
+        const meas = Measurer.get();
+        const getLineCaretX = (line: LayoutLine, off: number) => {
+          let x = line.bounds?.left ?? 0;
+          for (const tok of line.tokens) {
+            if (off <= tok.charStart) break;
+            if (off <= tok.charEnd) return tok.x + meas.measure(tok.text.slice(0, off - tok.charStart), tok.fmt);
+            x = tok.x + tok.width;
+          }
+          return x;
+        };
+        const findOffsetAtX = (line: LayoutLine | undefined, targetX: number, fallback: number) => {
+          if (!line) return fallback;
+          if (line.tokens.length === 0) return line.charStart;
+          let bestOff = line.charStart;
+          let bestDist = Infinity;
+          for (const tok of line.tokens) {
+            for (let o = tok.charStart; o <= tok.charEnd; o++) {
+              const tx = tok.x + meas.measure(tok.text.slice(0, o - tok.charStart), tok.fmt);
+              const d = Math.abs(tx - targetX);
+              if (d < bestDist) { bestDist = d; bestOff = o; }
+            }
+          }
+          return bestOff;
+        };
+        if (preferredXRef.current === null && cl) {
+          preferredXRef.current = getLineCaretX(cl, caret.charOffset);
+        }
+        const targetX = preferredXRef.current ?? 0;
         let prevUp = caret.paraIdx - 1;
         while (prevUp >= 0 && doc.paras[prevUp]?.fmt?.isCovered) prevUp--;
-        const newC = cl && cl.lineIdx > 0
-          ? { paraIdx: caret.paraIdx, charOffset: lp.lines[cl.lineIdx - 1].charStart }
+        const targetUpLine = cl && cl.lineIdx > 0
+          ? lp.lines[cl.lineIdx - 1]
           : prevUp >= 0
-            ? { paraIdx: prevUp, charOffset: layout.paras[prevUp]?.lines.slice(-1)[0]?.charEnd ?? 0 }
+            ? layout.paras[prevUp]?.lines.slice(-1)[0]
+            : undefined;
+        const newC = cl && cl.lineIdx > 0
+          ? { paraIdx: caret.paraIdx, charOffset: findOffsetAtX(targetUpLine, targetX, lp.lines[cl.lineIdx - 1].charStart) }
+          : prevUp >= 0
+            ? { paraIdx: prevUp, charOffset: findOffsetAtX(targetUpLine, targetX, targetUpLine?.charEnd ?? 0) }
             : caret;
-        if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
-        else { setSel(null); setCaret(newC); }
+        if (shiftKey) {
+          setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
+          setCaret(newC);
+        } else {
+          setSel(null);
+          setCaret(newC);
+        }
         break;
       }
       case 'ArrowDown': {
         e.preventDefault();
         const lp2 = layout.paras[caret.paraIdx];
         const cl2 = lp2?.lines.find(l => caret.charOffset >= l.charStart && caret.charOffset <= l.charEnd);
+        const meas2 = Measurer.get();
+        const getLineCaretX2 = (line: LayoutLine, off: number) => {
+          let x = line.bounds?.left ?? 0;
+          for (const tok of line.tokens) {
+            if (off <= tok.charStart) break;
+            if (off <= tok.charEnd) return tok.x + meas2.measure(tok.text.slice(0, off - tok.charStart), tok.fmt);
+            x = tok.x + tok.width;
+          }
+          return x;
+        };
+        const findOffsetAtX2 = (line: LayoutLine | undefined, targetX: number, fallback: number) => {
+          if (!line) return fallback;
+          if (line.tokens.length === 0) return line.charStart;
+          let bestOff = line.charStart;
+          let bestDist = Infinity;
+          for (const tok of line.tokens) {
+            for (let o = tok.charStart; o <= tok.charEnd; o++) {
+              const tx = tok.x + meas2.measure(tok.text.slice(0, o - tok.charStart), tok.fmt);
+              const d = Math.abs(tx - targetX);
+              if (d < bestDist) { bestDist = d; bestOff = o; }
+            }
+          }
+          return bestOff;
+        };
+        if (preferredXRef.current === null && cl2) {
+          preferredXRef.current = getLineCaretX2(cl2, caret.charOffset);
+        }
+        const targetX2 = preferredXRef.current ?? 0;
         let nextDn = caret.paraIdx + 1;
         while (nextDn < doc.paras.length && doc.paras[nextDn]?.fmt?.isCovered) nextDn++;
-        const newC = cl2 && cl2.lineIdx < lp2.lines.length - 1
-          ? { paraIdx: caret.paraIdx, charOffset: lp2.lines[cl2.lineIdx + 1].charEnd }
+        const targetDnLine = cl2 && cl2.lineIdx < lp2.lines.length - 1
+          ? lp2.lines[cl2.lineIdx + 1]
           : nextDn < doc.paras.length
-            ? { paraIdx: nextDn, charOffset: 0 }
+            ? layout.paras[nextDn]?.lines[0]
+            : undefined;
+        const newC = cl2 && cl2.lineIdx < lp2.lines.length - 1
+          ? { paraIdx: caret.paraIdx, charOffset: findOffsetAtX2(targetDnLine, targetX2, lp2.lines[cl2.lineIdx + 1].charEnd) }
+          : nextDn < doc.paras.length
+            ? { paraIdx: nextDn, charOffset: findOffsetAtX2(targetDnLine, targetX2, 0) }
             : caret;
-        if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
-        else { setSel(null); setCaret(newC); }
+        if (shiftKey) {
+          setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
+          setCaret(newC);
+        } else {
+          setSel(null);
+          setCaret(newC);
+        }
         break;
       }
       case 'Home': {
         e.preventDefault();
+        preferredXRef.current = null;
         const lp3 = layout.paras[caret.paraIdx];
         const cl3 = lp3?.lines.find(l => caret.charOffset >= l.charStart && caret.charOffset <= l.charEnd);
         const newC = { paraIdx: caret.paraIdx, charOffset: cl3?.charStart ?? 0 };
-        if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
-        else { setSel(null); setCaret(newC); }
+        if (shiftKey) {
+          setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
+          setCaret(newC);
+        } else {
+          setSel(null);
+          setCaret(newC);
+        }
         break;
       }
       case 'End': {
         e.preventDefault();
+        preferredXRef.current = null;
         const lp4 = layout.paras[caret.paraIdx];
         const cl4 = lp4?.lines.find(l => caret.charOffset >= l.charStart && caret.charOffset <= l.charEnd);
         const newC = { paraIdx: caret.paraIdx, charOffset: cl4?.charEnd ?? paraLen(doc.paras[caret.paraIdx]) };
-        if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
-        else { setSel(null); setCaret(newC); }
+        if (shiftKey) {
+          setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
+          setCaret(newC);
+        } else {
+          setSel(null);
+          setCaret(newC);
+        }
         break;
       }
     }
@@ -1307,15 +1505,24 @@ export function CanvasEditor() {
         const base = hasSel ? (() => { const r = deleteSelection(doc, sel!); return { doc: r.doc, caret: r.caret }; })() : { doc, caret };
         
         if (item.type === 'internal') {
-          let text = '';
-          for (const p of item.paras) text += p.runs.map((r: any) => r.text).join('') + '\n';
-          text = text.trimEnd();
-          
-          const lines = text.split('\n');
           let cur = base;
-          for (let li = 0; li < lines.length; li++) {
-            if (li > 0) { const sp = splitPara(cur.doc, cur.caret); cur = { doc: sp.doc, caret: sp.caret }; }
-            if (lines[li]) { const ins = insertText(cur.doc, cur.caret, lines[li]); cur = { doc: ins.doc, caret: ins.caret }; }
+          for (let pi = 0; pi < item.paras.length; pi++) {
+            const p = item.paras[pi];
+            if (pi > 0) { const sp = splitPara(cur.doc, cur.caret); cur = { doc: sp.doc, caret: sp.caret }; }
+            if (p.fmt && Object.keys(p.fmt).length > 0 && !p.fmt.tableId) {
+              cur = { doc: applyParaFmt(cur.doc, null, cur.caret, p.fmt), caret: cur.caret };
+            }
+            for (const r of (p.runs || [])) {
+              if (!r.text && !r.fmt?.inlineImage) continue;
+              const startC = cur.caret;
+              const ins = insertText(cur.doc, startC, r.text || '\uFFFC');
+              cur = {
+                doc: (r.fmt && Object.keys(r.fmt).length > 0)
+                  ? applyRunFmt(ins.doc, { anchor: startC, focus: ins.caret }, ins.caret, r.fmt)
+                  : ins.doc,
+                caret: ins.caret,
+              };
+            }
           }
           commit(cur.doc, cur.caret, null);
         } else {
@@ -1324,6 +1531,34 @@ export function CanvasEditor() {
           if (tableData) {
             doInsertTableWithData(tableData);
             return;
+          }
+
+          if (item.html && item.html.trim()) {
+            const htmlDoc = new DOMParser().parseFromString(item.html, 'text/html');
+            const parasOut = Array.from(htmlDoc.body.querySelectorAll('p, div, li, h1, h2, h3, h4'));
+            if (parasOut.length > 0) {
+              let cur = base;
+              for (let bi = 0; bi < parasOut.length; bi++) {
+                const el = parasOut[bi] as HTMLElement;
+                if (bi > 0) { const sp = splitPara(cur.doc, cur.caret); cur = { doc: sp.doc, caret: sp.caret }; }
+                const txt = el.textContent || '';
+                const rFmt: RunFmt = {};
+                if (el.tagName === 'H1') { rFmt.bold = true; rFmt.fontSize = 20; }
+                else if (el.tagName === 'H2') { rFmt.bold = true; rFmt.fontSize = 16; }
+                if (txt) {
+                  const startC = cur.caret;
+                  const ins = insertText(cur.doc, startC, txt);
+                  cur = {
+                    doc: Object.keys(rFmt).length > 0
+                      ? applyRunFmt(ins.doc, { anchor: startC, focus: ins.caret }, ins.caret, rFmt)
+                      : ins.doc,
+                    caret: ins.caret,
+                  };
+                }
+              }
+              commit(cur.doc, cur.caret, null);
+              return;
+            }
           }
 
           // Plain text paste
@@ -1965,10 +2200,11 @@ export function CanvasEditor() {
       },
 
       setPageSetup: (setup: Partial<{ marginTop: number; marginBottom: number; marginLeft: number; marginRight: number; width: number; height: number; cols: number; colLayout: 'equal' | 'left' | 'right' }>) => {
+        const activeSec = SectionEngine.get().GetSectionForPara(doc, caret.paraIdx);
         const nextDoc = {
           ...doc,
           sections: doc.sections.map((sec, idx) => {
-            if (idx === 0) {
+            if (activeSec ? sec.id === activeSec.id : idx === 0) {
               return {
                 ...sec,
                 pageSetup: {
@@ -2039,7 +2275,8 @@ export function CanvasEditor() {
       },
 
       getPageSetup: () => {
-        return safeDoc.sections[0]?.pageSetup || { width: 816, height: 1056, marginTop: 96, marginBottom: 96, marginLeft: 96, marginRight: 96 };
+        const activeSec = SectionEngine.get().GetSectionForPara(safeDoc, caret.paraIdx);
+        return activeSec?.pageSetup || safeDoc.sections[0]?.pageSetup || { width: 816, height: 1056, marginTop: 96, marginBottom: 96, marginLeft: 96, marginRight: 96 };
       },
 
       getState: () => EditorAPI.getState(),
@@ -2165,6 +2402,21 @@ export function CanvasEditor() {
             pi === paraIdx ? {
               ...para,
               runs: para.runs.map((r, ri) => ri === runIdx ? { ...r, fmt: newFmt } : r)
+            } : para
+          )
+        };
+        commit(newDoc, caret, null);
+      },
+      onImageResize: (paraIdx, runIdx, newW, newH) => {
+        const p = doc.paras[paraIdx];
+        const run = p?.runs[runIdx];
+        if (!p || !run || !run.fmt.inlineImage) return;
+        const newDoc = {
+          ...doc,
+          paras: doc.paras.map((para, pi) =>
+            pi === paraIdx ? {
+              ...para,
+              runs: para.runs.map((r, ri) => ri === runIdx ? { ...r, fmt: { ...r.fmt, imageWidth: newW, imageHeight: newH } } : r)
             } : para
           )
         };
@@ -2386,6 +2638,19 @@ export function CanvasEditor() {
               pageWidth={PW}
               marginLeft={marginLeft}
               marginRight={marginRight}
+              onMarginChange={(side, px) => {
+                const activeSec = SectionEngine.get().GetSectionForPara(doc, caret.paraIdx);
+                const patch = side === 'left' ? { marginLeft: px } : { marginRight: px };
+                const nextDoc = {
+                  ...doc,
+                  sections: doc.sections.map((sec, idx) =>
+                    (activeSec ? sec.id === activeSec.id : idx === 0)
+                      ? { ...sec, pageSetup: { ...sec.pageSetup, ...patch } }
+                      : sec
+                  ),
+                };
+                commit(nextDoc, caret, sel);
+              }}
             />
           </div>
           
@@ -2408,6 +2673,13 @@ export function CanvasEditor() {
               ref={scrollRef}
               onScroll={onScroll}
               onMouseDown={focus}
+              onWheel={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  e.preventDefault();
+                  const delta = e.deltaY < 0 ? 0.1 : -0.1;
+                  setZoom(Math.min(4, Math.max(0.25, +(zoom + delta).toFixed(2))));
+                }
+              }}
               style={{ flex: 1, overflowY: 'auto', overflowX: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 24, paddingBottom: 48 }}
             >
           {/* Virtual spacer top */}
@@ -2480,7 +2752,20 @@ export function CanvasEditor() {
       {showDrawingModal && (
         <DrawingModal 
           onClose={() => setShowDrawingModal(false)}
-          onSave={() => setShowDrawingModal(false)}
+          onSave={(imgUrl, w, h) => {
+            setShowDrawingModal(false);
+            if (imgUrl) {
+              const width = w || 280;
+              const height = h || 180;
+              const ins = insertText(doc, caret, '\uFFFC');
+              const updatedDoc = applyRunFmt(ins.doc, { anchor: caret, focus: ins.caret }, ins.caret, {
+                inlineImage: imgUrl,
+                imageWidth: width,
+                imageHeight: height,
+              });
+              commit(updatedDoc, ins.caret, null);
+            }
+          }}
         />
       )}
     </>
