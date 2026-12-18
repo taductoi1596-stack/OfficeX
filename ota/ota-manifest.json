@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.1",
-    "releasedAt":  "2026-12-18T08:20:47Z",
-    "sha256":  "d51f7c020bf9bc78c023f67dc166d264e86342e6f4f51c4c455e81c065d9b2c7",
-    "sizeBytes":  1428066,
+    "version":  "1.2.2",
+    "releasedAt":  "2026-12-18T08:33:30Z",
+    "sha256":  "3e80c07eab6c3ca710e82079556f9cb761298590bc4a73115117c0d4aff8f91f",
+    "sizeBytes":  1431097,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.1: Hoan thien chuan Microsoft Office cho Word (Selection, Rich Paste, Ruler margin, Multi-cell Table, Odd/Even, Design/Review/View), Excel (50+ ham, Cross-sheet, Shared Formula, Wrap Text, AutoFill, Sort/Filter, Find/Replace, Print), PowerPoint (textRuns sync, Multi-select, Rotate, SlideShow Animations, Presenter View, Print, PPTX Export)"
+    "notes":  "v1.2.2: Bo sung hieu ung Spotlight Modal 4 buoc, shimmer progress bar, phao hoa hoan tat va nut phat sang khi cap nhat OTA trong Cai dat"
 }

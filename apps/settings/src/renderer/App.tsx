@@ -1311,6 +1311,26 @@ interface UpdateStatusInfo {
   error?: string;
 }
 
+const CONFETTI_SPECS = [
+  { left: '10%', delay: '0s', color: '#3b82f6', size: 7 },
+  { left: '18%', delay: '0.12s', color: '#10b981', size: 8 },
+  { left: '26%', delay: '0.05s', color: '#8b5cf6', size: 6 },
+  { left: '34%', delay: '0.18s', color: '#f59e0b', size: 7 },
+  { left: '44%', delay: '0.08s', color: '#06b6d4', size: 8 },
+  { left: '54%', delay: '0.22s', color: '#10b981', size: 6 },
+  { left: '63%', delay: '0.03s', color: '#3b82f6', size: 8 },
+  { left: '72%', delay: '0.15s', color: '#f59e0b', size: 7 },
+  { left: '81%', delay: '0.1s', color: '#8b5cf6', size: 6 },
+  { left: '90%', delay: '0.2s', color: '#06b6d4', size: 7 },
+];
+
+const OTA_PIPELINE_STEPS = [
+  { label: 'Kết nối OTA', threshold: 5 },
+  { label: 'Tải gói vá', threshold: 75 },
+  { label: 'Xác thực SHA-256', threshold: 82 },
+  { label: 'Cài đặt nóng', threshold: 100 },
+];
+
 const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) => void }) => {
   const { t } = useI18n();
   const [checking, setChecking] = useState(false);
@@ -1322,11 +1342,18 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
     hasUpdate: false,
   });
   const [progressText, setProgressText] = useState('');
+  const [progressPct, setProgressPct] = useState(0);
+  const [progressStatus, setProgressStatus] = useState('');
+  const [showSpotlightModal, setShowSpotlightModal] = useState(false);
 
   const checkUpdates = useCallback(async (manual = false) => {
     const api = (window as any).electronAPI;
     setChecking(true);
-    if (manual) setProgressText('');
+    if (manual) {
+      setProgressText('');
+      setProgressPct(0);
+      setProgressStatus('');
+    }
     try {
       const res = api?.getUpdateStatus
         ? await api.getUpdateStatus()
@@ -1378,16 +1405,24 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
         setUpdating(false);
         setUpdateInfo((prev) => ({ ...prev, error: String(data.error) }));
         setProgressText('');
+        setProgressStatus(String(data.error));
         return;
       }
       if (data.readyToRestart) {
         setUpdating(false);
         setReadyToRestart(true);
-        setProgressText(data.status || '✓ Cập nhật thành công! Bấm Khởi động lại để áp dụng.');
+        setProgressPct(100);
+        const doneMsg = data.status || '✓ Cập nhật thành công! Bấm Khởi động lại để áp dụng.';
+        setProgressStatus(doneMsg);
+        setProgressText(doneMsg);
+        setShowSpotlightModal(true);
         void checkUpdates(false);
       } else if (typeof data.status === 'string' && data.status) {
         setUpdating(true);
-        const pct = typeof data.progress === 'number' ? ` (${Math.round(data.progress)}%)` : '';
+        const numPct = typeof data.progress === 'number' ? Math.max(0, Math.min(99, Math.round(data.progress))) : undefined;
+        if (numPct !== undefined) setProgressPct((prev) => Math.max(prev, numPct));
+        setProgressStatus(data.status);
+        const pct = numPct !== undefined ? ` (${numPct}%)` : '';
         setProgressText(`${data.status}${pct}`);
       }
     });
@@ -1400,7 +1435,12 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
   const startUpdate = async () => {
     const api = (window as any).electronAPI;
     setUpdating(true);
+    setReadyToRestart(false);
+    setUpdateInfo((prev) => ({ ...prev, error: undefined }));
+    setProgressPct(5);
+    setProgressStatus('Đang kết nối máy chủ OTA và chuẩn bị gói cập nhật...');
     setProgressText('Đang khởi chạy trình cập nhật Talos Office...');
+    setShowSpotlightModal(true);
     try {
       if (api?.checkForUpdates) {
         await api.checkForUpdates();
@@ -1414,8 +1454,65 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
     }
   };
 
+  const triggerRestart = () => {
+    const api = (window as any).electronAPI;
+    if (api?.quitAndInstall) void api.quitAndInstall();
+    else void invoke('quit-and-install');
+  };
+
+  const pctDisplay = readyToRestart ? 100 : Math.max(0, Math.min(100, progressPct));
+  const activeStepIdx = readyToRestart
+    ? OTA_PIPELINE_STEPS.length
+    : OTA_PIPELINE_STEPS.findIndex((s) => pctDisplay < s.threshold);
+  const currentStepLabel = readyToRestart
+    ? 'Hoàn thành 4/4 bước'
+    : OTA_PIPELINE_STEPS[activeStepIdx >= 0 ? activeStepIdx : OTA_PIPELINE_STEPS.length - 1].label;
+
   return (
     <div className="space-y-6">
+      <style>{`
+        @keyframes oxShimmerSweep {
+          0% { transform: translateX(-100%); }
+          100% { transform: translateX(220%); }
+        }
+        @keyframes oxGlowBlue {
+          0%, 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45), 0 6px 18px -4px rgba(37, 99, 235, 0.35); }
+          50% { box-shadow: 0 0 0 7px rgba(37, 99, 235, 0), 0 10px 24px -4px rgba(37, 99, 235, 0.55); }
+        }
+        @keyframes oxGlowGreen {
+          0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45), 0 6px 18px -4px rgba(16, 185, 129, 0.35); }
+          50% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0), 0 10px 24px -4px rgba(16, 185, 129, 0.55); }
+        }
+        @keyframes oxModalPop {
+          0% { transform: scale(0.92) translateY(8px); opacity: 0; }
+          100% { transform: scale(1) translateY(0); opacity: 1; }
+        }
+        @keyframes oxCheckDraw {
+          0% { stroke-dashoffset: 36; }
+          100% { stroke-dashoffset: 0; }
+        }
+        @keyframes oxConfettiFall {
+          0% { transform: translateY(-10px) rotate(0deg); opacity: 1; }
+          100% { transform: translateY(115px) rotate(320deg); opacity: 0; }
+        }
+        .ox-shimmer-fill::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          width: 45%;
+          background: linear-gradient(90deg, transparent, rgba(255,255,255,0.55), transparent);
+          animation: oxShimmerSweep 1.25s infinite ease-in-out;
+        }
+        .ox-glow-blue { animation: oxGlowBlue 2.2s infinite; }
+        .ox-glow-green { animation: oxGlowGreen 2s infinite; }
+        .ox-modal-pop { animation: oxModalPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+        .ox-check-draw {
+          stroke-dasharray: 36;
+          stroke-dashoffset: 36;
+          animation: oxCheckDraw 0.45s 0.08s ease-out forwards;
+        }
+        .ox-confetti-dot { animation: oxConfettiFall 1.5s cubic-bezier(0.2, 0.8, 0.3, 1) forwards; }
+      `}</style>
       <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('about_title')}</h2>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 space-y-4">
         <div className="flex items-center gap-4">
@@ -1456,25 +1553,64 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
                   )}
                 </div>
               </div>
-              {progressText && (
-                <p className="text-xs font-medium text-blue-700 dark:text-blue-300">{progressText}</p>
+              {(updating || readyToRestart) && (
+                <div className="p-3 rounded-lg bg-white/80 dark:bg-gray-900/50 border border-blue-200/80 dark:border-blue-800/60 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                    <span className={readyToRestart ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-700 dark:text-blue-300'}>
+                      {progressText || currentStepLabel}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono tabular-nums text-gray-700 dark:text-gray-200">{pctDisplay}%</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowSpotlightModal(true)}
+                        className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                      >
+                        Hiện hộp thoại
+                      </button>
+                    </div>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-blue-100 dark:bg-gray-800 overflow-hidden relative">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 relative overflow-hidden ${
+                        readyToRestart
+                          ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                          : 'bg-gradient-to-r from-blue-600 via-indigo-500 to-cyan-400 ox-shimmer-fill'
+                      }`}
+                      style={{ width: `${pctDisplay}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              {updateInfo.error && !updating && !readyToRestart && (
+                <p className="text-xs font-medium text-amber-600 dark:text-amber-400">⚠ {updateInfo.error}</p>
               )}
               <div className="flex flex-wrap gap-2">
                 {readyToRestart ? (
-                  <Btn
-                    onClick={() => {
-                      const api = (window as any).electronAPI;
-                      if (api?.quitAndInstall) void api.quitAndInstall();
-                      else void invoke('quit-and-install');
-                    }}
-                    variant="primary"
+                  <button
+                    type="button"
+                    onClick={triggerRestart}
+                    className="ox-glow-green inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-semibold transition-all active:scale-95 cursor-pointer"
                   >
                     <RefreshCw size={15} /> Khởi động lại để áp dụng
-                  </Btn>
+                  </button>
                 ) : (
-                  <Btn onClick={() => void startUpdate()} loading={updating} disabled={updating} variant="primary">
-                    <Download size={15} /> {updating ? 'Đang cập nhật...' : `Cập nhật lên v${updateInfo.latestVersion}`}
-                  </Btn>
+                  <button
+                    type="button"
+                    onClick={() => void startUpdate()}
+                    disabled={updating}
+                    className={`${updating ? 'opacity-80 cursor-not-allowed' : 'ox-glow-blue cursor-pointer hover:from-blue-500 hover:to-indigo-500 active:scale-95'} inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-sm font-semibold transition-all`}
+                  >
+                    {updating ? (
+                      <>
+                        <RefreshCw size={15} className="animate-spin" /> Đang cập nhật ({pctDisplay}%)...
+                      </>
+                    ) : (
+                      <>
+                        <Download size={15} /> Cập nhật lên v{updateInfo.latestVersion}
+                      </>
+                    )}
+                  </button>
                 )}
                 <Btn onClick={() => void checkUpdates(true)} loading={checking} disabled={checking || updating} variant="outline">
                   <RefreshCw size={14} /> {checking ? t('checking') : t('check_updates')}
@@ -1498,6 +1634,154 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
           )}
         </div>
       </div>
+
+      {/* Spotlight Overlay Modal (Mẫu 4) */}
+      {showSpotlightModal && (
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md">
+          <div className="ox-modal-pop relative w-full max-w-md rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-6 shadow-2xl space-y-5 overflow-hidden">
+            {readyToRestart && (
+              <div className="pointer-events-none absolute inset-0 overflow-hidden z-20">
+                {CONFETTI_SPECS.map((c, idx) => (
+                  <span
+                    key={idx}
+                    className="ox-confetti-dot absolute rounded-sm"
+                    style={{
+                      left: c.left,
+                      top: '-8px',
+                      width: c.size,
+                      height: c.size + 1,
+                      backgroundColor: c.color,
+                      animationDelay: c.delay,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+            <div className="relative z-10 flex items-center gap-3.5">
+              <div
+                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-lg ${
+                  updateInfo.error && !updating && !readyToRestart
+                    ? 'bg-gradient-to-br from-rose-500 to-amber-500 text-white'
+                    : readyToRestart
+                    ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white'
+                    : 'bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 relative'
+                }`}
+              >
+                {updateInfo.error && !updating && !readyToRestart ? (
+                  <AlertCircle size={24} />
+                ) : readyToRestart ? (
+                  <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                    <path className="ox-check-draw" d="M5 13l4 4L19 7" />
+                  </svg>
+                ) : (
+                  <>
+                    <span className="absolute inset-0 rounded-2xl border-2 border-blue-400/50 animate-ping" />
+                    <IconLauncher size={30} />
+                  </>
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <h4 className="text-base font-bold text-gray-900 dark:text-gray-100">
+                  {updateInfo.error && !updating && !readyToRestart
+                    ? 'Cập nhật gặp sự cố'
+                    : readyToRestart
+                    ? `Cập nhật v${updateInfo.latestVersion || ''} hoàn tất!`
+                    : `Đang cập nhật Talos Office ${updateInfo.latestVersion ? `v${updateInfo.latestVersion}` : ''}`}
+                </h4>
+                <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
+                  {updateInfo.error && !updating && !readyToRestart
+                    ? updateInfo.error
+                    : readyToRestart
+                    ? 'Bản vá đã được xác minh chữ ký SHA-256 an toàn.'
+                    : progressStatus || 'Đang kết nối máy chủ OTA...'}
+                </p>
+              </div>
+            </div>
+
+            <div className="relative z-10 space-y-2">
+              <div className="flex justify-between items-center text-xs font-semibold">
+                <span className={readyToRestart ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'}>
+                  {currentStepLabel}
+                </span>
+                <span className="font-mono tabular-nums text-gray-800 dark:text-gray-100">{pctDisplay}%</span>
+              </div>
+              <div className="h-3 w-full rounded-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 overflow-hidden">
+                <div
+                  className={`h-full rounded-full relative overflow-hidden transition-all duration-300 ${
+                    readyToRestart
+                      ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                      : 'bg-gradient-to-r from-blue-600 via-indigo-500 to-cyan-400 ox-shimmer-fill'
+                  }`}
+                  style={{ width: `${pctDisplay}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1.5">
+                {OTA_PIPELINE_STEPS.map((st, idx) => {
+                  const done = readyToRestart || pctDisplay >= st.threshold;
+                  const active = !readyToRestart && idx === activeStepIdx;
+                  return (
+                    <div key={st.label} className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                          done
+                            ? 'bg-emerald-500 text-white'
+                            : active
+                            ? 'bg-blue-600 text-white ring-2 ring-blue-500/30'
+                            : 'bg-gray-100 dark:bg-gray-800 text-gray-400 border border-gray-200 dark:border-gray-700'
+                        }`}
+                      >
+                        {done ? '✓' : idx + 1}
+                      </span>
+                      <span
+                        className={`text-[11px] truncate ${
+                          done
+                            ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                            : active
+                            ? 'text-blue-600 dark:text-blue-300 font-semibold'
+                            : 'text-gray-400'
+                        }`}
+                      >
+                        {st.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="relative z-10 flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowSpotlightModal(false)}
+                className="px-3.5 py-2 rounded-lg border border-gray-200 dark:border-gray-700 text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+              >
+                {readyToRestart ? 'Để sau' : 'Ẩn xuống nền'}
+              </button>
+              {updateInfo.error && !updating && !readyToRestart && (
+                <button
+                  type="button"
+                  onClick={() => void startUpdate()}
+                  className="ox-glow-blue px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  Thử lại
+                </button>
+              )}
+              {readyToRestart && (
+                <button
+                  type="button"
+                  onClick={triggerRestart}
+                  className="ox-glow-green inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  <RefreshCw size={13} /> Khởi động lại ngay
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -1559,7 +1843,10 @@ const AppInner = () => {
               <span>{tab.icon}</span>
               <span className="flex-1 text-left">{t(tab.labelKey)}</span>
               {tab.id === 'about' && hasUpdateBadge && (
-                <span className="w-2 h-2 rounded-full bg-blue-500" title="Có bản cập nhật mới" />
+                <span className="relative flex h-2 w-2" title="Có bản cập nhật mới">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
+                </span>
               )}
               {active === tab.id && <ChevronRight size={14} className="text-blue-400" />}
             </button>
