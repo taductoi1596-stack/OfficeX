@@ -836,7 +836,7 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
   const [activePlace, setActivePlace] = useState<'this_pc'>('this_pc');
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
 
-  const recoveryPoints = FileRecoveryEngine.getRecoveryPoints('doc_current');
+  const recoveryPoints = FileEngine.getRecoveryPoints();
 
   const handleOpenBrowse = async () => {
     const ok = await FileEngine.openLocal();
@@ -1146,7 +1146,7 @@ function SaveAsPanel({ onClose }: { onClose: () => void }) {
     { ext: 'DOC',  label: 'Word 97-2003',      cmd: 'WORD.FILE.SAVE_AS.DOC' },
     { ext: 'PDF',  label: 'PDF Document',      cmd: 'WORD.FILE.SAVE_AS.PDF' },
     { ext: 'ODT',  label: 'OpenDocument Text', cmd: 'WORD.FILE.SAVE_AS.ODT' },
-    { ext: 'RTF',  label: 'Rich Text Format',  cmd: 'WORD.FILE.SAVE_AS.HTML' },
+    { ext: 'RTF',  label: 'Rich Text Format',  cmd: 'WORD.FILE.SAVE_AS.RTF' },
     { ext: 'TXT',  label: 'Plain Text',        cmd: 'WORD.FILE.SAVE_AS.TEXT' },
     { ext: 'HTML', label: 'Web Page',          cmd: 'WORD.FILE.SAVE_AS.HTML' },
     { ext: 'MD',   label: 'Markdown',          cmd: 'WORD.FILE.SAVE_AS.MARKDOWN' },
@@ -1513,7 +1513,7 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
 <meta charset="UTF-8"/>
 <title>Print</title>
 <style>
-  @page { margin: 0; }
+  @page { size: ${paper} ${orientation}; margin: 0; }
   html { margin: 0; padding: 0; }
   body { margin: 0; padding: 0; background: #fff; }
   .print-wrapper {
@@ -1578,15 +1578,23 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
     // Step 1: tell CanvasEditor to render ALL pages (disable virtual scrolling)
     document.dispatchEvent(new CustomEvent('officex:preparing-print'));
 
-    // Step 2: wait for React to re-render all pages into DOM
-    setTimeout(() => {
+    // Step 2: wait for React to commit all virtualized pages into DOM
+    const expectedCount = pages.length;
+    let attempts = 0;
+    const tryPrint = () => {
+      attempts++;
       const editorEl = document.getElementById('canvas-editor') || document.getElementById('pages-container') || document;
       const pageBoxes = Array.from(editorEl.querySelectorAll('.ox-page-box'));
+      if (expectedCount > 0 && pageBoxes.length < expectedCount && attempts < 10) {
+        setTimeout(tryPrint, 80);
+        return;
+      }
       const firstBox = pageBoxes[0] as HTMLElement | undefined;
-      const pageW = firstBox ? firstBox.offsetWidth : 816;
-      const pageH = firstBox ? firstBox.offsetHeight : 1056;
+      const pageW = firstBox ? firstBox.offsetWidth : (orientation === 'landscape' ? 1056 : 816);
+      const pageH = firstBox ? firstBox.offsetHeight : (orientation === 'landscape' ? 816 : 1056);
       doPrint(pageBoxes, pageW, pageH);
-    }, 300); // 300ms enough for React to commit all page renders
+    };
+    setTimeout(tryPrint, 180);
   };
 
   return (
@@ -1684,9 +1692,11 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
         {/* Realistic A4 Paper container */}
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '24px 0', gap: 24 }}>
           {hasPages ? pages.map((page: any, index: number) => {
+            const rawW = page.section.pageSetup.width;
+            const rawH = page.section.pageSetup.height;
+            const w = orientation === 'landscape' ? Math.max(rawW, rawH) : Math.min(rawW, rawH);
+            const h = orientation === 'landscape' ? Math.min(rawW, rawH) : Math.max(rawW, rawH);
             const scale = orientation === 'portrait' ? 0.6 : 0.45;
-            const w = page.section.pageSetup.width;
-            const h = page.section.pageSetup.height;
             const isSelected = selectedPage === index;
             return (
               <div key={`print_page_${index}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, cursor: 'pointer' }}
@@ -1755,7 +1765,7 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
                       clone.style.cursor = 'default';
                       const pw = box.offsetWidth; const ph = box.offsetHeight;
                       const singleHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><style>
-                        @page{margin:0;}html,body{margin:0;padding:0;background:#fff;}
+                        @page{size:${paper} ${orientation};margin:0;}html,body{margin:0;padding:0;background:#fff;}
                         .pw{width:100vw;height:100vh;overflow:hidden;display:flex;align-items:flex-start;justify-content:flex-start;}
                         .pw>div{transform-origin:top left;transform:scale(calc(100vw / ${pw}));}
                         .ox-caret,.ox-selection,.no-print{display:none!important;}

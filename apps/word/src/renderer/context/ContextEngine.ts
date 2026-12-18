@@ -6,6 +6,8 @@
  */
 import { registerDefaultContextMenus } from './defaultMenus';
 import { ContextType } from './ContextMenuRegistry';
+import { EditorAPI } from '../editorApi';
+import { CommandDispatcher } from '../CommandDispatcher';
 
 class ContextEngineImpl {
   private events: Record<string, Function[]> = {};
@@ -51,11 +53,32 @@ class ContextEngineImpl {
   }
 
   Clipboard(action: string) {
-    console.log('[ContextEngine] Clipboard', action);
+    const legacy = EditorAPI.getLegacy();
+    if (!legacy) return;
+    switch (action) {
+      case 'cut': legacy.cut(); break;
+      case 'copy': legacy.copy(); break;
+      case 'paste': case 'keepformat': legacy.paste(); break;
+      case 'pastespecial': legacy.pasteSpecial(); break;
+      case 'matchformat': legacy.pasteText(); break;
+      case 'copyformat': legacy.toggleFormatPainter(); break;
+      case 'clearformat': legacy.clearFormatting(); break;
+    }
   }
 
   TextFormat(action: string) {
-    console.log('[ContextEngine] TextFormat', action);
+    const legacy = EditorAPI.getLegacy();
+    switch (action) {
+      case 'font': CommandDispatcher.dispatch('WORD.HOME.FONT.DIALOG'); break;
+      case 'paragraph': CommandDispatcher.dispatch('WORD.HOME.PARAGRAPH.DIALOG'); break;
+      case 'style': document.dispatchEvent(new CustomEvent('officex:open-style-pane')); break;
+      case 'bullet': case 'bullets': legacy?.toggleBullets?.(); break;
+      case 'numbering': legacy?.toggleNumbering?.(); break;
+      case 'align': legacy?.setAlign?.('left'); break;
+      case 'line': legacy?.setLineSpacing?.(1.5); break;
+      case 'highlight': legacy?.setHighlight?.('#fef08a'); break;
+      case 'pagebreak': legacy?.insertPageBreak?.(); break;
+    }
   }
 
   Link(action: string) {
@@ -99,7 +122,12 @@ class ContextEngineImpl {
   }
 
   Page(action: string) {
-    console.log('[ContextEngine] Page', action);
+    const legacy = EditorAPI.getLegacy();
+    if (action === 'pagebreak') {
+      legacy?.insertPageBreak?.();
+    } else if (action === 'pagesetup') {
+      document.dispatchEvent(new CustomEvent('officex:open-page-setup'));
+    }
   }
 
   Window(action: string) {

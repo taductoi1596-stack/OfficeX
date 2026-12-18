@@ -20,6 +20,7 @@ export const TableEngine = {
       fmt: {
         ...c.fmt,
         tableRowId: newRowId,
+        tableCellId: crypto.randomUUID(),
         // The tableRowIdx will be updated in the full pass
       }
     }));

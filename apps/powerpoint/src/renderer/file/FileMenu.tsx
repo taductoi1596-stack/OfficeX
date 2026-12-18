@@ -316,7 +316,7 @@ function InfoPanel({ info, onUpdate }: { info: FileInfo; onUpdate: () => void })
           {propRow('Created', '', info.created.toLocaleString(), true)}
           {propRow('Modified', '', info.modified.toLocaleString(), true)}
           {propRow('Location', '', info.path ?? 'Unsaved', true)}
-          {propRow('Format', '', info.path?.split('.').pop()?.toUpperCase() ?? 'DOCX', true)}
+          {propRow('Format', '', info.path?.split('.').pop()?.toUpperCase() ?? 'PPTX', true)}
         </div>
       </div>
 
@@ -397,10 +397,10 @@ function InfoPanel({ info, onUpdate }: { info: FileInfo; onUpdate: () => void })
             </div>
 
             <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#333', marginBottom: 6 }}>Set PassPPT Protection:</label>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#333', marginBottom: 6 }}>Set Password Protection:</label>
               <input
-                type="passPPT"
-                placeholder="Enter passPPT..."
+                type="password"
+                placeholder="Enter password..."
                 value={passInput}
                 onChange={e => setPassInput(e.target.value)}
                 style={{ width: '100%', padding: '8px 12px', border: '1px solid #CCC', borderRadius: 6, fontSize: 13, outline: 'none' }}
@@ -836,7 +836,7 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
   const [activePlace, setActivePlace] = useState<'this_pc'>('this_pc');
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
 
-  const recoveryPoints = FileRecoveryEngine.getRecoveryPoints('doc_current');
+  const recoveryPoints = FileEngine.getRecoveryPoints();
 
   const handleOpenBrowse = async () => {
     const ok = await FileEngine.openLocal();

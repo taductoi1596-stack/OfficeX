@@ -63,9 +63,9 @@ export function HomeRibbon({
         <div className="flex items-start gap-2">
           <div className="flex flex-col gap-1">
             <div className="flex gap-1">
-              <RBtn icon={() => <AlignVerticalJustifyStart size={14} />} title="Căn trên" />
-              <RBtn icon={() => <AlignVerticalJustifyCenter size={14} />} title="Căn giữa" />
-              <RBtn icon={() => <AlignVerticalJustifyEnd size={14} />} title="Căn dưới" />
+              <RBtn icon={() => <AlignVerticalJustifyStart size={14} />} active={currentFormat?.verticalAlign === 'top'} title="Căn trên" onCmd={() => applyFormat('verticalAlign', 'top')} />
+              <RBtn icon={() => <AlignVerticalJustifyCenter size={14} />} active={currentFormat?.verticalAlign === 'middle'} title="Căn giữa" onCmd={() => applyFormat('verticalAlign', 'middle')} />
+              <RBtn icon={() => <AlignVerticalJustifyEnd size={14} />} active={currentFormat?.verticalAlign === 'bottom'} title="Căn dưới" onCmd={() => applyFormat('verticalAlign', 'bottom')} />
             </div>
             <div className="flex gap-1">
               <RBtn icon={AlignLeft} active={currentFormat?.textAlign === 'left'} onCmd={() => toggleFormat('textAlign', 'left')} />
@@ -130,11 +130,11 @@ export function HomeRibbon({
             );
           })()}
           <div className="flex gap-1">
-            <RBtn icon={DollarSign} title="Định dạng số kế toán" />
-            <RBtn icon={Percent} title="Kiểu phần trăm" />
-            <RBtn icon={() => <div className="font-bold">,</div>} title="Kiểu dấu phẩy" />
-            <RBtn icon={() => <div className="flex gap-0.5 items-center"><ArrowLeftToLine size={12}/><span className="text-[10px]">.0</span></div>} title="Tăng phần thập phân" />
-            <RBtn icon={() => <div className="flex gap-0.5 items-center"><span className="text-[10px]">.0</span><ArrowRightToLine size={12}/></div>} title="Giảm phần thập phân" />
+            <RBtn icon={DollarSign} active={currentFormat?.numberFormat === 'currency'} title="Định dạng số kế toán" onCmd={() => applyFormat('numberFormat', 'currency')} />
+            <RBtn icon={Percent} active={currentFormat?.numberFormat === 'percentage'} title="Kiểu phần trăm" onCmd={() => applyFormat('numberFormat', 'percentage')} />
+            <RBtn icon={() => <div className="font-bold">,</div>} active={currentFormat?.numberFormat === 'comma'} title="Kiểu dấu phẩy" onCmd={() => applyFormat('numberFormat', 'comma')} />
+            <RBtn icon={() => <div className="flex gap-0.5 items-center"><ArrowLeftToLine size={12}/><span className="text-[10px]">.0</span></div>} title="Tăng phần thập phân" onCmd={() => applyFormat('decimalPlaces', Math.min(8, (currentFormat?.decimalPlaces ?? 2) + 1))} />
+            <RBtn icon={() => <div className="flex gap-0.5 items-center"><span className="text-[10px]">.0</span><ArrowRightToLine size={12}/></div>} title="Giảm phần thập phân" onCmd={() => applyFormat('decimalPlaces', Math.max(0, (currentFormat?.decimalPlaces ?? 2) - 1))} />
           </div>
         </div>
       </RGroup>

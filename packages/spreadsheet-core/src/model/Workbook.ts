@@ -53,6 +53,38 @@ export class Cell {
   constructor(public row: number, public col: number) {}
 }
 
+function colLettersToNum(colStr: string): number {
+  let col = 0;
+  for (let i = 0; i < colStr.length; i++) {
+    col = col * 26 + (colStr.charCodeAt(i) - 64);
+  }
+  return col;
+}
+
+function colNumToLetters(col: number): string {
+  let str = '';
+  let c = col;
+  while (c > 0) {
+    const mod = (c - 1) % 26;
+    str = String.fromCharCode(65 + mod) + str;
+    c = Math.floor((c - 1) / 26);
+  }
+  return str;
+}
+
+function shiftFormulaRefs(formula: string, axis: 'row' | 'col', atIdx: number, delta: number): string {
+  return formula.replace(/\b(\$?)([A-Z]+)(\$?)([0-9]+)\b/g, (_m, colPin, colStr, rowPin, rowStr) => {
+    let col = colLettersToNum(colStr.toUpperCase());
+    let row = parseInt(rowStr, 10);
+    if (axis === 'row' && ((delta > 0 && row >= atIdx) || (delta < 0 && row > atIdx))) {
+      row = Math.max(1, row + delta);
+    } else if (axis === 'col' && ((delta > 0 && col >= atIdx) || (delta < 0 && col > atIdx))) {
+      col = Math.max(1, col + delta);
+    }
+    return `${colPin}${colNumToLetters(col)}${rowPin}${row}`;
+  });
+}
+
 export class Worksheet {
   public id: string;
   public name: string;
@@ -84,6 +116,7 @@ export class Worksheet {
   public insertRow(atRow: number) {
     const updated = new Map<string, Cell>();
     this.cells.forEach((cell, key) => {
+      if (cell.formula) cell.formula = shiftFormulaRefs(cell.formula, 'row', atRow, 1);
       if (cell.row >= atRow) {
         const newRow = cell.row + 1;
         cell.row = newRow;
@@ -93,13 +126,21 @@ export class Worksheet {
       }
     });
     this.cells = updated;
+    this.mergedCells = this.mergedCells.map(m => ({
+      start: { row: m.start.row >= atRow ? m.start.row + 1 : m.start.row, col: m.start.col },
+      end: { row: m.end.row >= atRow ? m.end.row + 1 : m.end.row, col: m.end.col },
+    }));
+    const nextHidden = new Set<number>();
+    this.hiddenRows.forEach(r => nextHidden.add(r >= atRow ? r + 1 : r));
+    this.hiddenRows = nextHidden;
   }
 
   /** Shift all rows > atRow up by 1 (delete row atRow) */
   public deleteRow(atRow: number) {
     const updated = new Map<string, Cell>();
     this.cells.forEach((cell, key) => {
-      if (cell.row === atRow) return; // drop this row
+      if (cell.row === atRow) return;
+      if (cell.formula) cell.formula = shiftFormulaRefs(cell.formula, 'row', atRow, -1);
       if (cell.row > atRow) {
         const newRow = cell.row - 1;
         cell.row = newRow;
@@ -109,12 +150,22 @@ export class Worksheet {
       }
     });
     this.cells = updated;
+    this.mergedCells = this.mergedCells
+      .filter(m => !(m.start.row === atRow && m.end.row === atRow))
+      .map(m => ({
+        start: { row: m.start.row > atRow ? m.start.row - 1 : m.start.row, col: m.start.col },
+        end: { row: m.end.row > atRow ? m.end.row - 1 : Math.min(m.end.row, m.end.row === atRow ? atRow - 1 : m.end.row), col: m.end.col },
+      }));
+    const nextHidden = new Set<number>();
+    this.hiddenRows.forEach(r => { if (r !== atRow) nextHidden.add(r > atRow ? r - 1 : r); });
+    this.hiddenRows = nextHidden;
   }
 
   /** Shift all cols >= atCol right by 1 (insert empty column before atCol) */
   public insertColumn(atCol: number) {
     const updated = new Map<string, Cell>();
     this.cells.forEach((cell, key) => {
+      if (cell.formula) cell.formula = shiftFormulaRefs(cell.formula, 'col', atCol, 1);
       if (cell.col >= atCol) {
         const newCol = cell.col + 1;
         cell.col = newCol;
@@ -124,13 +175,18 @@ export class Worksheet {
       }
     });
     this.cells = updated;
+    this.mergedCells = this.mergedCells.map(m => ({
+      start: { row: m.start.row, col: m.start.col >= atCol ? m.start.col + 1 : m.start.col },
+      end: { row: m.end.row, col: m.end.col >= atCol ? m.end.col + 1 : m.end.col },
+    }));
   }
 
   /** Shift all cols > atCol left by 1 (delete column atCol) */
   public deleteColumn(atCol: number) {
     const updated = new Map<string, Cell>();
     this.cells.forEach((cell, key) => {
-      if (cell.col === atCol) return; // drop this column
+      if (cell.col === atCol) return;
+      if (cell.formula) cell.formula = shiftFormulaRefs(cell.formula, 'col', atCol, -1);
       if (cell.col > atCol) {
         const newCol = cell.col - 1;
         cell.col = newCol;
@@ -140,12 +196,21 @@ export class Worksheet {
       }
     });
     this.cells = updated;
+    this.mergedCells = this.mergedCells
+      .filter(m => !(m.start.col === atCol && m.end.col === atCol))
+      .map(m => ({
+        start: { row: m.start.row, col: m.start.col > atCol ? m.start.col - 1 : m.start.col },
+        end: { row: m.end.row, col: m.end.col > atCol ? m.end.col - 1 : (m.end.col === atCol ? atCol - 1 : m.end.col) },
+      }));
   }
 
   public clone(newName: string): Worksheet {
     const newSheet = new Worksheet(newName);
-    // clone merged cells
     newSheet.mergedCells = this.mergedCells ? JSON.parse(JSON.stringify(this.mergedCells)) : [];
+    newSheet.tables = this.tables ? JSON.parse(JSON.stringify(this.tables)) : [];
+    newSheet.shapes = this.shapes ? JSON.parse(JSON.stringify(this.shapes)) : [];
+    newSheet.charts = this.charts ? JSON.parse(JSON.stringify(this.charts)) : [];
+    newSheet.hiddenRows = new Set(this.hiddenRows || []);
     // clone cells
     const newCells = new Map<string, Cell>();
     this.cells.forEach((cell, key) => {

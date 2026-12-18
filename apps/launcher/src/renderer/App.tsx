@@ -283,26 +283,25 @@ export const App = () => {
   const [showCertificateModal, setShowCertificateModal] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<boolean>(false);
   const [authTab, setAuthTab] = useState<'register' | 'login' | 'upgrade'>('register');
-  const [authForm, setAuthForm] = useState(() => {
+  const [authForm, setAuthForm] = useState({
+    fullName: '',
+    email: '',
+    password: '',
+    planId: 'trial_3d' as 'trial_3d' | '1m' | '3m' | '6m' | '1y',
+  });
+  const [loginForm, setLoginForm] = useState(() => {
     try {
       const raw = localStorage.getItem('talos.saved_credentials');
       if (raw) {
         const parsed = JSON.parse(raw);
-        const decoded = parsed?.p ? decodeURIComponent(escape(atob(parsed.p))) : '';
+        const legacyDecoded = parsed?.p ? decodeURIComponent(escape(atob(parsed.p))) : '';
         return {
-          fullName: '',
           email: typeof parsed?.email === 'string' ? parsed.email : '',
-          password: decoded,
-          planId: 'trial_3d' as 'trial_3d' | '1m' | '3m' | '6m' | '1y',
+          password: legacyDecoded,
         };
       }
     } catch {}
-    return {
-      fullName: '',
-      email: '',
-      password: '',
-      planId: 'trial_3d' as 'trial_3d' | '1m' | '3m' | '6m' | '1y',
-    };
+    return { email: '', password: '' };
   });
   const [rememberPassword, setRememberPassword] = useState<boolean>(() => {
     try { return Boolean(localStorage.getItem('talos.saved_credentials')); } catch { return false; }
@@ -669,11 +668,24 @@ export const App = () => {
     fetchStatus();
     fetchLicense();
     void fetchRecentDocs();
-    // Check initial auth condition on mount
+    // Check initial auth condition & decrypt DPAPI saved credentials
     const params = new URLSearchParams(window.location.search);
     const isExplicitRequire = params.get('requireAuth') === 'true';
     const ipc = getIPC();
     if (ipc) {
+      try {
+        const rawCred = localStorage.getItem('talos.saved_credentials');
+        if (rawCred) {
+          const parsed = JSON.parse(rawCred);
+          if (parsed?.enc) {
+            ipc.invoke('auth:decryptSecret', { value: parsed.enc }).then((dec: any) => {
+              if (dec?.decrypted && typeof dec.value === 'string') {
+                setLoginForm({ email: parsed.email || '', password: dec.value });
+              }
+            }).catch(() => {});
+          }
+        }
+      } catch {}
       ipc.invoke('license:getStatus').then((res: any) => {
         if (res && (!res.isLoggedIn || isExplicitRequire)) {
           setAuthTab('register');
@@ -684,8 +696,8 @@ export const App = () => {
         }
       });
     }
-    // Live countdown update every second
-    const liveTimer = setInterval(fetchLicense, 1000);
+    // Sync license periodically (every 60s) + reactive events instead of 1s heavy polling
+    const liveTimer = setInterval(fetchLicense, 60000);
     // App status update every 30s
     const statusTimer = setInterval(fetchStatus, 30000);
     const unsubLicenseChanged = (window as any).electronAPI?.license?.onChanged?.(() => {
@@ -693,6 +705,15 @@ export const App = () => {
     });
     const unsubRecentChanged = (window as any).electronAPI?.recentDocuments?.onChanged?.(() => {
       void fetchRecentDocs();
+    });
+    const unsubUpdateAvail = (window as any).electronAPI?.onUpdateAvailable?.((info: any) => {
+      if (info?.hasUpdate && info?.latestVersion) {
+        showToast(
+          `Có bản cập nhật mới v${info.latestVersion}`,
+          'Mở Cài đặt Talos Office → Giới thiệu & Cập nhật để nâng cấp 1-click.',
+          'info'
+        );
+      }
     });
     const onFocusRefresh = () => { void fetchRecentDocs(); };
     window.addEventListener('focus', onFocusRefresh);
@@ -702,6 +723,7 @@ export const App = () => {
       window.removeEventListener('focus', onFocusRefresh);
       if (typeof unsubLicenseChanged === 'function') unsubLicenseChanged();
       if (typeof unsubRecentChanged === 'function') unsubRecentChanged();
+      if (typeof unsubUpdateAvail === 'function') unsubUpdateAvail();
     };
   }, []);
 
@@ -730,13 +752,13 @@ export const App = () => {
     launchApp(appId, filePath);
   };
 
-  const handleInstallApp = async (appId: string, e?: React.MouseEvent) => {
+  const handleInstallApp = async (appId: string, e?: React.MouseEvent): Promise<boolean> => {
     if (e) e.stopPropagation();
 
     const ipc = getIPC();
     if (!ipc) {
       alert('Không tìm thấy kết nối nền tảng Electron.');
-      return;
+      return false;
     }
 
     let status = licenseStatus;
@@ -752,19 +774,19 @@ export const App = () => {
       showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập hoặc đăng ký trước khi cài đặt ứng dụng vào máy tính!', 'error');
       setAuthTab('register');
       setShowAuthModal(true);
-      return;
+      return false;
     }
 
     if (status && status.isPendingApproval) {
       showToast('Tài khoản Chờ duyệt', 'Tài khoản của bạn đang chờ Quản trị viên duyệt. Vui lòng liên hệ Admin để được phê duyệt!', 'error');
-      return;
+      return false;
     }
 
     if (status && status.isExpired && !status.isAdmin) {
       showToast('Bản quyền đã hết hạn', 'Vui lòng gia hạn gói dịch vụ để cài đặt và sử dụng ứng dụng trên PC.', 'error');
       setAuthTab('upgrade');
       setShowAuthModal(true);
-      return;
+      return false;
     }
 
     // Optimistic UI update
@@ -779,10 +801,12 @@ export const App = () => {
       }
     }));
 
+    let succeeded = false;
     setLoadingApp(appId);
     try {
       const res = await ipc.invoke('app-manager:install', appId);
       if (res && res.success) {
+        succeeded = true;
         showToast('Cài đặt thành công!', res.message || `Đã cài đặt ${appId} vào Windows & Control Panel`, 'success');
       } else {
         showToast('Cài đặt thất bại', res?.message || 'Có lỗi xảy ra', 'error');
@@ -793,6 +817,7 @@ export const App = () => {
       setLoadingApp(null);
       await fetchStatus();
     }
+    return succeeded;
   };
 
   const handleUninstallApp = async (appId: string, e?: React.MouseEvent) => {
@@ -854,18 +879,25 @@ export const App = () => {
   };
 
   const handleInstallAll = async () => {
-    if (licenseStatus && licenseStatus.isExpired && licenseStatus.isLoggedIn) {
+    if (licenseStatus && licenseStatus.isExpired && licenseStatus.isLoggedIn && !licenseStatus.isAdmin) {
       showToast('Bản quyền đã hết hạn', 'Vui lòng gia hạn gói dịch vụ để cài đặt các ứng dụng.', 'error');
       setAuthTab('upgrade');
       setShowAuthModal(true);
       return;
     }
     setLoadingApp('all');
+    let okCount = 0;
     for (const app of APPS_LIST) {
-      await handleInstallApp(app.id);
+      if (await handleInstallApp(app.id)) okCount++;
     }
     setLoadingApp(null);
-    showToast('Hoàn tất cài đặt toàn bộ Suite!', 'Tất cả ứng dụng đã được đăng ký vào Windows Control Panel & Desktop', 'success');
+    if (okCount === APPS_LIST.length) {
+      showToast('Hoàn tất cài đặt toàn bộ Suite!', 'Tất cả ứng dụng đã được đăng ký vào Windows Control Panel & Desktop', 'success');
+    } else if (okCount > 0) {
+      showToast('Cài đặt hoàn tất một phần', `Đã cài ${okCount}/${APPS_LIST.length} ứng dụng.`, 'info');
+    } else {
+      showToast('Cài đặt thất bại', 'Không thể cài đặt ứng dụng nào.', 'error');
+    }
   };
 
   // Auth & Subscription Submit Handlers
@@ -878,7 +910,11 @@ export const App = () => {
     }
     setAuthLoading(true);
     const ipc = getIPC();
-    if (!ipc) return;
+    if (!ipc) {
+      setAuthLoading(false);
+      setAuthError('Không thể kết nối tiến trình hệ thống.');
+      return;
+    }
     try {
       const res = await ipc.invoke('license:register', authForm);
       if (res && res.success) {
@@ -905,23 +941,35 @@ export const App = () => {
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-    if (!authForm.email) {
+    if (!loginForm.email) {
       setAuthError('Vui lòng nhập Email!');
       return;
     }
     setAuthLoading(true);
     const ipc = getIPC();
-    if (!ipc) return;
+    if (!ipc) {
+      setAuthLoading(false);
+      setAuthError('Không thể kết nối tiến trình hệ thống.');
+      return;
+    }
     try {
-      const res = await ipc.invoke('license:login', { email: authForm.email, password: authForm.password });
+      const res = await ipc.invoke('license:login', { email: loginForm.email, password: loginForm.password });
       if (res && res.success) {
         try {
           if (rememberPassword) {
-            const encoded = btoa(unescape(encodeURIComponent(authForm.password)));
-            localStorage.setItem('talos.saved_credentials', JSON.stringify({
-              email: authForm.email.trim().toLowerCase(),
-              p: encoded,
-            }));
+            const encRes = await ipc.invoke('auth:encryptSecret', { secret: loginForm.password }).catch(() => null);
+            if (encRes?.encrypted && encRes.value) {
+              localStorage.setItem('talos.saved_credentials', JSON.stringify({
+                email: loginForm.email.trim().toLowerCase(),
+                enc: encRes.value,
+              }));
+            } else {
+              const encoded = btoa(unescape(encodeURIComponent(loginForm.password)));
+              localStorage.setItem('talos.saved_credentials', JSON.stringify({
+                email: loginForm.email.trim().toLowerCase(),
+                p: encoded,
+              }));
+            }
           } else {
             localStorage.removeItem('talos.saved_credentials');
           }
@@ -942,7 +990,11 @@ export const App = () => {
   const handleUpgradeSubmit = async (planId: string) => {
     setAuthLoading(true);
     const ipc = getIPC();
-    if (!ipc) return;
+    if (!ipc) {
+      setAuthLoading(false);
+      setAuthError('Không thể kết nối tiến trình hệ thống.');
+      return;
+    }
     try {
       const res = await ipc.invoke('license:upgrade', { planId });
       if (res && res.success) {
@@ -2256,7 +2308,7 @@ export const App = () => {
                       const isRejected = u.status === 'rejected';
                       const isAdmin = u.role === 'admin';
 
-                      const plan = SUBSCRIPTION_PLANS[u.planId] || { name: u.planId };
+                      const plan = SUBSCRIPTION_PLANS.find((p) => p.id === u.planId) || { name: u.planId };
                       const remainingMs = isApproved ? Math.max(0, (u.expiresAt || 0) - Date.now()) : 0;
                       const remainingDays = Math.floor(remainingMs / (1000 * 60 * 60 * 24));
 
@@ -2642,8 +2694,8 @@ export const App = () => {
                       type="email"
                       required
                       placeholder="email@example.com"
-                      value={authForm.email}
-                      onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
+                      value={loginForm.email}
+                      onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
@@ -2656,8 +2708,8 @@ export const App = () => {
                     <input
                       type="password"
                       placeholder="••••••••"
-                      value={authForm.password}
-                      onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                      value={loginForm.password}
+                      onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>

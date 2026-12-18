@@ -9,7 +9,7 @@ export class AICommandRegistry {
   static all(): CommandDefinition[] {
     return [
       // OFFICEX AI
-      cmd('WORD.AI.OPEN', 'Open OfficeX AI', () => AIEngine.Panel('chat'), 'ctrl+shift+a'),
+      cmd('WORD.AI.OPEN', 'Open OfficeX AI', () => AIEngine.Panel('chat'), 'ctrl+alt+a'),
 
       // GENERATE
       cmd('WORD.AI.GENERATE', 'Generate', () => AIEngine.Rewrite('dialog'), 'ctrl+shift+g'),
@@ -35,7 +35,7 @@ export class AICommandRegistry {
       cmd('WORD.AI.GENERATE.BIBLIOGRAPHY', 'Generate Bibliography', () => AIEngine.Rewrite('bibliography')),
 
       // REWRITE
-      cmd('WORD.AI.REWRITE', 'Rewrite', () => AIEngine.Rewrite('dialog'), 'ctrl+shift+r'),
+      cmd('WORD.AI.REWRITE', 'Rewrite', () => AIEngine.Rewrite('dialog'), 'ctrl+alt+r'),
       cmd('WORD.AI.REWRITE.PROFESSIONAL', 'Professional', () => AIEngine.Rewrite('professional')),
       cmd('WORD.AI.REWRITE.ACADEMIC', 'Academic', () => AIEngine.Rewrite('academic')),
       cmd('WORD.AI.REWRITE.FRIENDLY', 'Friendly', () => AIEngine.Rewrite('friendly')),
@@ -53,7 +53,7 @@ export class AICommandRegistry {
       cmd('WORD.AI.REWRITE.FIX_PUNCTUATION', 'Fix Punctuation', () => AIEngine.Rewrite('fix_punctuation')),
 
       // SUMMARIZE
-      cmd('WORD.AI.SUMMARIZE', 'Summarize', () => AIEngine.Summarize('dialog'), 'ctrl+shift+s'),
+      cmd('WORD.AI.SUMMARIZE', 'Summarize', () => AIEngine.Summarize('dialog'), 'ctrl+alt+s'),
       cmd('WORD.AI.SUMMARIZE.SHORT', 'Short Summary', () => AIEngine.Summarize('short')),
       cmd('WORD.AI.SUMMARIZE.DETAILED', 'Detailed Summary', () => AIEngine.Summarize('detailed')),
       cmd('WORD.AI.SUMMARIZE.EXECUTIVE', 'Executive Summary', () => AIEngine.Summarize('executive')),
@@ -76,7 +76,7 @@ export class AICommandRegistry {
       cmd('WORD.AI.TRANSLATE.TH', 'Thai', () => AIEngine.Translate('th')),
 
       // ASSISTANT & CHAT
-      cmd('WORD.AI.CHAT', 'Open AI Chat', () => AIEngine.Panel('chat'), 'ctrl+shift+c'),
+      cmd('WORD.AI.CHAT', 'Open AI Chat', () => AIEngine.Panel('chat'), 'ctrl+alt+c'),
       cmd('WORD.AI.CHAT.OPEN', 'Open AI Chat', () => AIEngine.Panel('chat')),
       cmd('WORD.AI.NEW_CHAT', 'New Chat', () => AIEngine.Chat('newchat')),
       cmd('WORD.AI.OPEN_SIDEBAR', 'Open AI Sidebar', () => AIEngine.Panel('chat')),

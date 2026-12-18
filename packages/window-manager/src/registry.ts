@@ -3,7 +3,7 @@ import { BrowserWindow } from 'electron';
 
 export interface WindowMetadata {
   id: string;
-  type: 'launcher' | 'settings' | 'document';
+  type: 'launcher' | 'settings' | 'document' | 'updater';
   documentPath?: string;
   browserWindow: BrowserWindow;
 }

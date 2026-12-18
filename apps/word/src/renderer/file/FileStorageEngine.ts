@@ -146,7 +146,7 @@ class FileStorageEngineImpl {
     }
   }
 
-  async writeFile(path: string, content: string, provider: StorageProvider = 'local'): Promise<StorageResult> {
+  async writeFile(path: string, content: any, provider: StorageProvider = 'local'): Promise<StorageResult> {
     try {
       if (provider === 'local') {
         const desktop = await this.getDesktopPath();
@@ -154,19 +154,32 @@ class FileStorageEngineImpl {
           ? path
           : (desktop ? `${desktop}\\${path}` : path);
 
-        // Cache in memory and localStorage for instant opening
-        this._browserFileCache.set(fullPath, { file: new File([content], fullPath), text: content });
-        try { localStorage.setItem(`officex_file_${fullPath}`, content); } catch {}
+        const isBinaryPayload = content && typeof content === 'object' && content.isBinary && typeof content.base64 === 'string';
+        if (!isBinaryPayload && typeof content === 'string') {
+          this._browserFileCache.set(fullPath, { file: new File([content], fullPath), text: content });
+          try { localStorage.setItem(`officex_file_${fullPath}`, content); } catch {}
+        }
 
         const ipc = (window as any).ipc || (window as any).electronAPI;
         if (ipc && typeof ipc.invoke === 'function') {
-          try {
-            await ipc.invoke('fs:writeFile', { path: fullPath, content }, content);
-          } catch {}
+          const ok = isBinaryPayload
+            ? await ipc.invoke('fs:writeFile', { path: fullPath, base64: content.base64, isBinary: true })
+            : await ipc.invoke('fs:writeFile', { path: fullPath, content: typeof content === 'string' ? content : JSON.stringify(content) }, typeof content === 'string' ? content : JSON.stringify(content));
+          if (ok === false) {
+            return { success: false, error: 'Failed to write file to disk.' };
+          }
         } else if (typeof document !== 'undefined') {
           try {
             const fileName = fullPath.split(/[\\/]/).pop() || 'Document.docx';
-            const blob = new Blob([content], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+            let blob: Blob;
+            if (isBinaryPayload) {
+              const bin = atob(content.base64);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+            } else {
+              blob = new Blob([typeof content === 'string' ? content : JSON.stringify(content)], { type: 'text/plain;charset=utf-8' });
+            }
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -177,7 +190,7 @@ class FileStorageEngineImpl {
             setTimeout(() => URL.revokeObjectURL(url), 1000);
           } catch {}
         }
-        const file = this.makeFileInfo(fullPath, provider, content);
+        const file = this.makeFileInfo(fullPath, provider, typeof content === 'string' ? content : '');
         this.addToRecent(file);
         return { success: true, file };
       }

@@ -8,23 +8,36 @@ if (-not $WorkspaceRoot) {
     $WorkspaceRoot = (Get-Item -Path ".").FullName
 }
 
-$BinDir = Join-Path $WorkspaceRoot "bin"
+$IsProgramFiles = $WorkspaceRoot -match 'Program Files'
+if ($IsProgramFiles) {
+    $WritableRoot = Join-Path $env:LOCALAPPDATA "TalosOffice"
+} else {
+    $WritableRoot = $WorkspaceRoot
+}
+
+$BinDir = Join-Path $WritableRoot "bin"
 if (-not (Test-Path $BinDir)) { 
     New-Item -ItemType Directory -Path $BinDir -Force | Out-Null 
 }
 
-$StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Workplace Suite"
+$ScriptsOutDir = Join-Path $WritableRoot "scripts"
+if (-not (Test-Path $ScriptsOutDir)) {
+    New-Item -ItemType Directory -Path $ScriptsOutDir -Force | Out-Null
+}
+
+$StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Talos Office"
 if (-not (Test-Path $StartMenuDir)) { 
     New-Item -ItemType Directory -Path $StartMenuDir -Force | Out-Null 
 }
 
-# Define Application Metadata
+# Define Application Metadata (matches WindowsAppInstallerService WORKPLACE_APPS displayName)
 switch ($AppId.ToLower()) {
     "word" {
-        $DisplayName = "Workplace Word"
+        $DisplayName = "Talos Word"
+        $LegacyNames = @("Workplace Word")
         $RegKey = "Workplace_Word"
         $Version = "1.0.0"
-        $Publisher = "Workplace Suite Inc."
+        $Publisher = "Talos Office"
         $Description = "Soan thao van ban, bao cao va de an chuyen nghiep (.docx, .doc)"
         $Extensions = @(".docx", ".doc", ".dotx")
         $ProgId = "Workplace.Word.Document"
@@ -33,10 +46,11 @@ switch ($AppId.ToLower()) {
         $ExeName = "Workplace-Word"
     }
     "excel" {
-        $DisplayName = "Workplace Excel"
+        $DisplayName = "Talos Excel"
+        $LegacyNames = @("Workplace Excel")
         $RegKey = "Workplace_Excel"
         $Version = "1.0.0"
-        $Publisher = "Workplace Suite Inc."
+        $Publisher = "Talos Office"
         $Description = "Bang tinh thong minh, cong thuc tu dong va bieu do du lieu (.xlsx, .xls, .csv)"
         $Extensions = @(".xlsx", ".xls", ".csv", ".xltx")
         $ProgId = "Workplace.Excel.Sheet"
@@ -45,10 +59,11 @@ switch ($AppId.ToLower()) {
         $ExeName = "Workplace-Excel"
     }
     "powerpoint" {
-        $DisplayName = "Workplace PowerPoint"
+        $DisplayName = "Talos PowerPoint"
+        $LegacyNames = @("Workplace PowerPoint")
         $RegKey = "Workplace_PowerPoint"
         $Version = "1.0.0"
-        $Publisher = "Workplace Suite Inc."
+        $Publisher = "Talos Office"
         $Description = "Thiet ke slide trinh chieu, hieu ung va AI Generator (.pptx, .ppt)"
         $Extensions = @(".pptx", ".ppt", ".potx")
         $ProgId = "Workplace.PowerPoint.Presentation"
@@ -57,10 +72,11 @@ switch ($AppId.ToLower()) {
         $ExeName = "Workplace-PowerPoint"
     }
     "ai" {
-        $DisplayName = "Workplace AI Assistant"
+        $DisplayName = "Talos AI"
+        $LegacyNames = @("Workplace AI Assistant")
         $RegKey = "Workplace_AI"
         $Version = "1.0.0"
-        $Publisher = "Workplace Suite Inc."
+        $Publisher = "Talos Office"
         $Description = "Tro ly AI sang tao, phan tich tai lieu va viet noi dung"
         $Extensions = @()
         $ProgId = "Workplace.AI.Bot"
@@ -69,11 +85,12 @@ switch ($AppId.ToLower()) {
         $ExeName = "Workplace-AI"
     }
     "suite" {
-        $DisplayName = "Workplace Suite Hub"
+        $DisplayName = "Talos Office"
+        $LegacyNames = @("Workplace Suite Hub")
         $RegKey = "Workplace_Suite"
         $Version = "1.0.0"
-        $Publisher = "Workplace Suite Inc."
-        $Description = "Bo ung dung van phong Workplace tron bo"
+        $Publisher = "Talos Office"
+        $Description = "Bo ung dung van phong Talos Office tron bo"
         $Extensions = @()
         $ProgId = "Workplace.Suite.Hub"
         $CliArg = ""
@@ -89,7 +106,7 @@ switch ($AppId.ToLower()) {
 $DesktopPath = Join-Path ([System.Environment]::GetFolderPath("Desktop")) "$DisplayName.lnk"
 $StartMenuPath = Join-Path $StartMenuDir "$DisplayName.lnk"
 $LauncherCmd = Join-Path $BinDir "$ExeName.cmd"
-$UninstallerCmd = Join-Path $WorkspaceRoot "scripts\uninstall-$AppId.cmd"
+$UninstallerCmd = Join-Path $ScriptsOutDir "uninstall-$AppId.cmd"
 
 if ($Action -eq "install") {
     Write-Host "==========================================================" -ForegroundColor Cyan
@@ -99,6 +116,8 @@ if ($Action -eq "install") {
     # 1. Tao VBS launcher (khong hien console den)
     # 1. Tim electron executable / packaged exe
     $PackagedExeCandidates = @(
+        (Join-Path (Split-Path -Parent $WorkspaceRoot) "Talos Office.exe"),
+        (Join-Path $WorkspaceRoot "Talos Office.exe"),
         (Join-Path (Split-Path -Parent $WorkspaceRoot) "Workplace Launcher.exe"),
         (Join-Path (Split-Path -Parent $WorkspaceRoot) "OfficeX.exe"),
         (Join-Path $WorkspaceRoot "Workplace Launcher.exe"),
@@ -171,9 +190,13 @@ if ($Action -eq "install") {
     $UninstScript = "@echo off`r`necho Dang go cai dat $DisplayName...`r`npowershell -NoProfile -ExecutionPolicy Bypass -Command `"& { & '$WorkspaceRoot\scripts\install-app.ps1' -Action uninstall -AppId '$AppId' }`"`r`necho Da go cai dat $DisplayName.`r`npause"
     [System.IO.File]::WriteAllText($UninstallerCmd, $UninstScript, [System.Text.Encoding]::ASCII)
 
-    $IconPath = Join-Path $WorkspaceRoot "resources\icons\$AppId.ico"
-    if (-not (Test-Path $IconPath)) {
-        $IconPath = $ElectronExe
+    $IconCandidates = @(
+        (Join-Path $WorkspaceRoot "resources\icons\$AppId.ico"),
+        (Join-Path $WorkspaceRoot "icons\$AppId.ico")
+    )
+    $IconPath = $ElectronExe
+    foreach ($ic in $IconCandidates) {
+        if (Test-Path $ic) { $IconPath = $ic; break }
     }
 
     # 3. Tao Shortcuts tro truc tiep vao executable (chuan GUI native Windows, 0% man den, 100% toc do)
@@ -317,6 +340,10 @@ if ($Action -eq "install") {
     foreach ($d in $PossibleDesktops) {
         $p = Join-Path $d "$DisplayName.lnk"
         if (Test-Path $p) { Remove-Item -Path $p -Force -ErrorAction SilentlyContinue | Out-Null }
+        foreach ($legacy in $LegacyNames) {
+            $lp = Join-Path $d "$legacy.lnk"
+            if (Test-Path $lp) { Remove-Item -Path $lp -Force -ErrorAction SilentlyContinue | Out-Null }
+        }
     }
     if (Test-Path $StartMenuPath) { Remove-Item -Path $StartMenuPath -Force -ErrorAction SilentlyContinue | Out-Null }
 

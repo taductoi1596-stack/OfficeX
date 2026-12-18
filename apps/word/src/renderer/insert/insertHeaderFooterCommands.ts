@@ -77,6 +77,13 @@ export class InsertHeaderFooterCommandRegistry {
       cmd('WORD.INSERT.PAGENUMBER.MARGIN', 'Page Margin', () => InsertHeaderFooterEngine.PageNumber('margin')),
       cmd('WORD.INSERT.PAGENUMBER.CURRENTPOSITION', 'Current Position', () => InsertHeaderFooterEngine.PageNumber('currentposition')),
       cmd('WORD.INSERT.PAGENUMBER.FORMAT', 'Format Page Number', () => InsertHeaderFooterEngine.PageNumber('format')),
+      cmd('WORD.INSERT.PAGE_NUMBER.FORMAT', 'Format Page Number', (api, payload) => {
+        InsertHeaderFooterEngine.PageNumber('format');
+        const legacy = api?.getLegacy?.();
+        if (legacy && payload) {
+          legacy.setPageNumberFormat?.(payload);
+        }
+      }),
       cmd('WORD.INSERT.PAGENUMBER.REMOVE', 'Remove Page Number', () => InsertHeaderFooterEngine.PageNumber('remove')),
 
       // DATE TIME

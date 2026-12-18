@@ -57,7 +57,9 @@ class ShortcutManagerImpl {
     for (const cmd of allCmds) {
       if (cmd.shortcut) {
         const key = shortcutToKey(cmd.shortcut);
-        this.registryMap.set(key, cmd.id);
+        if (!this.registryMap.has(key)) {
+          this.registryMap.set(key, cmd.id);
+        }
       }
     }
   }

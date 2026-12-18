@@ -189,14 +189,65 @@ function httpGetBuffer(
   });
 }
 
+export function applyPendingOtaSync(userDataDir?: string): boolean {
+  const baseDir = userDataDir || getUserDataDir();
+  const pendingApps = path.join(baseDir, 'ota-apps-pending');
+  const pendingVersion = path.join(baseDir, 'ota-version.pending.json');
+  const liveApps = path.join(baseDir, 'ota-apps');
+  const liveVersion = path.join(baseDir, 'ota-version.json');
+  const backupApps = path.join(baseDir, 'ota-apps-backup');
+
+  if (!fs.existsSync(pendingApps)) return false;
+
+  try {
+    if (fs.existsSync(backupApps)) {
+      fs.rmSync(backupApps, { recursive: true, force: true });
+    }
+    if (fs.existsSync(liveApps)) {
+      try {
+        fs.renameSync(liveApps, backupApps);
+      } catch {
+        fs.rmSync(liveApps, { recursive: true, force: true });
+      }
+    }
+    fs.mkdirSync(path.dirname(liveApps), { recursive: true });
+    fs.renameSync(pendingApps, liveApps);
+    if (fs.existsSync(pendingVersion)) {
+      try {
+        fs.copyFileSync(pendingVersion, liveVersion);
+        fs.unlinkSync(pendingVersion);
+      } catch {}
+    }
+    if (fs.existsSync(backupApps)) {
+      try { fs.rmSync(backupApps, { recursive: true, force: true }); } catch {}
+    }
+    console.log('[OTA] Applied staged update to', liveApps);
+    return true;
+  } catch (err) {
+    console.error('[OTA] Failed to apply pending update:', err);
+    if (!fs.existsSync(liveApps) && fs.existsSync(backupApps)) {
+      try { fs.renameSync(backupApps, liveApps); } catch {}
+    }
+    return false;
+  }
+}
+
 @injectable()
 export class VersionManager {
   public getOtaVersionFile(): string {
     return path.join(getUserDataDir(), 'ota-version.json');
   }
 
+  public getPendingOtaVersionFile(): string {
+    return path.join(getUserDataDir(), 'ota-version.pending.json');
+  }
+
   public getOtaAppsDir(): string {
     return path.join(getUserDataDir(), 'ota-apps');
+  }
+
+  public getPendingOtaAppsDir(): string {
+    return path.join(getUserDataDir(), 'ota-apps-pending');
   }
 
   public getConfigFile(): string {
@@ -307,12 +358,12 @@ export class DownloadManager extends EventEmitter {
 
   public async downloadAndExtractOta(
     manifest: { latestVersion: string; bundleUrl: string; sha256?: string; notes?: string },
-    otaAppsDir: string,
-    otaVersionFile: string
+    pendingAppsDir: string,
+    pendingVersionFile: string
   ): Promise<void> {
     if (this.isDownloading) return;
     this.isDownloading = true;
-    const stagingDir = path.join(path.dirname(otaAppsDir), 'ota-staging');
+    const stagingDir = path.join(path.dirname(pendingAppsDir), 'ota-staging');
 
     try {
       this.emit('progress', {
@@ -345,15 +396,15 @@ export class DownloadManager extends EventEmitter {
       }
       extractZipBuffer(zipBuf, stagingDir);
 
-      this.emit('progress', { progress: 92, status: 'Đang cài đặt nóng bản cập nhật...' });
-      if (fs.existsSync(otaAppsDir)) {
-        fs.rmSync(otaAppsDir, { recursive: true, force: true });
+      this.emit('progress', { progress: 92, status: 'Đang chuẩn bị gói cài đặt nóng...' });
+      if (fs.existsSync(pendingAppsDir)) {
+        fs.rmSync(pendingAppsDir, { recursive: true, force: true });
       }
-      fs.mkdirSync(path.dirname(otaAppsDir), { recursive: true });
-      fs.renameSync(stagingDir, otaAppsDir);
+      fs.mkdirSync(path.dirname(pendingAppsDir), { recursive: true });
+      fs.renameSync(stagingDir, pendingAppsDir);
 
       fs.writeFileSync(
-        otaVersionFile,
+        pendingVersionFile,
         JSON.stringify(
           {
             version: manifest.latestVersion,
@@ -467,8 +518,8 @@ export class UpdateService {
             sha256: check.sha256,
             notes: check.notes,
           },
-          this.versionManager.getOtaAppsDir(),
-          this.versionManager.getOtaVersionFile()
+          this.versionManager.getPendingOtaAppsDir(),
+          this.versionManager.getPendingOtaVersionFile()
         );
         this.otaApplied = true;
         return true;

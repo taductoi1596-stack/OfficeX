@@ -15,7 +15,7 @@ const noop = () => {};
 
 export const ChatCommands: CommandDefinition[] = [
   // --- Chat Panel ---
-  { id: 'WORD.AI.CHAT.OPEN', name: 'Open AI Chat', shortcut: 'Ctrl+Shift+A', handler: () => { document.dispatchEvent(new CustomEvent('toggle-ai-chat-panel')); } },
+  { id: 'WORD.AI.CHAT.OPEN', name: 'Open AI Chat', shortcut: 'Ctrl+Alt+A', handler: () => { document.dispatchEvent(new CustomEvent('toggle-ai-chat-panel')); } },
   { id: 'WORD.AI.CHAT.CLOSE', name: 'Close AI Chat', shortcut: 'Esc', handler: noop },
   { id: 'WORD.AI.CHAT.TOGGLE', name: 'Toggle AI Chat', handler: noop },
   { id: 'WORD.AI.CHAT.PIN', name: 'Pin Chat Panel', handler: noop },
@@ -44,7 +44,7 @@ export const ChatCommands: CommandDefinition[] = [
   { id: 'WORD.AI.PROMPT.SEND', name: 'Send Prompt', shortcut: 'Enter', handler: noop },
   { id: 'WORD.AI.PROMPT.MULTILINE', name: 'New Line', shortcut: 'Shift+Enter', handler: noop },
   { id: 'WORD.AI.PROMPT.STOP', name: 'Stop Streaming', shortcut: 'Esc', handler: noop },
-  { id: 'WORD.AI.PROMPT.RETRY', name: 'Retry', shortcut: 'Ctrl+R', handler: noop },
+  { id: 'WORD.AI.PROMPT.RETRY', name: 'Retry', handler: noop },
   { id: 'WORD.AI.PROMPT.REGENERATE', name: 'Regenerate', shortcut: 'Ctrl+Shift+R', handler: noop },
   { id: 'WORD.AI.PROMPT.EDIT', name: 'Edit Prompt', handler: noop },
   { id: 'WORD.AI.PROMPT.COPY', name: 'Copy Prompt', handler: noop },

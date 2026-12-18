@@ -7,6 +7,12 @@ import type { DocModel } from './document/DocumentTypes';
 
 export function FindPane({ onClose }: { onClose: () => void }) {
   const { documentRoot } = useEngines() as any;
+  const docModel: DocModel = useMemo(() => {
+    const legacyDoc = (EditorAPI.getLegacy() as any)?.getDocModel?.();
+    if (legacyDoc && Array.isArray(legacyDoc.paras)) return legacyDoc;
+    if (documentRoot && Array.isArray(documentRoot.paras)) return documentRoot;
+    return { paras: [], sections: [] } as any;
+  }, [documentRoot]);
   const [query, setQuery] = useState('');
   const [activeTab, setActiveTab] = useState('Headings');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -23,13 +29,13 @@ export function FindPane({ onClose }: { onClose: () => void }) {
       if (query.trim() === '') {
         setResults([]);
       } else {
-        const res = FindEngine.searchAll(documentRoot, query, false);
+        const res = FindEngine.searchAll(docModel, query, false);
         setResults(res);
       }
     }, 200);
 
     return () => clearTimeout(handler);
-  }, [query, documentRoot]);
+  }, [query, docModel]);
 
   // Handle Result Click -> Navigate
   const handleResultClick = (res: SearchResult) => {
@@ -94,11 +100,11 @@ export function FindPane({ onClose }: { onClose: () => void }) {
       {/* Results Body */}
       <div className="flex-1 overflow-y-auto bg-white p-2">
         {activeTab === 'Headings' && (
-          <HeadingsTree documentRoot={documentRoot} searchQuery={query} />
+          <HeadingsTree documentRoot={docModel} searchQuery={query} />
         )}
         
         {activeTab === 'Pages' && (
-          <PagesThumbnails documentRoot={documentRoot} />
+          <PagesThumbnails documentRoot={docModel} />
         )}
 
         {activeTab === 'Results' && (
@@ -152,7 +158,7 @@ function HeadingsTree({ documentRoot, searchQuery }: { documentRoot: DocModel, s
   // Extract all headings
   const headings = useMemo(() => {
     const list: { id: string, text: string, level: number }[] = [];
-    documentRoot.paras.forEach((para: any) => {
+    (documentRoot?.paras || []).forEach((para: any) => {
       const styleId = para.fmt?.styleId || '';
       if (styleId.startsWith('Heading ')) {
         const level = parseInt(styleId.replace('Heading ', ''), 10) || 1;
@@ -202,26 +208,22 @@ function HeadingsTree({ documentRoot, searchQuery }: { documentRoot: DocModel, s
 }
 
 // ─── PAGES THUMBNAILS COMPONENT ────────────────────────────────────────────
-function PagesThumbnails({ documentRoot }: { documentRoot: any }) {
-  // Since we don't have a real pagination engine, we'll fake pagination
-  // by grouping paragraphs. Assume ~30 paragraphs per page.
+function PagesThumbnails({ documentRoot }: { documentRoot: DocModel }) {
   const pages = useMemo(() => {
     const pgs = [];
-    let pCount = documentRoot.paras.length;
-    let pageCount = Math.ceil(pCount / 30);
+    const paras = documentRoot?.paras || [];
+    let pageCount = Math.ceil(paras.length / 30);
     if (pageCount === 0) pageCount = 1;
 
     for (let i = 0; i < pageCount; i++) {
-      // Get snippet from first paragraph of the page
       const firstParaIndex = i * 30;
-      const firstPara = documentRoot.children[firstParaIndex];
-      let snippet = '';
-      if (firstPara) snippet = firstPara.getText().substring(0, 100);
+      const firstPara = paras[firstParaIndex];
+      const snippet = firstPara ? paraText(firstPara).substring(0, 100) : '';
 
       pgs.push({
         pageNumber: i + 1,
         snippet,
-        paraId: firstPara ? firstPara.id : documentRoot.children[0]?.id
+        paraId: firstPara ? firstPara.id : paras[0]?.id
       });
     }
     return pgs;

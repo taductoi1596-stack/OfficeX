@@ -4,7 +4,7 @@ import { WindowRegistry } from './registry';
 import path from 'path';
 
 export interface CreateWindowOptions {
-  type: 'launcher' | 'settings' | 'document';
+  type: 'launcher' | 'settings' | 'document' | 'updater';
   id?: string;
   documentPath?: string;
   url: string;

@@ -166,7 +166,7 @@ export function TableLayoutRibbon() {
   const [showAltTextModal, setShowAltTextModal] = useState(false);
   const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0 });
 
-  const legacyApi = EditorAPI.getLegacy() as any;
+  const getLegacy = () => EditorAPI.getLegacy() as any;
 
   const closeAllMenus = () => {
     setShowSelectMenu(false);
@@ -198,19 +198,19 @@ export function TableLayoutRibbon() {
           {showSelectMenu && createPortal(
             <div className="fixed z-[9999] bg-white border border-[#D6D6D6] shadow-xl py-1 rounded-[6px] min-w-[140px] text-[13px] text-slate-700"
               style={{ top: dropdownPos.top + 4, left: dropdownPos.left }}>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.selectTable?.(); setShowSelectMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.selectTable?.(); setShowSelectMenu(false); }}>
                 <IconSelectTable />
                 <span>Bảng</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.selectColumn?.(); setShowSelectMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.selectColumn?.(); setShowSelectMenu(false); }}>
                 <IconSelectCol />
                 <span>Cột</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.selectRow?.(); setShowSelectMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.selectRow?.(); setShowSelectMenu(false); }}>
                 <IconSelectRow />
                 <span>Hàng</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.selectCell?.(); setShowSelectMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.selectCell?.(); setShowSelectMenu(false); }}>
                 <IconSelectCell />
                 <span>Ô</span>
               </button>
@@ -237,19 +237,19 @@ export function TableLayoutRibbon() {
           {showDeleteMenu && createPortal(
             <div className="fixed z-[9999] bg-white border border-[#D6D6D6] shadow-xl py-1 rounded-[6px] min-w-[150px] text-[13px] text-slate-700"
               style={{ top: dropdownPos.top + 4, left: dropdownPos.left }}>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.deleteTable?.(); setShowDeleteMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.deleteTable?.(); setShowDeleteMenu(false); }}>
                 <IconDeleteTable />
                 <span>Xóa bỏ Bảng</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.deleteColumn?.(); setShowDeleteMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.deleteColumn?.(); setShowDeleteMenu(false); }}>
                 <IconDeleteCol />
                 <span>Xóa Cột</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.deleteRow?.(); setShowDeleteMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.deleteRow?.(); setShowDeleteMenu(false); }}>
                 <IconDeleteRow />
                 <span>Xóa bỏ Hàng</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.deleteCell?.(); setShowDeleteMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { (getLegacy()?.deleteCell ?? getLegacy()?.deleteRow)?.(); setShowDeleteMenu(false); }}>
                 <IconDeleteCell />
                 <span>Xóa ô</span>
               </button>
@@ -276,19 +276,19 @@ export function TableLayoutRibbon() {
           {showInsertMenu && createPortal(
             <div className="fixed z-[9999] bg-white border border-[#D6D6D6] shadow-xl py-1 rounded-[6px] min-w-[170px] text-[13px] text-slate-700"
               style={{ top: dropdownPos.top + 4, left: dropdownPos.left }}>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.insertRow?.('above'); setShowInsertMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.insertRow?.('above'); setShowInsertMenu(false); }}>
                 <IconInsertAbove />
                 <span>Chèn hàng ở trên</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.insertRow?.('below'); setShowInsertMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.insertRow?.('below'); setShowInsertMenu(false); }}>
                 <IconInsertBelow />
                 <span>Chèn hàng bên dưới</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.insertColumn?.('left'); setShowInsertMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.insertColumn?.('left'); setShowInsertMenu(false); }}>
                 <IconInsertLeft />
                 <span>Chèn cột bên trái</span>
               </button>
-              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { legacyApi?.insertColumn?.('right'); setShowInsertMenu(false); }}>
+              <button className="w-full text-left px-3 py-1.5 hover:bg-slate-100 flex items-center gap-2.5" onClick={() => { getLegacy()?.insertColumn?.('right'); setShowInsertMenu(false); }}>
                 <IconInsertRight />
                 <span>Chèn cột bên phải</span>
               </button>
@@ -303,7 +303,7 @@ export function TableLayoutRibbon() {
         <div className="flex gap-1 h-full items-center">
           <button 
             className="flex flex-col items-center gap-[2px] hover:bg-slate-100 p-1 rounded min-w-[48px]"
-            onClick={() => legacyApi?.mergeCells?.()}
+            onClick={() => getLegacy()?.mergeCells?.()}
           >
             <I.Grid size={20} className="text-[#2b579a] p-0.5" />
             <span className="text-[10px] text-slate-700 mt-0.5 flex flex-col items-center leading-tight">
@@ -325,7 +325,7 @@ export function TableLayoutRibbon() {
       <SplitCellsModal 
         isOpen={showSplitModal}
         onClose={() => setShowSplitModal(false)}
-        onSplit={(c, r) => legacyApi?.splitCell?.(c, r)}
+        onSplit={(c, r) => getLegacy()?.splitCell?.(c, r)}
       />
 
       {/* Kích cỡ Ô */}
@@ -344,7 +344,7 @@ export function TableLayoutRibbon() {
                   onChange={(e) => {
                     const val = parseFloat(e.target.value) || 0.529;
                     setHeight(val.toString());
-                    legacyApi?.setRowHeight?.(val * 37.8);
+                    getLegacy()?.setRowHeight?.(val * 37.8);
                   }} 
                 />
                 <div className="flex flex-col border-l border-slate-300 bg-slate-50 w-[16px] shrink-0">
@@ -352,7 +352,7 @@ export function TableLayoutRibbon() {
                     onClick={() => {
                       const newH = Math.round(((parseFloat(height) || 0.529) + 0.1) * 100) / 100;
                       setHeight(newH.toString());
-                      legacyApi?.setRowHeight?.(newH * 37.8);
+                      getLegacy()?.setRowHeight?.(newH * 37.8);
                     }}
                     className="h-[10px] flex items-center justify-center hover:bg-slate-200 border-b border-slate-300"
                   >
@@ -362,7 +362,7 @@ export function TableLayoutRibbon() {
                     onClick={() => {
                       const newH = Math.max(0.1, Math.round(((parseFloat(height) || 0.529) - 0.1) * 100) / 100);
                       setHeight(newH.toString());
-                      legacyApi?.setRowHeight?.(newH * 37.8);
+                      getLegacy()?.setRowHeight?.(newH * 37.8);
                     }}
                     className="h-[10px] flex items-center justify-center hover:bg-slate-200"
                   >
@@ -384,7 +384,7 @@ export function TableLayoutRibbon() {
                   onChange={(e) => {
                     const val = parseFloat(e.target.value) || 0.529;
                     setWidth(val.toString());
-                    legacyApi?.setColumnWidth?.(val * 37.8);
+                    getLegacy()?.setColumnWidth?.(val * 37.8);
                   }} 
                 />
                 <div className="flex flex-col border-l border-slate-300 bg-slate-50 w-[16px] shrink-0">
@@ -392,7 +392,7 @@ export function TableLayoutRibbon() {
                     onClick={() => {
                       const newW = Math.round(((parseFloat(width) || 0.529) + 0.1) * 100) / 100;
                       setWidth(newW.toString());
-                      legacyApi?.setColumnWidth?.(newW * 37.8);
+                      getLegacy()?.setColumnWidth?.(newW * 37.8);
                     }}
                     className="h-[10px] flex items-center justify-center hover:bg-slate-200 border-b border-slate-300"
                   >
@@ -402,7 +402,7 @@ export function TableLayoutRibbon() {
                     onClick={() => {
                       const newW = Math.max(0.2, Math.round(((parseFloat(width) || 0.529) - 0.1) * 100) / 100);
                       setWidth(newW.toString());
-                      legacyApi?.setColumnWidth?.(newW * 37.8);
+                      getLegacy()?.setColumnWidth?.(newW * 37.8);
                     }}
                     className="h-[10px] flex items-center justify-center hover:bg-slate-200"
                   >
@@ -415,13 +415,13 @@ export function TableLayoutRibbon() {
           
           <div className="flex flex-col gap-1 justify-center h-full pr-1">
             <button 
-              onClick={() => legacyApi?.distributeRows?.()}
+              onClick={() => getLegacy()?.distributeRows?.()}
               className="flex items-center gap-1.5 text-[11px] text-slate-700 hover:bg-slate-100 px-1.5 py-0.5 rounded"
             >
               <DistributeRowsIcon /> Phân phối các Hàng
             </button>
             <button 
-              onClick={() => legacyApi?.distributeColumns?.()}
+              onClick={() => getLegacy()?.distributeColumns?.()}
               className="flex items-center gap-1.5 text-[11px] text-slate-700 hover:bg-slate-100 px-1.5 py-0.5 rounded"
             >
               <DistributeColsIcon /> Phân phối các Cột
@@ -449,7 +449,7 @@ export function TableLayoutRibbon() {
                 key={cfg.id}
                 onClick={() => {
                   setAlign(cfg.id);
-                  legacyApi?.setCellAlignment?.(cfg.align as any, cfg.vAlign as any);
+                  getLegacy()?.setCellAlignment?.(cfg.align as any, cfg.vAlign as any);
                 }}
                 className={`w-[22px] h-[22px] flex items-center justify-center rounded-[2px] transition-colors ${align === cfg.id ? 'bg-white border border-slate-300 shadow-sm' : 'hover:bg-slate-200 border border-transparent'}`}
               >
@@ -464,7 +464,7 @@ export function TableLayoutRibbon() {
       <RGroup label="Dữ liệu">
         <div className="flex gap-1 h-full items-center">
           <button 
-            onClick={() => legacyApi?.sortRowsAscending?.()}
+            onClick={() => getLegacy()?.sortRowsAscending?.()}
             title="Sắp xếp tăng dần theo cột đầu tiên"
             className="flex flex-col items-center gap-[2px] hover:bg-slate-100 p-1 rounded min-w-[48px]"
           >
@@ -474,7 +474,7 @@ export function TableLayoutRibbon() {
             </span>
           </button>
           <button 
-            onClick={() => legacyApi?.sortRowsDescending?.()}
+            onClick={() => getLegacy()?.sortRowsDescending?.()}
             title="Sắp xếp giảm dần theo cột đầu tiên"
             className="flex flex-col items-center gap-[2px] hover:bg-slate-100 p-1 rounded min-w-[48px]"
           >
@@ -506,7 +506,7 @@ export function TableLayoutRibbon() {
       <AltTextModal
         isOpen={showAltTextModal}
         onClose={() => setShowAltTextModal(false)}
-        onSave={(title, text) => legacyApi?.setAltText?.(title, text)}
+        onSave={(title, text) => getLegacy()?.setAltText?.(title, text)}
       />
     </div>
   );

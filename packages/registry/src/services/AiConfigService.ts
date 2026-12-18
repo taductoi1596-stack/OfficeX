@@ -194,7 +194,8 @@ function requestJson(
   method: 'GET' | 'POST',
   headers: Record<string, string>,
   body?: string,
-  timeoutMs = 10000
+  timeoutMs = 10000,
+  redirectsLeft = 3
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     let parsed: URL;
@@ -216,11 +217,23 @@ function requestJson(
         },
       },
       (res) => {
+        const status = res.statusCode ?? 0;
+        const location = res.headers.location;
+        if (redirectsLeft > 0 && location && [301, 302, 303, 307, 308].includes(status)) {
+          res.resume();
+          const nextUrl = new URL(location, parsed).href;
+          const nextMethod: 'GET' | 'POST' = status === 303 ? 'GET' : method;
+          const nextBody = nextMethod === 'GET' ? undefined : body;
+          requestJson(nextUrl, nextMethod, headers, nextBody, timeoutMs, redirectsLeft - 1)
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('end', () => {
           resolve({
-            status: res.statusCode ?? 0,
+            status,
             body: Buffer.concat(chunks).toString('utf-8'),
           });
         });
@@ -669,7 +682,8 @@ export class AiConfigService {
     maxTokens: number | undefined,
     onToken: (token: string) => void,
     isCancelled: () => boolean,
-    setActiveReq: (req: http.ClientRequest | null) => void
+    setActiveReq: (req: http.ClientRequest | null) => void,
+    redirectsLeft = 3
   ): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       const parsed = new URL(targetUrl);
@@ -700,6 +714,16 @@ export class AiConfigService {
 
       const req = client.request(parsed, { method: 'POST', headers }, (res) => {
         const status = res.statusCode ?? 0;
+        const location = res.headers.location;
+        if (redirectsLeft > 0 && location && [301, 302, 307, 308].includes(status)) {
+          res.resume();
+          const nextUrl = new URL(location, parsed).href;
+          this.streamSingleEndpoint(
+            nextUrl, useOpenAi, token, model, messages, temperature, maxTokens,
+            onToken, isCancelled, setActiveReq, redirectsLeft - 1
+          ).then(resolve).catch(reject);
+          return;
+        }
         if (status < 200 || status >= 300) {
           const errChunks: Buffer[] = [];
           res.on('data', (c: Buffer) => errChunks.push(c));

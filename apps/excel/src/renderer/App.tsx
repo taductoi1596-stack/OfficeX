@@ -53,6 +53,29 @@ const minimizeWindow = () => (electronAPI?.minimizeWindow ? electronAPI.minimize
 const maximizeWindow = () => (electronAPI?.maximizeWindow ? electronAPI.maximizeWindow() : ipc?.invoke('window-maximize'));
 
 let sheetClipboard: any = null;
+const getCellEditText = (cell: any): string => String(cell?.formula ?? cell?.value ?? '');
+const formatCellDisplay = (rawVal: any, fmt: any): string => {
+  if (rawVal === undefined || rawVal === null || rawVal === '') return '';
+  const nf = fmt?.numberFormat;
+  if (!nf || nf === 'general' || nf === 'text') return String(rawVal);
+  const num = typeof rawVal === 'number' ? rawVal : Number(String(rawVal).trim());
+  if (isNaN(num)) return String(rawVal);
+  const dec = typeof fmt?.decimalPlaces === 'number' ? Math.max(0, Math.min(8, fmt.decimalPlaces)) : 2;
+  if (nf === 'number' || nf === 'comma') {
+    return num.toLocaleString('en-US', {
+      minimumFractionDigits: nf === 'comma' ? 0 : dec,
+      maximumFractionDigits: dec,
+    });
+  }
+  if (nf === 'currency' || nf === 'accounting') {
+    const sym = fmt?.currencySymbol || '₫';
+    const formatted = num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: dec });
+    return sym === '$' ? `$${formatted}` : `${formatted} ${sym}`;
+  }
+  if (nf === 'percentage') return `${(num * 100).toFixed(dec)}%`;
+  if (nf === 'scientific') return num.toExponential(dec);
+  return String(rawVal);
+};
 
 const ExcelApp = () => {
   const { historyManager, dispatcher, cacheManager, documentManager, activeDocumentId } = useExcelEngines();
@@ -68,7 +91,7 @@ const ExcelApp = () => {
   const [showFormatSidebar, setShowFormatSidebar] = useState(false);
   const [cfDialogState, setCfDialogState] = useState<'highlight' | 'topBottom' | 'newRule' | 'manageRules' | null>(null);
   const [fileMenuSection, setFileMenuSection] = useState<any>('new');
-  const [historyState, setHistoryState] = useState({ stack: [] as string[], index: -1 });
+  const [historyBySheet, setHistoryBySheet] = useState<Record<string, { stack: string[], index: number }>>({});
   const [fontState, setFontState] = useState({
     fontFamily: 'Calibri',
     fontSize: 11,
@@ -217,11 +240,43 @@ const ExcelApp = () => {
       if (lower.endsWith('.tsv') && currentSheet) {
         return CsvParser.stringifyWorksheet(currentSheet, '\t');
       }
+      if ((lower.endsWith('.html') || lower.endsWith('.htm') || lower.endsWith('.pdf')) && currentSheet) {
+        const rowsMap = new Map<number, Map<number, any>>();
+        let maxC = 1;
+        for (const c of currentSheet.getCellsMap().values()) {
+          if (c.value === null || c.value === undefined || c.value === '') continue;
+          if (!rowsMap.has(c.row)) rowsMap.set(c.row, new Map());
+          rowsMap.get(c.row)!.set(c.col, c);
+          if (c.col > maxC) maxC = c.col;
+        }
+        const sortedR = Array.from(rowsMap.keys()).sort((a, b) => a - b);
+        const rowsHtml = sortedR.map(r => {
+          let tds = '';
+          for (let col = 1; col <= maxC; col++) {
+            const cell = rowsMap.get(r)!.get(col);
+            const raw = String(cell?.value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const f = cell?.format || {};
+            const style = [
+              f.fontWeight === 'bold' || f.bold ? 'font-weight:bold' : '',
+              f.fontStyle === 'italic' || f.italic ? 'font-style:italic' : '',
+              f.color ? `color:${f.color}` : '',
+              f.backgroundColor ? `background:${f.backgroundColor}` : '',
+              f.textAlign ? `text-align:${f.textAlign}` : '',
+            ].filter(Boolean).join(';');
+            tds += `<td style="border:1px solid #cbd5e1;padding:4px 8px;${style}">${raw}</td>`;
+          }
+          return `<tr>${tds}</tr>`;
+        }).join('');
+        return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${currentSheet.name}</title></head><body style="font-family:Calibri,Arial,sans-serif;padding:24px"><table style="border-collapse:collapse">${rowsHtml}</table></body></html>`;
+      }
+      if ((lower.endsWith('.md') || lower.endsWith('.txt')) && currentSheet) {
+        return CsvParser.stringifyWorksheet(currentSheet, lower.endsWith('.md') ? ' | ' : '\t');
+      }
       return workbook.serialize();
     });
 
     FileEngine.setBinaryExporter(async () => {
-      const base64 = await XlsxExporter.exportToBase64(workbook);
+      const base64 = await XlsxExporter.exportToBase64(workbook, { colWidths, rowHeights });
       return { isBinary: true, base64, fileType: 'xlsx' };
     });
 
@@ -286,8 +341,21 @@ const ExcelApp = () => {
           if (loadedSheet) {
             const cellsMap = loadedSheet.getCellsMap();
             const entries = Array.from(cellsMap.entries()).map(([k, v]) => [k, { ...v, format: { ...v.format } }]);
-            const initSnapshot = JSON.stringify({ cells: entries, mergedCells: loadedSheet.mergedCells });
-            setHistoryState({ stack: [initSnapshot], index: 0 });
+            const initSnapshot = JSON.stringify({
+              cells: entries,
+              mergedCells: loadedSheet.mergedCells,
+              hiddenRows: Array.from(loadedSheet.hiddenRows || []),
+              shapes: loadedSheet.shapes || [],
+              charts: loadedSheet.charts || [],
+              tables: loadedSheet.tables || [],
+              rowHeights: {},
+              colWidths: newColWidths || {},
+            });
+            setHistoryBySheet({ [loadedSheet.id]: { stack: [initSnapshot], index: 0 } });
+            const ac = { row: 1, col: 1 };
+            setActiveCells({ [loadedSheet.id]: ac });
+            setSelectionRange(null);
+            setFormulaBarText(getCellEditText(loadedSheet.getCell(ac.row, ac.col)));
           }
           setSheetsVersion(v => v + 1);
           setVersion(v => v + 1);
@@ -336,8 +404,20 @@ const ExcelApp = () => {
     });
     const unsubSaved = FileEngine.on('file:saved', () => setIsModifiedIndicator(false));
     const unsubNew   = FileEngine.on('file:new', () => {
+      const fresh = new Workbook();
+      setWorkbook(fresh);
+      const firstId = fresh.activeSheetId || fresh.sheets[0]?.id;
+      if (firstId) setActiveSheetId(firstId);
+      setActiveCells(firstId ? { [firstId]: { row: 1, col: 1 } } : {});
+      setSelectionRange(null);
+      setFormulaBarText('');
+      setRowHeights({});
+      setColWidths({});
+      setHistoryBySheet({});
       setWorkbookName('Workbook 1');
       setIsModifiedIndicator(false);
+      setSheetsVersion(v => v + 1);
+      setVersion(v => v + 1);
     });
     return () => { unsubRename(); unsubOpen(); unsubSaved(); unsubNew(); };
   }, []);
@@ -377,7 +457,7 @@ const ExcelApp = () => {
     const targetSheet = workbook.sheets.find(s => s.id === id) || workbook.sheets[0];
     const cellPos = activeCells[id] || { row: 1, col: 1 };
     const cell = targetSheet.getCell(cellPos.row, cellPos.col);
-    setFormulaBarText(cell.formula || cell.value || '');
+    setFormulaBarText(getCellEditText(cell));
   };
 
   useEffect(() => {
@@ -458,77 +538,100 @@ const ExcelApp = () => {
   const handleCellClick = (row: number, col: number) => {
     setActiveCell({ row, col });
     const cell = activeSheet.getCell(row, col);
-    setFormulaBarText(cell.formula || cell.value || '');
+    setFormulaBarText(getCellEditText(cell));
+  };
+
+  const makeSheetSnapshot = (sheet: any, rHeights: Record<number, number>, cWidths: Record<number, number>) => {
+    const cellsMap = sheet.getCellsMap() as Map<string, any>;
+    const entries = Array.from(cellsMap.entries()).map(([k, v]) => [k, { ...v, format: { ...(v.format || {}) } }]);
+    return JSON.stringify({
+      cells: entries,
+      mergedCells: sheet.mergedCells || [],
+      hiddenRows: Array.from(sheet.hiddenRows || []),
+      shapes: sheet.shapes || [],
+      charts: sheet.charts || [],
+      tables: sheet.tables || [],
+      rowHeights: rHeights,
+      colWidths: cWidths,
+    });
+  };
+
+  const applySheetSnapshot = (sheet: any, snapshot: string) => {
+    const data = JSON.parse(snapshot);
+    if (Array.isArray(data)) {
+      sheet.setCellsMap(new Map(data));
+      sheet.mergedCells = [];
+    } else {
+      sheet.setCellsMap(new Map(data.cells || []));
+      sheet.mergedCells = data.mergedCells || [];
+      sheet.hiddenRows = new Set(data.hiddenRows || []);
+      if (data.shapes) sheet.shapes = data.shapes;
+      if (data.charts) sheet.charts = data.charts;
+      if (data.tables) sheet.tables = data.tables;
+      if (data.rowHeights) setRowHeights(data.rowHeights);
+      if (data.colWidths) setColWidths(data.colWidths);
+    }
+    engineRef.current.rebuildAndRecalculate(sheet);
+    const ac = activeCellRef.current;
+    setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
+    setVersion(v => v + 1);
   };
 
   const saveSnapshot = useCallback((markDirty: boolean = true) => {
     const sheet = activeSheetRef.current;
-    const cellsMap = (sheet as any).cells as Map<string, any>;
-    const entries = Array.from(cellsMap.entries()).map(([k, v]) => [k, { ...v, format: { ...v.format } }]);
-    const snapshot = JSON.stringify({ cells: entries, mergedCells: sheet.mergedCells });
+    if (!sheet) return;
+    const snapshot = makeSheetSnapshot(sheet, rowHeightsRef.current, colWidthsRef.current);
 
-    setHistoryState(prev => {
-      const newStack = prev.stack.slice(0, prev.index + 1);
+    setHistoryBySheet(prev => {
+      const sheetHist = prev[sheet.id] || { stack: [], index: -1 };
+      const newStack = sheetHist.stack.slice(0, sheetHist.index + 1);
       newStack.push(snapshot);
       if (newStack.length > 50) {
         newStack.shift();
-        return { stack: newStack, index: newStack.length - 1 };
+        return { ...prev, [sheet.id]: { stack: newStack, index: newStack.length - 1 } };
       }
-      return { stack: newStack, index: prev.index + 1 };
+      return { ...prev, [sheet.id]: { stack: newStack, index: sheetHist.index + 1 } };
     });
     if (markDirty) {
-      // Mark workbook as modified (giống Excel: hiện dấu * trên title bar)
       setIsModifiedIndicator(true);
       FileEngine.markModified();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const undo = useCallback(() => {
-    setHistoryState(prev => {
-      if (prev.index > 0) {
-        const newIndex = prev.index - 1;
-        const snapshot = prev.stack[newIndex];
-        const data = JSON.parse(snapshot);
-        if (Array.isArray(data)) {
-          (activeSheet as any).cells = new Map(data);
-          activeSheet.mergedCells = [];
-        } else {
-          (activeSheet as any).cells = new Map(data.cells);
-          activeSheet.mergedCells = data.mergedCells || [];
-        }
-        setVersion(v => v + 1);
-        return { ...prev, index: newIndex };
+    const sheet = activeSheetRef.current;
+    if (!sheet) return;
+    setHistoryBySheet(prev => {
+      const sheetHist = prev[sheet.id];
+      if (sheetHist && sheetHist.index > 0) {
+        const newIndex = sheetHist.index - 1;
+        applySheetSnapshot(sheet, sheetHist.stack[newIndex]);
+        return { ...prev, [sheet.id]: { ...sheetHist, index: newIndex } };
       }
       return prev;
     });
-  }, [activeSheet]);
+  }, []);
 
   const redo = useCallback(() => {
-    setHistoryState(prev => {
-      if (prev.index < prev.stack.length - 1) {
-        const newIndex = prev.index + 1;
-        const snapshot = prev.stack[newIndex];
-        const data = JSON.parse(snapshot);
-        if (Array.isArray(data)) {
-          (activeSheet as any).cells = new Map(data);
-          activeSheet.mergedCells = [];
-        } else {
-          (activeSheet as any).cells = new Map(data.cells);
-          activeSheet.mergedCells = data.mergedCells || [];
-        }
-        setVersion(v => v + 1);
-        return { ...prev, index: newIndex };
+    const sheet = activeSheetRef.current;
+    if (!sheet) return;
+    setHistoryBySheet(prev => {
+      const sheetHist = prev[sheet.id];
+      if (sheetHist && sheetHist.index < sheetHist.stack.length - 1) {
+        const newIndex = sheetHist.index + 1;
+        applySheetSnapshot(sheet, sheetHist.stack[newIndex]);
+        return { ...prev, [sheet.id]: { ...sheetHist, index: newIndex } };
       }
       return prev;
     });
-  }, [activeSheet]);
+  }, []);
 
   useEffect(() => {
-    if (historyState.stack.length === 0) {
+    const sheetHist = historyBySheet[activeSheet.id];
+    if (!sheetHist || sheetHist.stack.length === 0) {
       saveSnapshot(false);
     }
-  }, [historyState.stack.length, saveSnapshot]);
+  }, [activeSheet.id, historyBySheet, saveSnapshot]);
 
   // ── AI Translation Handlers ────────────────────────────────────────────────
 
@@ -680,7 +783,7 @@ const ExcelApp = () => {
   };
 
   const formulaRanges = useMemo(() => {
-    if (!formulaBarText.startsWith('=')) return [];
+    if (typeof formulaBarText !== 'string' || !formulaBarText.startsWith('=')) return [];
     // Match something like A1 or A1:B2, only looking for valid references.
     const regex = /\b([A-Z]+[0-9]+)(?::([A-Z]+[0-9]+))?\b/g;
     const matches = Array.from(formulaBarText.matchAll(regex));
@@ -920,7 +1023,7 @@ const ExcelApp = () => {
     }, 0);
 
     const cell = activeSheet.getCell(row, col);
-    setFormulaBarText(cell.formula || cell.value || '');
+    setFormulaBarText(getCellEditText(cell));
     setFontState(prev => ({
       ...prev,
       bold: cell.format?.fontWeight === 'bold',
@@ -1089,7 +1192,7 @@ const ExcelApp = () => {
               const pasteText = await navigator.clipboard.readText();
               if (pasteText) {
                 calcEngine.updateCell(sheet, ac.row, ac.col, pasteText);
-                setFormulaBarText(sheet.getCell(ac.row, ac.col).formula || sheet.getCell(ac.row, ac.col).value || '');
+                setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
                 setVersion(v => v + 1);
                 saveSnapshot();
               }
@@ -1113,7 +1216,7 @@ const ExcelApp = () => {
             for (let c = 0; c <= cbMaxC - cbMinC; c++) {
               const srcCell = sheet.getCell(cbMinR + r, cbMinC + c);
               sourceData[r][c] = {
-                value: srcCell.formula || srcCell.value || '',
+                value: getCellEditText(srcCell),
                 format: srcCell.format ? { ...srcCell.format } : undefined
               };
             }
@@ -1138,7 +1241,7 @@ const ExcelApp = () => {
                 const destR = targetMinR + r;
                 const destC = targetMinC + c;
                 const src = sourceData[r][c];
-                calcEngine.updateCell(sheet, destR, destC, String(src.value || ''));
+                calcEngine.updateCell(sheet, destR, destC, String(src.value ?? ''));
                 const targetCell = sheet.getCell(destR, destC);
                 if (src.format) targetCell.format = { ...src.format };
                 changed = true;
@@ -1153,7 +1256,7 @@ const ExcelApp = () => {
             setClipboardState(null);
           }
           if (changed) {
-            setFormulaBarText(sheet.getCell(ac.row, ac.col).formula || sheet.getCell(ac.row, ac.col).value || '');
+            setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
             setVersion(v => v + 1);
             saveSnapshot();
           }
@@ -1171,7 +1274,7 @@ const ExcelApp = () => {
               const pasteText = await navigator.clipboard.readText();
               if (pasteText) {
                 calcEngine.updateCell(sheet, ac.row, ac.col, pasteText);
-                setFormulaBarText(sheet.getCell(ac.row, ac.col).formula || sheet.getCell(ac.row, ac.col).value || '');
+                setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
                 setVersion(v => v + 1);
                 saveSnapshot();
               }
@@ -1232,7 +1335,7 @@ const ExcelApp = () => {
             setClipboardState(null);
           }
           if (changed) {
-            setFormulaBarText(sheet.getCell(ac.row, ac.col).formula || sheet.getCell(ac.row, ac.col).value || '');
+            setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
             setVersion(v => v + 1);
             saveSnapshot();
           }
@@ -1446,7 +1549,7 @@ const ExcelApp = () => {
             }
           }
           if (changed) {
-            setFormulaBarText(sheet.getCell(ac.row, ac.col).formula || sheet.getCell(ac.row, ac.col).value || '');
+            setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
             setVersion(v => v + 1);
             saveSnapshot();
           }
@@ -1511,7 +1614,7 @@ const ExcelApp = () => {
             }
           }
           if (changed) {
-            setFormulaBarText(sheet.getCell(ac.row, ac.col).formula || sheet.getCell(ac.row, ac.col).value || '');
+            setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
             setVersion(v => v + 1);
             saveSnapshot();
           }
@@ -1603,7 +1706,7 @@ const ExcelApp = () => {
           for (let c = minC; c <= maxC; c++) {
             const srcCell = sheet.getCell(minR, c);
             for (let r = minR + 1; r <= maxR; r++) {
-              calcEngine.updateCell(sheet, r, c, String(srcCell.formula || srcCell.value || ''));
+              calcEngine.updateCell(sheet, r, c, getCellEditText(srcCell));
               const target = sheet.getCell(r, c);
               if (srcCell.format) target.format = { ...srcCell.format };
               changed = true;
@@ -1626,7 +1729,7 @@ const ExcelApp = () => {
           for (let r = minR; r <= maxR; r++) {
             const srcCell = sheet.getCell(r, minC);
             for (let c = minC + 1; c <= maxC; c++) {
-              calcEngine.updateCell(sheet, r, c, String(srcCell.formula || srcCell.value || ''));
+              calcEngine.updateCell(sheet, r, c, getCellEditText(srcCell));
               const target = sheet.getCell(r, c);
               if (srcCell.format) target.format = { ...srcCell.format };
               changed = true;
@@ -1649,7 +1752,7 @@ const ExcelApp = () => {
           for (let c = minC; c <= maxC; c++) {
             const srcCell = sheet.getCell(maxR, c);
             for (let r = maxR - 1; r >= minR; r--) {
-              calcEngine.updateCell(sheet, r, c, String(srcCell.formula || srcCell.value || ''));
+              calcEngine.updateCell(sheet, r, c, getCellEditText(srcCell));
               const target = sheet.getCell(r, c);
               if (srcCell.format) target.format = { ...srcCell.format };
               changed = true;
@@ -1672,7 +1775,7 @@ const ExcelApp = () => {
           for (let r = minR; r <= maxR; r++) {
             const srcCell = sheet.getCell(r, maxC);
             for (let c = maxC - 1; c >= minC; c--) {
-              calcEngine.updateCell(sheet, r, c, String(srcCell.formula || srcCell.value || ''));
+              calcEngine.updateCell(sheet, r, c, getCellEditText(srcCell));
               const target = sheet.getCell(r, c);
               if (srcCell.format) target.format = { ...srcCell.format };
               changed = true;
@@ -1965,6 +2068,15 @@ const ExcelApp = () => {
           const ac = activeCellRef.current;
           const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
           activeSheetRef.current.insertRow(r);
+          setRowHeights(prev => {
+            const next: Record<number, number> = {};
+            for (const [k, v] of Object.entries(prev)) {
+              const kr = Number(k);
+              next[kr >= r ? kr + 1 : kr] = v;
+            }
+            return next;
+          });
+          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
           saveSnapshot(); setVersion(v => v + 1);
         }
       },
@@ -1974,6 +2086,15 @@ const ExcelApp = () => {
           const ac = activeCellRef.current;
           const r = sr ? Math.max(sr.start.row, sr.end.row) : ac.row;
           activeSheetRef.current.insertRow(r + 1);
+          setRowHeights(prev => {
+            const next: Record<number, number> = {};
+            for (const [k, v] of Object.entries(prev)) {
+              const kr = Number(k);
+              next[kr >= r + 1 ? kr + 1 : kr] = v;
+            }
+            return next;
+          });
+          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
           saveSnapshot(); setVersion(v => v + 1);
         }
       },
@@ -1983,6 +2104,15 @@ const ExcelApp = () => {
           const ac = activeCellRef.current;
           const c = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
           activeSheetRef.current.insertColumn(c);
+          setColWidths(prev => {
+            const next: Record<number, number> = {};
+            for (const [k, v] of Object.entries(prev)) {
+              const kc = Number(k);
+              next[kc >= c ? kc + 1 : kc] = v;
+            }
+            return next;
+          });
+          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
           saveSnapshot(); setVersion(v => v + 1);
         }
       },
@@ -1992,6 +2122,15 @@ const ExcelApp = () => {
           const ac = activeCellRef.current;
           const c = sr ? Math.max(sr.start.col, sr.end.col) : ac.col;
           activeSheetRef.current.insertColumn(c + 1);
+          setColWidths(prev => {
+            const next: Record<number, number> = {};
+            for (const [k, v] of Object.entries(prev)) {
+              const kc = Number(k);
+              next[kc >= c + 1 ? kc + 1 : kc] = v;
+            }
+            return next;
+          });
+          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
           saveSnapshot(); setVersion(v => v + 1);
         }
       },
@@ -2001,6 +2140,7 @@ const ExcelApp = () => {
           const ac = activeCellRef.current;
           const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
           activeSheetRef.current.insertRow(r);
+          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
           saveSnapshot(); setVersion(v => v + 1);
         }
       },
@@ -2010,6 +2150,15 @@ const ExcelApp = () => {
           const ac = activeCellRef.current;
           const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
           activeSheetRef.current.deleteRow(r);
+          setRowHeights(prev => {
+            const next: Record<number, number> = {};
+            for (const [k, v] of Object.entries(prev)) {
+              const kr = Number(k);
+              if (kr !== r) next[kr > r ? kr - 1 : kr] = v;
+            }
+            return next;
+          });
+          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
           saveSnapshot(); setVersion(v => v + 1);
         }
       },
@@ -2019,6 +2168,15 @@ const ExcelApp = () => {
           const ac = activeCellRef.current;
           const c = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
           activeSheetRef.current.deleteColumn(c);
+          setColWidths(prev => {
+            const next: Record<number, number> = {};
+            for (const [k, v] of Object.entries(prev)) {
+              const kc = Number(k);
+              if (kc !== c) next[kc > c ? kc - 1 : kc] = v;
+            }
+            return next;
+          });
+          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
           saveSnapshot(); setVersion(v => v + 1);
         }
       },
@@ -2028,6 +2186,7 @@ const ExcelApp = () => {
           const ac = activeCellRef.current;
           const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
           activeSheetRef.current.deleteRow(r);
+          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
           saveSnapshot(); setVersion(v => v + 1);
         }
       },
@@ -2091,8 +2250,10 @@ const ExcelApp = () => {
         id: 'EXCEL.ROW.HIDE', name: 'Hide Row', handler: () => {
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
-          const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
-          setRowHeights(prev => ({ ...prev, [r]: 0 }));
+          const minR = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
+          const maxR = sr ? Math.max(sr.start.row, sr.end.row) : ac.row;
+          for (let r = minR; r <= maxR; r++) activeSheetRef.current.hiddenRows.add(r);
+          saveSnapshot();
           setVersion(v => v + 1);
         }
       },
@@ -2100,8 +2261,13 @@ const ExcelApp = () => {
         id: 'EXCEL.ROW.UNHIDE', name: 'Unhide Row', handler: () => {
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
-          const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
-          setRowHeights(prev => { const n = { ...prev }; delete n[r]; return n; });
+          const minR = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
+          const maxR = sr ? Math.max(sr.start.row, sr.end.row) : ac.row;
+          for (let r = Math.max(1, minR - 1); r <= maxR + 1; r++) {
+            activeSheetRef.current.hiddenRows.delete(r);
+            setRowHeights(prev => { const n = { ...prev }; if (n[r] === 0) delete n[r]; return n; });
+          }
+          saveSnapshot();
           setVersion(v => v + 1);
         }
       },
@@ -2663,9 +2829,10 @@ const ExcelApp = () => {
           {/* Corner cell - aligns with column header row */}
           <div className="border-b border-border bg-card" style={{ height: 28, minHeight: 28 }}></div>
           {/* Row number list - synced vertically with grid panel */}
-          <div ref={rowNumPanelRef} className="overflow-hidden flex-1">
+          <div ref={rowNumPanelRef} className="overflow-hidden flex-1" style={{ zoom }}>
             {Array.from({ length: rowCount }).map((_, rIndex) => {
               const r = rIndex + 1;
+              if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) return null;
               const h = rowHeights[r] ?? 24;
               return (
                 <div key={r} className="border-b border-border text-center text-xs text-slate-500 hover:bg-slate-100 cursor-pointer relative select-none flex items-center justify-center" style={{ height: h, minHeight: h }}>
@@ -2770,7 +2937,7 @@ const ExcelApp = () => {
 
                   return Array.from({ length: rowCount }).map((_, rIndex) => {
                     const r = rIndex + 1;
-                    if (activeSheet.hiddenRows?.has(r)) return null;
+                    if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) return null;
                     return (
                       <tr key={r}>
                         {Array.from({ length: colCount }).map((_, cIndex) => {
@@ -2797,7 +2964,7 @@ const ExcelApp = () => {
                             activeCell.col >= (mergedArea?.start.col || c) && activeCell.col <= (mergedArea?.end.col || c);
 
                           const cell = activeSheet.getCell(r, c);
-                          const displayVal = cell.value !== undefined && cell.value !== null && cell.value !== '' ? String(cell.value) : '';
+                          const displayVal = formatCellDisplay(cell.value, cell.format);
                           const isSelected = isCellSelected(r, c) || (mergedArea && isCellSelected(mergedArea.start.row, mergedArea.start.col));
 
                           let boxShadow = '';
@@ -2842,6 +3009,7 @@ const ExcelApp = () => {
                             fontStyle: cfStyleResult?.italic ? 'italic' : (cell.format?.fontStyle || 'normal'),
                             textDecoration: cfStyleResult?.strikethrough ? 'line-through' : (cfStyleResult?.underline ? 'underline' : (cell.format?.textDecoration || 'none')),
                             textAlign: cell.format?.textAlign || 'left',
+                            verticalAlign: cell.format?.verticalAlign || 'middle',
                             fontFamily: cell.format?.fontFamily || 'Calibri, sans-serif',
                             fontSize: cell.format?.fontSize ? `${cell.format?.fontSize}pt` : '11pt',
                             color: cfStyleResult?.fontColor || cell.format?.color || '#000000',
@@ -2986,7 +3154,7 @@ const ExcelApp = () => {
                                         if (isEditing) {
                                           setIsEditing(false);
                                           e.preventDefault();
-                                        } else if (!dismissTooltip && formulaBarText.startsWith('=')) {
+                                        } else if (!dismissTooltip && typeof formulaBarText === 'string' && formulaBarText.startsWith('=')) {
                                           e.preventDefault();
                                           e.stopPropagation();
                                           setDismissTooltip(true);
@@ -3180,6 +3348,8 @@ const ExcelApp = () => {
           onClick={() => {
             const newSheet = workbook.addSheet(`Sheet${workbook.sheets.length + 1}`);
             setActiveSheetId(newSheet.id);
+            setIsModifiedIndicator(true);
+            FileEngine.markModified();
             setSheetsVersion(v => v + 1);
           }}
           className="px-4 py-1 hover:bg-slate-100 cursor-pointer font-bold text-slate-500 transition-colors rounded-sm"
@@ -3229,8 +3399,9 @@ const ExcelApp = () => {
           mode={cfDialogState}
           onClose={() => setCfDialogState(null)}
           onApply={(rule: CFRule) => {
-            console.log('Applying CF Rule:', rule);
-            // TODO: Wire to ConditionalFormattingEngine instance and re-render grid
+            cfEngine.addRule(rule);
+            setCfDialogState(null);
+            setVersion(v => v + 1);
           }}
         />
       )}

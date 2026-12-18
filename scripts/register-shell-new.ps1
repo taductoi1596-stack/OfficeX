@@ -8,15 +8,20 @@ if (-not $WorkspaceRoot) {
 }
 
 $IconDir     = Join-Path $WorkspaceRoot "resources\icons"
+if (-not (Test-Path $IconDir)) {
+    $IconDir = Join-Path $WorkspaceRoot "icons"
+}
 $TemplateDir = Join-Path $WorkspaceRoot "resources\templates"
-$BinDir      = Join-Path $WorkspaceRoot "bin"
+$IsProgramFiles = $WorkspaceRoot -match 'Program Files'
+$WritableRoot = if ($IsProgramFiles) { Join-Path $env:LOCALAPPDATA "TalosOffice" } else { $WorkspaceRoot }
+$BinDir      = Join-Path $WritableRoot "bin"
 
 $Apps = @(
     @{
         Ext          = ".docx"
         ProgId       = "Workplace.Word.Document"
-        DisplayName  = "Workplace Word Document"
-        MenuText     = "Workplace Word Document (.docx)"
+        DisplayName  = "Talos Word Document"
+        MenuText     = "Talos Word Document (.docx)"
         ExeName      = "Workplace-Word"
         CliArg       = "--app=word"
         Icon         = Join-Path $IconDir "word.ico"
@@ -25,8 +30,8 @@ $Apps = @(
     @{
         Ext          = ".xlsx"
         ProgId       = "Workplace.Excel.Sheet"
-        DisplayName  = "Workplace Excel Spreadsheet"
-        MenuText     = "Workplace Excel Spreadsheet (.xlsx)"
+        DisplayName  = "Talos Excel Spreadsheet"
+        MenuText     = "Talos Excel Spreadsheet (.xlsx)"
         ExeName      = "Workplace-Excel"
         CliArg       = "--app=excel"
         Icon         = Join-Path $IconDir "excel.ico"
@@ -35,8 +40,8 @@ $Apps = @(
     @{
         Ext          = ".pptx"
         ProgId       = "Workplace.PowerPoint.Presentation"
-        DisplayName  = "Workplace PowerPoint Presentation"
-        MenuText     = "Workplace PowerPoint Presentation (.pptx)"
+        DisplayName  = "Talos PowerPoint Presentation"
+        MenuText     = "Talos PowerPoint Presentation (.pptx)"
         ExeName      = "Workplace-PowerPoint"
         CliArg       = "--app=powerpoint"
         Icon         = Join-Path $IconDir "powerpoint.ico"

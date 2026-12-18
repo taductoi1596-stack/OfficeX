@@ -14,7 +14,7 @@ export const RewriteCommands: CommandDefinition[] = [
   { id: 'WORD.AI.REWRITE.RUN', name: 'Execute Rewrite', shortcut: 'Ctrl+Enter', handler: () => { console.log('[RewriteCommand] Executing Rewrite'); } },
   { id: 'WORD.AI.REWRITE.STOP', name: 'Stop Streaming', shortcut: 'Esc', handler: () => { console.log('[RewriteCommand] Stopped Streaming'); } },
   { id: 'WORD.AI.REWRITE.CANCEL', name: 'Cancel Rewrite', handler: () => { console.log('[RewriteCommand] Cancelled'); } },
-  { id: 'WORD.AI.REWRITE.RETRY', name: 'Retry Current Rewrite', shortcut: 'Ctrl+R', handler: () => { console.log('[RewriteCommand] Retrying Rewrite'); } },
+  { id: 'WORD.AI.REWRITE.RETRY', name: 'Retry Current Rewrite', handler: () => { console.log('[RewriteCommand] Retrying Rewrite'); } },
   { id: 'WORD.AI.REWRITE.REGENERATE', name: 'Generate New Rewrite', shortcut: 'Ctrl+Shift+G', handler: () => { console.log('[RewriteCommand] Regenerating Rewrite'); } },
   { id: 'WORD.AI.REWRITE.RESET', name: 'Reset Rewrite Panel', handler: () => { console.log('[RewriteCommand] Resetting Rewrite Panel'); } },
 

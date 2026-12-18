@@ -15,7 +15,7 @@ export interface CommandDefinition {
 
 export const SummarizeCommands: CommandDefinition[] = [
   // --- Panel Commands ---
-  { id: 'WORD.AI.SUMMARIZE.OPEN', name: 'Open Summary Panel', shortcut: 'Ctrl+Shift+M', handler: () => { document.dispatchEvent(new CustomEvent('toggle-ai-summarize-panel')); } },
+  { id: 'WORD.AI.SUMMARIZE.OPEN', name: 'Open Summary Panel', shortcut: 'Ctrl+Alt+M', handler: () => { document.dispatchEvent(new CustomEvent('toggle-ai-summarize-panel')); } },
   { id: 'WORD.AI.SUMMARIZE.CLOSE', name: 'Close Summary Panel', shortcut: 'Esc', handler: () => { console.log('[Command] Close Panel'); } },
   { id: 'WORD.AI.SUMMARIZE.TOGGLE', name: 'Toggle Summary Panel', handler: () => { document.dispatchEvent(new CustomEvent('toggle-ai-summarize-panel')); } },
 
@@ -23,7 +23,7 @@ export const SummarizeCommands: CommandDefinition[] = [
   { id: 'WORD.AI.SUMMARIZE.RUN', name: 'Generate Summary', shortcut: 'Ctrl+Enter', handler: () => {} },
   { id: 'WORD.AI.SUMMARIZE.STOP', name: 'Stop Generation', shortcut: 'Esc', handler: () => {} },
   { id: 'WORD.AI.SUMMARIZE.CANCEL', name: 'Cancel Current Request', handler: () => {} },
-  { id: 'WORD.AI.SUMMARIZE.RETRY', name: 'Retry Request', shortcut: 'Ctrl+R', handler: () => {} },
+  { id: 'WORD.AI.SUMMARIZE.RETRY', name: 'Retry Request', handler: () => {} },
   { id: 'WORD.AI.SUMMARIZE.REGENERATE', name: 'Generate New Version', shortcut: 'Ctrl+Shift+G', handler: () => {} },
   { id: 'WORD.AI.SUMMARIZE.RESET', name: 'Reset Panel', handler: () => {} },
 

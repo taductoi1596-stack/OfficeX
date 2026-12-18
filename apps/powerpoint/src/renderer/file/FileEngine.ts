@@ -44,11 +44,16 @@ class FileEngineImpl {
   private currentFile: FileInfo | null = null;
   private listeners: Map<FileEvent, Array<(data?: any) => void>> = new Map();
   private _docId = `doc_${Date.now()}`;
-  private _dataProvider?: () => string;
+  private _dataProvider?: (targetPath?: string) => string;
+  private _binaryExporter?: (targetPath?: string) => Promise<any>;
   private _onLoad?: (content: any) => void;
 
-  setDataProvider(provider: () => string) {
+  setDataProvider(provider: (targetPath?: string) => string) {
     this._dataProvider = provider;
+  }
+
+  setBinaryExporter(exporter: (targetPath?: string) => Promise<any>) {
+    this._binaryExporter = exporter;
   }
 
   setOnLoad(callback: (content: any) => void) {
@@ -347,8 +352,8 @@ class FileEngineImpl {
     }
     FilePermissionEngine.require('write', this.currentFile!.PresentationId);
 
-    const content = this.getPresentationContent();
     const path = this.currentFile!.path!;
+    const content = await this.getPresentationExportContent(path);
 
     const result = await FileStorageEngine.writeFile(path, content, this.currentFile!.provider);
     if (!result.success) {
@@ -371,13 +376,31 @@ class FileEngineImpl {
     const defaultName = this.currentFile?.name || 'Presentation_1.pptx';
     const path = await FileStorageEngine.showSaveDialog(defaultName, [
       { name: 'PPT Presentation', extensions: ['pptx'] },
-      { name: 'CSV File', extensions: ['csv'] },
       { name: 'PDF', extensions: ['pdf'] },
+      { name: 'Web Page', extensions: ['html'] },
+      { name: 'Markdown', extensions: ['md'] },
       { name: 'All Files', extensions: ['*'] },
     ]);
     if (!path) return false;
 
-    const content = this.getPresentationContent();
+    if (path.toLowerCase().endsWith('.pdf')) {
+      const pdfOk = await this.tryExportPdf(path);
+      if (pdfOk) {
+        if (this.currentFile) {
+          const fileName = path.split(/[\\/]/).pop() ?? path;
+          this.currentFile.path = path;
+          this.currentFile.name = fileName;
+          this.currentFile.title = fileName;
+          this.currentFile.isModified = false;
+          this.currentFile.modified = new Date();
+          this.emit('file:saved', this.currentFile);
+          this.emit('file:renamed', this.currentFile);
+        }
+        return true;
+      }
+    }
+
+    const content = await this.getPresentationExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
       this.emit('file:error', result.error);
@@ -404,7 +427,7 @@ class FileEngineImpl {
     const defaultName = `Copy_of_${this.currentFile?.name || 'Presentation_1.pptx'}`;
     const path = await FileStorageEngine.showSaveDialog(defaultName);
     if (!path) return false;
-    const content = this.getPresentationContent();
+    const content = await this.getPresentationExportContent(path);
     await FileStorageEngine.writeFile(path, content, 'local');
     return true;
   }
@@ -451,8 +474,20 @@ class FileEngineImpl {
     );
     
     if (!path) return false;
-    
-    const content = this.getPresentationContent();
+
+    if (format === 'pdf') {
+      const pdfOk = await this.tryExportPdf(path);
+      if (pdfOk) {
+        this.currentFile.path = path;
+        this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
+        this.currentFile.isModified = false;
+        this.currentFile.modified = new Date();
+        this.emit('file:saved', this.currentFile);
+        return true;
+      }
+    }
+
+    const content = await this.getPresentationExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
       this.emit('file:error', result.error);
@@ -513,12 +548,20 @@ class FileEngineImpl {
     if (!filter) return false;
 
     const path = await FileStorageEngine.showSaveDialog(
-      `${this.currentFile.name}.${filter.ext}`,
+      `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`,
       [{ name: filter.name, extensions: [filter.ext] }]
     );
     if (!path) return false;
 
-    const content = this.getPresentationContent();
+    if (format === 'pdf') {
+      const pdfOk = await this.tryExportPdf(path);
+      if (pdfOk) {
+        this.emit('file:exported', { path, format });
+        return true;
+      }
+    }
+
+    const content = await this.getPresentationExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (result.success) this.emit('file:exported', { path, format });
     return result.success;
@@ -758,15 +801,33 @@ class FileEngineImpl {
 
   // ── Helpers ──────────────────────────────────────────────────────────
 
-  getPresentationContent(): string {
+  getPresentationContent(targetPath?: string): string {
     if (this._dataProvider) {
-      return this._dataProvider();
+      return this._dataProvider(targetPath || this.currentFile?.path || '');
     }
     const legacy = EditorAPI.getLegacy();
     if (legacy?.getFullPresentationText) {
       return legacy.getFullPresentationText();
     }
     return legacy?.getSelectedText?.() ?? '';
+  }
+
+  async getPresentationExportContent(targetPath?: string): Promise<any> {
+    const target = (targetPath || this.currentFile?.path || '').toLowerCase();
+    if ((target.endsWith('.pptx') || target.endsWith('.ppt') || target.endsWith('.potx')) && this._binaryExporter) {
+      return await this._binaryExporter(targetPath);
+    }
+    return this.getPresentationContent(targetPath);
+  }
+
+  private async tryExportPdf(targetPath: string): Promise<boolean> {
+    const html = this.getPresentationContent(targetPath.replace(/\.pdf$/i, '.html'));
+    const ipc = (window as any).ipc || (window as any).electronAPI;
+    if (ipc?.invoke) {
+      const ok = await ipc.invoke('pdf:exportHtml', { path: targetPath, html }).catch(() => false);
+      if (ok) return true;
+    }
+    return false;
   }
 
   getPagesData(): { doc: any, layout: any, pages: any[] } | null {

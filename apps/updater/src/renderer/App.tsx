@@ -21,10 +21,22 @@ export default function App() {
       if (data?.error) setHasError(true);
     };
 
+    const notifyReady = () => {
+      try {
+        if (ipc?.invoke) void ipc.invoke('updater:ready');
+        else if (api?.invoke) void api.invoke('updater:ready');
+      } catch {}
+    };
+
+    let unsub: (() => void) | undefined;
     if (api?.onUpdateProgress) {
-      return api.onUpdateProgress(handleProgress);
+      unsub = api.onUpdateProgress(handleProgress);
+      notifyReady();
+      return unsub;
     } else if (ipc?.on) {
-      return ipc.on('update-progress', handleProgress);
+      unsub = ipc.on('update-progress', handleProgress);
+      notifyReady();
+      return unsub;
     } else {
       const interval = setInterval(() => {
         setProgress((p) => {

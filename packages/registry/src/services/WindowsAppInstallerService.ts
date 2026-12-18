@@ -120,7 +120,7 @@ export class WindowsAppInstallerService {
     const isProgramFiles = /Program Files/i.test(this.workspaceRoot);
     const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     this.writableRoot = isProgramFiles
-      ? path.join(localAppData, 'WorkplaceSuite')
+      ? path.join(localAppData, 'TalosOffice')
       : this.workspaceRoot;
     this.binDir = path.join(this.writableRoot, 'bin');
     this.downloadsDir = path.join(this.writableRoot, 'downloads');

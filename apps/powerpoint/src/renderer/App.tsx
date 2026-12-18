@@ -24,6 +24,7 @@ import { FileEngine } from './file/FileEngine';
 import { FileCommandRegistry } from './file/fileCommands';
 import { FileMenu } from './file/FileMenu';
 import { PptxParser } from './file/PptxParser';
+import { PptxExporter } from './file/PptxExporter';
 import { HomeRibbon } from './HomeRibbon';
 import { InsertRibbon } from './InsertRibbon';
 import { DesignRibbon, ColorPalettePreset, FontPairPreset, SlideSizeOption } from './DesignRibbon';
@@ -343,13 +344,16 @@ export const PPTApp = () => {
   const canvasRef = useRef<HTMLDivElement>(null);
 
   // Save history snapshot helper
-  const pushHistory = useCallback((p: Presentation) => {
+  const pushHistory = useCallback((p: Presentation, markDirty: boolean = true) => {
     const serialized = p.serialize();
     setHistory(prev => {
       const trimmed = prev.slice(0, historyIndex + 1);
       return [...trimmed, serialized];
     });
     setHistoryIndex(prev => prev + 1);
+    if (markDirty) {
+      FileEngine.markModified();
+    }
   }, [historyIndex]);
 
   // Initial history snapshot
@@ -364,6 +368,17 @@ export const PPTApp = () => {
   useEffect(() => {
     CommandDispatcher.registerRegistry(FileCommandRegistry.all());
     FileEngine.initialize();
+
+    const unsubFileNew = FileEngine.on('file:new', () => {
+      const p = new Presentation('OfficeX Presentation');
+      p.addSlide('title');
+      setSelectedShapeId(null);
+      setEditingTextShapeId(null);
+      setPresentation(p);
+      setHistory([p.serialize()]);
+      setHistoryIndex(0);
+      setVersion(v => v + 1);
+    });
 
     // Auto-open file if passed via URL or double-click
     const urlParams = new URLSearchParams(window.location.search);
@@ -395,7 +410,39 @@ export const PPTApp = () => {
       unsubClose = ipc.on('window:request-close', handleRequestClose);
     }
 
+    const unsubPrintPrep = () => {
+      let container = document.getElementById('ppt-print-container');
+      if (!container) {
+        container = document.createElement('div');
+        container.id = 'ppt-print-container';
+        container.style.position = 'absolute';
+        container.style.left = '-9999px';
+        container.style.top = '0';
+        document.body.appendChild(container);
+      }
+      const w = presentation.slideWidth || 960;
+      const h = presentation.slideHeight || 540;
+      container.innerHTML = presentation.slides.map(slide => {
+        const shapesHtml = slide.shapes.map(s => {
+          if (s.type === 'image' && s.imageUrl) {
+            return `<img src="${s.imageUrl}" style="position:absolute;left:${s.x}px;top:${s.y}px;width:${s.width}px;height:${s.height}px;object-fit:contain;" />`;
+          }
+          const f = s.format || {};
+          return `<div style="position:absolute;left:${s.x}px;top:${s.y}px;width:${s.width}px;height:${s.height}px;background:${f.fillColor || 'transparent'};border:${f.borderWidth || 0}px solid ${f.borderColor || 'transparent'};color:${f.color || '#0f172a'};font-family:${f.fontFamily || 'Inter'},sans-serif;font-size:${f.fontSize || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};text-align:${f.textAlign || 'left'};white-space:pre-wrap;padding:8px;box-sizing:border-box;">${(s.content || '').replace(/</g, '&lt;')}</div>`;
+        }).join('');
+        return `<div class="ox-page-box" style="position:relative;width:${w}px;height:${h}px;background:${slide.background || '#fff'};overflow:hidden;page-break-after:always;">${shapesHtml}</div>`;
+      }).join('');
+    };
+    const unsubPrintFinish = () => {
+      document.getElementById('ppt-print-container')?.remove();
+    };
+    document.addEventListener('officex:preparing-print', unsubPrintPrep);
+    document.addEventListener('officex:finish-print', unsubPrintFinish);
+
     return () => {
+      document.removeEventListener('officex:preparing-print', unsubPrintPrep);
+      document.removeEventListener('officex:finish-print', unsubPrintFinish);
+      unsubFileNew();
       unsubClose?.();
       FileEngine.dispose();
     };
@@ -403,7 +450,20 @@ export const PPTApp = () => {
 
 
   useEffect(() => {
-    FileEngine.setDataProvider(() => presentation.serialize());
+    FileEngine.setDataProvider((targetPath?: string) => {
+      const lower = (targetPath || FileEngine.getCurrentFile()?.path || '').toLowerCase();
+      if (lower.endsWith('.html') || lower.endsWith('.htm') || lower.endsWith('.pdf')) {
+        return PptxExporter.exportToHtml(presentation, presentation.title || 'Presentation');
+      }
+      if (lower.endsWith('.md') || lower.endsWith('.txt')) {
+        return PptxExporter.exportToMarkdown(presentation);
+      }
+      return presentation.serialize();
+    });
+    FileEngine.setBinaryExporter(async () => {
+      const base64 = await PptxExporter.exportToBase64(presentation);
+      return { isBinary: true, base64, fileType: 'pptx' };
+    });
     FileEngine.setOnLoad(async (content: any) => {
       const currentName = FileEngine.getCurrentFile()?.name || 'OfficeX Presentation';
       const applyPresentation = (p: Presentation) => {
@@ -898,10 +958,21 @@ export const PPTApp = () => {
 
   // Search & Replace
   const handleFind = (query: string) => {
-    if (!query) return;
-    for (const slide of presentation.slides) {
-      for (const shape of slide.shapes) {
-        if (typeof shape.content === 'string' && shape.content.toLowerCase().includes(query.toLowerCase())) {
+    if (!query || presentation.slides.length === 0) return;
+    const q = query.toLowerCase();
+    const startIdx = Math.max(0, activeIndex);
+    const total = presentation.slides.length;
+    for (let offset = 0; offset < total; offset++) {
+      const sIdx = (startIdx + offset) % total;
+      const slide = presentation.slides[sIdx];
+      let startShapeIdx = 0;
+      if (offset === 0 && selectedShapeId) {
+        const curShapePos = slide.shapes.findIndex(sh => sh.id === selectedShapeId);
+        startShapeIdx = curShapePos >= 0 ? curShapePos + 1 : 0;
+      }
+      for (let i = startShapeIdx; i < slide.shapes.length; i++) {
+        const shape = slide.shapes[i];
+        if (typeof shape.content === 'string' && shape.content.toLowerCase().includes(q)) {
           presentation.activeSlideId = slide.id;
           setSelectedShapeId(shape.id);
           setVersion(v => v + 1);
@@ -912,20 +983,36 @@ export const PPTApp = () => {
   };
 
   const handleReplace = (query: string, replacement: string, replaceAll: boolean) => {
+    if (!query) return;
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     let replacedCount = 0;
     for (const slide of presentation.slides) {
       for (const shape of slide.shapes) {
-        if (typeof shape.content === 'string' && shape.content.toLowerCase().includes(query.toLowerCase())) {
-          if (replaceAll) {
-            const regex = new RegExp(query, 'gi');
-            shape.content = shape.content.replace(regex, replacement);
-            replacedCount++;
-          } else if (replacedCount === 0) {
-            const regex = new RegExp(query, 'i');
-            shape.content = shape.content.replace(regex, replacement);
+        const applyReplaceOnShape = () => {
+          const flags = replaceAll ? 'gi' : 'i';
+          const re = new RegExp(escaped, flags);
+          let hit = false;
+          if (typeof shape.content === 'string' && re.test(shape.content)) {
+            shape.content = shape.content.replace(new RegExp(escaped, flags), replacement);
+            hit = true;
+          }
+          if (Array.isArray(shape.format.textRuns)) {
+            shape.format.textRuns = shape.format.textRuns.map(run => {
+              if (run.text && new RegExp(escaped, flags).test(run.text)) {
+                hit = true;
+                return { ...run, text: run.text.replace(new RegExp(escaped, flags), replacement) };
+              }
+              return run;
+            });
+          }
+          return hit;
+        };
+
+        if (applyReplaceOnShape()) {
+          replacedCount++;
+          if (!replaceAll) {
             presentation.activeSlideId = slide.id;
             setSelectedShapeId(shape.id);
-            replacedCount++;
             break;
           }
         }
@@ -1981,16 +2068,20 @@ export const PPTApp = () => {
           setIsSlideShow(false);
         } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ' || e.key === 'PageDown' || e.key === 'Enter' || e.key.toLowerCase() === 'n') {
           e.preventDefault();
-          if (activeIndex < presentation.slides.length - 1) {
-            presentation.activeSlideId = presentation.slides[activeIndex + 1].id;
-            triggerSlideTransition(presentation.slides[activeIndex + 1]);
+          let idx = activeIndex + 1;
+          while (idx < presentation.slides.length && presentation.slides[idx]?.isHidden) idx++;
+          if (idx < presentation.slides.length) {
+            presentation.activeSlideId = presentation.slides[idx].id;
+            triggerSlideTransition(presentation.slides[idx]);
             setVersion(v => v + 1);
           }
         } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Backspace' || e.key.toLowerCase() === 'p') {
           e.preventDefault();
-          if (activeIndex > 0) {
-            presentation.activeSlideId = presentation.slides[activeIndex - 1].id;
-            triggerSlideTransition(presentation.slides[activeIndex - 1]);
+          let idx = activeIndex - 1;
+          while (idx >= 0 && presentation.slides[idx]?.isHidden) idx--;
+          if (idx >= 0) {
+            presentation.activeSlideId = presentation.slides[idx].id;
+            triggerSlideTransition(presentation.slides[idx]);
             setVersion(v => v + 1);
           }
         } else if (e.key === 'Home') {
@@ -2030,14 +2121,14 @@ export const PPTApp = () => {
       if (isCtrlOrCmd) {
         const key = e.key.toLowerCase();
 
-        // Undo / Redo
-        if (key === 'z') {
+        // Undo / Redo (when typing inside a shape textarea, let native text undo work instead of wiping unsaved typing)
+        if (key === 'z' && !isEditingText) {
           e.preventDefault();
           if (e.shiftKey) handleRedo();
           else handleUndo();
           return;
         }
-        if (key === 'y') {
+        if (key === 'y' && !isEditingText) {
           e.preventDefault();
           handleRedo();
           return;
@@ -2061,11 +2152,7 @@ export const PPTApp = () => {
         }
         if (key === 'n') {
           e.preventDefault();
-          const p = new Presentation('OfficeX Presentation');
-          p.addSlide('title');
-          setPresentation(p);
-          pushHistory(p);
-          setVersion(v => v + 1);
+          FileEngine.newPresentation('blank');
           return;
         }
 
@@ -2207,14 +2294,10 @@ export const PPTApp = () => {
 
       // ── 4. Non-Modifier Keys (outside text editing) ───────────────────────
       if (!isEditingText) {
-        // Delete selected shape or current slide
-        if (e.key === 'Delete' || e.key === 'Backspace') {
+        // Delete only the selected shape (do NOT accidentally delete the active slide on Backspace/Delete)
+        if ((e.key === 'Delete' || e.key === 'Backspace') && selectedShape) {
           e.preventDefault();
-          if (selectedShape) {
-            handleDeleteSelected();
-          } else if (presentation.slides.length > 1) {
-            handleDeleteSlide();
-          }
+          handleDeleteSelected();
           return;
         }
 
@@ -3267,6 +3350,34 @@ export const PPTApp = () => {
       </div>
 
       {/* ── File Menu Overlay ─────────────────────────────────────────────── */}
+      <style>{`
+        @keyframes oxFadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes oxFadeOut { from { opacity: 1; } to { opacity: 0; } }
+        @keyframes oxSlideLeft { from { transform: translateX(-48px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+        @keyframes oxSlideRight { from { transform: translateX(48px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+        @keyframes oxSlideTop { from { transform: translateY(-48px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        @keyframes oxSlideBottom { from { transform: translateY(48px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        @keyframes oxZoomIn50 { from { transform: scale(0.5); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        @keyframes oxZoomIn75 { from { transform: scale(0.75); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        @keyframes oxZoomOut90 { from { transform: scale(1.1); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        @keyframes oxSpin180 { from { transform: rotate(-180deg) scale(0.8); opacity: 0; } to { transform: rotate(0) scale(1); opacity: 1; } }
+        @keyframes oxTeeter { 0%,100% { transform: rotate(0deg); } 25% { transform: rotate(-4deg); } 75% { transform: rotate(4deg); } }
+        @keyframes oxBounce { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-18px); } 70% { transform: translateY(-6px); } }
+        @keyframes oxPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+        .fade-in { animation: oxFadeIn 0.45s ease both; }
+        .fade-out { animation: oxFadeOut 0.45s ease both; }
+        .slide-in-from-left { animation: oxSlideLeft 0.45s cubic-bezier(0.25,1,0.5,1) both; }
+        .slide-in-from-right { animation: oxSlideRight 0.45s cubic-bezier(0.25,1,0.5,1) both; }
+        .slide-in-from-top { animation: oxSlideTop 0.45s cubic-bezier(0.25,1,0.5,1) both; }
+        .slide-in-from-bottom { animation: oxSlideBottom 0.45s cubic-bezier(0.25,1,0.5,1) both; }
+        .zoom-in-50 { animation: oxZoomIn50 0.45s ease both; }
+        .zoom-in-75 { animation: oxZoomIn75 0.55s ease both; }
+        .zoom-out-90 { animation: oxZoomOut90 0.45s ease both; }
+        .spin-in-180 { animation: oxSpin180 0.55s ease both; }
+        .teeter { animation: oxTeeter 0.45s ease-in-out both; }
+        .bounce { animation: oxBounce 0.6s ease both; }
+        .pulse { animation: oxPulse 0.45s ease-in-out both; }
+      `}</style>
       {activeTab === 'file' && (
         <div className="absolute inset-0 z-50 mt-[76px] bg-white text-black dark:bg-slate-900 dark:text-white">
           <FileMenu onClose={() => setActiveTab('home')} />
@@ -3562,7 +3673,19 @@ export const PPTApp = () => {
 
             return (
               <div 
-                key={slide.id} 
+                key={slide.id}
+                draggable
+                onDragStart={(e) => e.dataTransfer.setData('text/plain', String(index))}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const fromIdx = parseInt(e.dataTransfer.getData('text/plain'), 10);
+                  if (!isNaN(fromIdx) && fromIdx !== index) {
+                    presentation.moveSlide(fromIdx, index);
+                    pushHistory(presentation);
+                    setVersion(v => v + 1);
+                  }
+                }}
                 className={`group flex items-center gap-2 cursor-pointer transition-all p-1 rounded-lg ${isActive ? 'bg-orange-50 dark:bg-orange-950/30' : 'hover:bg-muted/50'}`}
                 onClick={() => {
                   handleSelectSlide(slide.id);
@@ -3605,8 +3728,31 @@ export const PPTApp = () => {
           })}
         </div>
 
-        {/* Main Workspace Area (Normal View vs Slide Sorter View) */}
-        {currentView === 'sorter' ? (
+        {/* Main Workspace Area (Normal View vs Slide Sorter vs Reading View) */}
+        {currentView === 'reading' ? (
+          <div className="flex-1 bg-slate-900 flex flex-col items-center justify-center p-6 gap-4 overflow-hidden">
+            {activeSlide && (
+              <div className={`w-full max-w-5xl aspect-video shadow-2xl rounded overflow-hidden ${transitionAnimClass}`} style={transitionAnimStyle}>
+                <SlideLivePreview
+                  slide={activeSlide}
+                  dim={{
+                    width: presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width,
+                    height: presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height,
+                    ratio: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width} / ${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}`,
+                  }}
+                  renderShapeGraphic={renderShapeGraphic}
+                  className="w-full h-full"
+                />
+              </div>
+            )}
+            <div className="flex items-center gap-4 text-xs text-white bg-black/60 px-4 py-1.5 rounded-full">
+              <button disabled={activeIndex <= 0} className="disabled:opacity-30 hover:text-orange-400" onClick={() => activeIndex > 0 && handleSelectSlide(presentation.slides[activeIndex - 1].id)}>◀ Trước</button>
+              <span>Trang {activeIndex + 1} / {presentation.slides.length}</span>
+              <button disabled={activeIndex >= presentation.slides.length - 1} className="disabled:opacity-30 hover:text-orange-400" onClick={() => activeIndex < presentation.slides.length - 1 && handleSelectSlide(presentation.slides[activeIndex + 1].id)}>Tiếp ▶</button>
+              <button className="ml-2 text-orange-400 font-semibold" onClick={() => setCurrentView('normal')}>Thoát chế độ đọc</button>
+            </div>
+          </div>
+        ) : currentView === 'sorter' ? (
           <div className="flex-1 bg-slate-200 dark:bg-neutral-950 overflow-auto p-8">
             <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-4 flex items-center justify-between">
               <span>BỘ SẮP XẾP TRANG CHIẾU ({presentation.slides.length} TRANG CHIẾU)</span>
@@ -3756,10 +3902,10 @@ export const PPTApp = () => {
                         {/* SVG/Graphic Representation */}
                         {renderShapeGraphic(shape)}
 
-                        {/* Editable Text Area Inside Shape (rich view by default when multi-run, textarea on focus/edit) */}
+                        {/* Editable Text Area Inside Shape (rich drag-ready view by default, double-click for textarea) */}
                         {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && (
-                          hasRichRuns && !isEditingText ? (
-                            <div className="absolute inset-0 p-1 cursor-move">
+                          !isEditingText ? (
+                            <div className="absolute inset-0 p-2 cursor-move">
                               <ShapeRichText shape={shape} />
                             </div>
                           ) : (
@@ -3770,6 +3916,7 @@ export const PPTApp = () => {
                             }}
                           >
                             <textarea 
+                              autoFocus
                               className="w-full h-full bg-transparent resize-none outline-none leading-relaxed border-none cursor-text select-text"
                               style={{
                                 fontFamily: shape.format.fontFamily || 'Inter',
@@ -3791,8 +3938,28 @@ export const PPTApp = () => {
                               }}
                               onKeyDown={(e) => handleKeyDownTextarea(e, shape)}
                               onChange={(e) => {
-                                shape.content = e.target.value;
-                                if (shape.format.textRuns) shape.format.textRuns = undefined;
+                                const val = e.target.value;
+                                shape.content = val;
+                                if (Array.isArray(shape.format.textRuns) && shape.format.textRuns.length > 0) {
+                                  const firstRun = shape.format.textRuns[0];
+                                  if (!shape.format.fontFamily && firstRun.fontFamily) shape.format.fontFamily = firstRun.fontFamily;
+                                  if (!shape.format.fontSize && firstRun.fontSize) shape.format.fontSize = firstRun.fontSize;
+                                  if (!shape.format.color && firstRun.color) shape.format.color = firstRun.color;
+                                  if (shape.format.bold === undefined && firstRun.bold !== undefined) shape.format.bold = firstRun.bold;
+                                  if (shape.format.italic === undefined && firstRun.italic !== undefined) shape.format.italic = firstRun.italic;
+                                  const lines = val.split('\n');
+                                  const prevParas: any[] = [];
+                                  let curP: any[] = [];
+                                  shape.format.textRuns.forEach((r, rIdx) => {
+                                    if (r.isParagraphStart && rIdx > 0) { prevParas.push(curP); curP = []; }
+                                    curP.push(r);
+                                  });
+                                  if (curP.length > 0) prevParas.push(curP);
+                                  shape.format.textRuns = lines.map((lineText, idx) => {
+                                    const template = prevParas[idx]?.[0] || firstRun;
+                                    return { ...template, text: lineText, isParagraphStart: idx > 0 };
+                                  });
+                                }
                                 setVersion(v => v + 1);
                               }}
                               onBlur={() => {
@@ -4216,38 +4383,31 @@ export const PPTApp = () => {
               </div>
             </div>
           ) : (
-            /* Standard Fullscreen Slide Show */
-            <div 
-              className="relative rounded overflow-hidden shadow-2xl transition-all"
-              style={{ 
-                width: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width}px`,
-                height: `${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}px`,
-                maxWidth: '95vw',
-                maxHeight: '90vh',
-                background: activeSlide?.background || '#ffffff' 
-              }}
-            >
-              {activeSlide?.shapes.map((shape, sIdx) => (
-                <div 
-                  key={shape.id}
+            /* Standard Fullscreen Slide Show (auto-scaled to fit any screen + transitions) */
+            <div className="w-[95vw] h-[88vh] flex items-center justify-center">
+              {activeSlide && (
+                <div
+                  className={`relative rounded overflow-hidden shadow-2xl ${transitionAnimClass}`}
                   style={{
-                    position: 'absolute',
-                    left: `${shape.x}px`,
-                    top: `${shape.y}px`,
-                    width: `${shape.width}px`,
-                    height: `${shape.height}px`,
-                    zIndex: shape.format.zIndex || sIdx + 1,
-                    ...getShapeWrapperTransforms(shape),
+                    width: '100%',
+                    height: '100%',
+                    maxWidth: `calc(88vh * ${(presentation.slideWidth || 960) / (presentation.slideHeight || 540)})`,
+                    maxHeight: `calc(95vw * ${(presentation.slideHeight || 540) / (presentation.slideWidth || 960)})`,
+                    ...transitionAnimStyle,
                   }}
                 >
-                  {renderShapeGraphic(shape)}
-                  {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.content && (
-                    <div className="absolute inset-0 p-1">
-                      <ShapeRichText shape={shape} />
-                    </div>
-                  )}
+                  <SlideLivePreview
+                    slide={activeSlide}
+                    dim={{
+                      width: presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width,
+                      height: presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height,
+                      ratio: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width} / ${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}`,
+                    }}
+                    renderShapeGraphic={renderShapeGraphic}
+                    className="w-full h-full"
+                  />
                 </div>
-              ))}
+              )}
             </div>
           )}
 
@@ -4257,9 +4417,11 @@ export const PPTApp = () => {
               disabled={activeIndex <= 0}
               className="hover:text-orange-400 disabled:opacity-30 font-semibold" 
               onClick={() => {
-                if (activeIndex > 0) {
-                  presentation.activeSlideId = presentation.slides[activeIndex - 1].id;
-                  triggerSlideTransition(presentation.slides[activeIndex - 1]);
+                let idx = activeIndex - 1;
+                while (idx >= 0 && presentation.slides[idx]?.isHidden) idx--;
+                if (idx >= 0) {
+                  presentation.activeSlideId = presentation.slides[idx].id;
+                  triggerSlideTransition(presentation.slides[idx]);
                   setVersion(v => v + 1);
                 }
               }}
@@ -4271,9 +4433,11 @@ export const PPTApp = () => {
               disabled={activeIndex >= presentation.slides.length - 1}
               className="hover:text-orange-400 disabled:opacity-30 font-semibold" 
               onClick={() => {
-                if (activeIndex < presentation.slides.length - 1) {
-                  presentation.activeSlideId = presentation.slides[activeIndex + 1].id;
-                  triggerSlideTransition(presentation.slides[activeIndex + 1]);
+                let idx = activeIndex + 1;
+                while (idx < presentation.slides.length && presentation.slides[idx]?.isHidden) idx++;
+                if (idx < presentation.slides.length) {
+                  presentation.activeSlideId = presentation.slides[idx].id;
+                  triggerSlideTransition(presentation.slides[idx]);
                   setVersion(v => v + 1);
                 }
               }}

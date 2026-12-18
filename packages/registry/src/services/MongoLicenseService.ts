@@ -61,13 +61,16 @@ function publicUser(user: UserAccount): Omit<UserAccount, 'passwordHash'> {
 export class MongoLicenseService {
   private readonly legacyLicenseFilePath: string;
   private readonly sessionFilePath: string;
+  private readonly sessionCacheFilePath: string;
   private readonly deviceTrialsFilePath: string;
+  private cachedRegistryTrialMarker?: boolean;
 
   constructor(_workspaceRoot?: string) {
     const configDir = path.join(os.homedir(), 'AppData', 'Roaming', 'OfficeX');
     if (!fs.existsSync(configDir)) fs.mkdirSync(configDir, { recursive: true });
     this.legacyLicenseFilePath = path.join(configDir, 'user_license.json');
     this.sessionFilePath = path.join(configDir, 'user_session.json');
+    this.sessionCacheFilePath = path.join(configDir, 'user_profile_cache.json');
     this.deviceTrialsFilePath = path.join(configDir, 'device_trials.json');
     this.removeLegacyAccountFile();
   }
@@ -97,9 +100,28 @@ export class MongoLicenseService {
   private writeCurrentUserId(userId: string | null): void {
     if (!userId) {
       try { fs.unlinkSync(this.sessionFilePath); } catch {}
+      try { fs.unlinkSync(this.sessionCacheFilePath); } catch {}
       return;
     }
     fs.writeFileSync(this.sessionFilePath, JSON.stringify({ userId }), 'utf-8');
+  }
+
+  private writeCachedUser(user: UserAccount): void {
+    try {
+      const { passwordHash: _ignored, ...safeUser } = user;
+      fs.writeFileSync(this.sessionCacheFilePath, JSON.stringify(safeUser), 'utf-8');
+    } catch {}
+  }
+
+  private readCachedUserForSession(userId: string): UserAccount | null {
+    try {
+      if (!fs.existsSync(this.sessionCacheFilePath)) return null;
+      const cached = JSON.parse(fs.readFileSync(this.sessionCacheFilePath, 'utf-8'));
+      if (cached && cached.id === userId) {
+        return { ...cached, passwordHash: '' } as UserAccount;
+      }
+    } catch {}
+    return null;
   }
 
   private toAccount(document: MongoUserDocument): UserAccount {
@@ -131,10 +153,20 @@ export class MongoLicenseService {
   private async getCurrentUser(): Promise<UserAccount | null> {
     const userId = this.readCurrentUserId();
     if (!userId) return null;
-    const users = await getUserCollection();
-    const document = await users.findOne({ _id: userId });
-    if (!document) this.writeCurrentUserId(null);
-    return document ? this.toAccount(document) : null;
+    try {
+      const users = await getUserCollection();
+      const document = await users.findOne({ _id: userId });
+      if (!document) {
+        this.writeCurrentUserId(null);
+        return null;
+      }
+      const account = this.toAccount(document);
+      this.writeCachedUser(account);
+      return account;
+    } catch (err) {
+      console.warn('[LicenseService] MongoDB unreachable, using cached offline profile:', (err as any)?.message || err);
+      return this.readCachedUserForSession(userId);
+    }
   }
 
   private async isCurrentUserAdmin(): Promise<boolean> {
@@ -184,16 +216,23 @@ export class MongoLicenseService {
   }
 
   private checkRegistryTrialMarker(): boolean {
+    if (this.cachedRegistryTrialMarker !== undefined) {
+      return this.cachedRegistryTrialMarker;
+    }
     try {
       const { execSync } = require('child_process');
       const output = execSync('reg query "HKCU\\Software\\WorkplaceSuite" /v TrialClaimed', { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
-      return output.includes('TrialClaimed');
+      const found = output.includes('TrialClaimed');
+      this.cachedRegistryTrialMarker = found;
+      return found;
     } catch {
+      this.cachedRegistryTrialMarker = false;
       return false;
     }
   }
 
   private writeRegistryTrialMarker(email: string, date: number): void {
+    this.cachedRegistryTrialMarker = true;
     try {
       const { execSync } = require('child_process');
       execSync('reg add "HKCU\\Software\\WorkplaceSuite" /v TrialClaimed /t REG_SZ /d "' + email + '|' + date + '" /f', { stdio: 'ignore' });
@@ -375,6 +414,7 @@ export class MongoLicenseService {
     if (user.status === 'rejected') return { success: false, message: `Tài khoản ${user.email} đã bị từ chối.` };
 
     this.writeCurrentUserId(user.id);
+    this.writeCachedUser(user);
     await users.updateOne({ _id: user.id }, { $set: { lastLoginAt: new Date(), updatedAt: new Date() } });
     return { success: true, message: `Đăng nhập thành công. Chào mừng ${user.fullName}.`, user: publicUser(user) };
   }

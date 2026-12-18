@@ -493,8 +493,9 @@ export function CanvasEditor() {
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const doInsertTableWithData = useCallback((tableData: ParsedTableData) => {
-    const caretPos = caret || { paraIdx: 0, charOffset: 0 };
+  const doInsertTableWithData = useCallback((tableData: ParsedTableData, base?: { doc: DocModel; caret: Caret }) => {
+    const baseDoc = base?.doc ?? doc;
+    const caretPos = base?.caret ?? caret ?? { paraIdx: 0, charOffset: 0 };
     const insertedParas = buildTableParas(tableData);
     if (insertedParas.length === 0) return;
 
@@ -504,7 +505,7 @@ export function CanvasEditor() {
       fmt: { spaceAfter: 0, spaceBefore: 6, align: 'left' },
     };
 
-    const currentPara = doc.paras[caretPos.paraIdx];
+    const currentPara = baseDoc.paras[caretPos.paraIdx];
     const isCurrentEmpty = currentPara && !currentPara.fmt?.tableId && (currentPara.runs.length === 0 || (currentPara.runs.length === 1 && currentPara.runs[0].text === ''));
 
     let newParas: DocPara[];
@@ -512,29 +513,30 @@ export function CanvasEditor() {
 
     if (isCurrentEmpty) {
       newParas = [
-        ...doc.paras.slice(0, caretPos.paraIdx),
+        ...baseDoc.paras.slice(0, caretPos.paraIdx),
         ...insertedParas,
         trailingPara,
-        ...doc.paras.slice(caretPos.paraIdx + 1),
+        ...baseDoc.paras.slice(caretPos.paraIdx + 1),
       ];
       newCaretParaIdx = caretPos.paraIdx + insertedParas.length;
     } else {
       newParas = [
-        ...doc.paras.slice(0, caretPos.paraIdx + 1),
+        ...baseDoc.paras.slice(0, caretPos.paraIdx + 1),
         ...insertedParas,
         trailingPara,
-        ...doc.paras.slice(caretPos.paraIdx + 1),
+        ...baseDoc.paras.slice(caretPos.paraIdx + 1),
       ];
       newCaretParaIdx = caretPos.paraIdx + 1 + insertedParas.length;
     }
 
-    const newDoc = { ...doc, paras: newParas };
+    const newDoc = { ...baseDoc, paras: newParas };
     commit(newDoc, { paraIdx: newCaretParaIdx, charOffset: 0 }, null);
   }, [doc, caret, commit]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const doInsertMixedContent = useCallback((blocks: MixedContentBlock[]) => {
-    const caretPos = caret || { paraIdx: 0, charOffset: 0 };
+  const doInsertMixedContent = useCallback((blocks: MixedContentBlock[], base?: { doc: DocModel; caret: Caret }) => {
+    const baseDoc = base?.doc ?? doc;
+    const caretPos = base?.caret ?? caret ?? { paraIdx: 0, charOffset: 0 };
     const allInserted: DocPara[] = [];
 
     for (const block of blocks) {
@@ -560,7 +562,7 @@ export function CanvasEditor() {
 
     if (allInserted.length === 0) return;
 
-    const currentPara = doc.paras[caretPos.paraIdx];
+    const currentPara = baseDoc.paras[caretPos.paraIdx];
     const isCurrentEmpty = currentPara && !currentPara.fmt?.tableId && (currentPara.runs.length === 0 || (currentPara.runs.length === 1 && currentPara.runs[0].text === ''));
 
     let newParas: DocPara[];
@@ -568,21 +570,21 @@ export function CanvasEditor() {
 
     if (isCurrentEmpty) {
       newParas = [
-        ...doc.paras.slice(0, caretPos.paraIdx),
+        ...baseDoc.paras.slice(0, caretPos.paraIdx),
         ...allInserted,
-        ...doc.paras.slice(caretPos.paraIdx + 1),
+        ...baseDoc.paras.slice(caretPos.paraIdx + 1),
       ];
       newCaretParaIdx = caretPos.paraIdx + allInserted.length - 1;
     } else {
       newParas = [
-        ...doc.paras.slice(0, caretPos.paraIdx + 1),
+        ...baseDoc.paras.slice(0, caretPos.paraIdx + 1),
         ...allInserted,
-        ...doc.paras.slice(caretPos.paraIdx + 1),
+        ...baseDoc.paras.slice(caretPos.paraIdx + 1),
       ];
       newCaretParaIdx = caretPos.paraIdx + allInserted.length;
     }
 
-    const newDoc = { ...doc, paras: newParas };
+    const newDoc = { ...baseDoc, paras: newParas };
     commit(newDoc, { paraIdx: newCaretParaIdx, charOffset: 0 }, null);
   }, [doc, caret, commit]);
 
@@ -728,7 +730,7 @@ export function CanvasEditor() {
             if (html) {
               const mixed = parseHtmlMixedContent(html);
               if (mixed) {
-                doInsertMixedContent(mixed);
+                doInsertMixedContent(mixed, cur);
                 return;
               }
             }
@@ -736,7 +738,7 @@ export function CanvasEditor() {
             // 2. Check for single table (TSV or fallback HTML)
             const tableData = detectTableFromClipboard(html, text);
             if (tableData) {
-              doInsertTableWithData(tableData);
+              doInsertTableWithData(tableData, cur);
               return;
             }
 
@@ -824,7 +826,7 @@ export function CanvasEditor() {
             if (text) {
               const tableData = detectTableFromClipboard(undefined, text);
               if (tableData) {
-                doInsertTableWithData(tableData);
+                doInsertTableWithData(tableData, cur);
                 return;
               }
               const lines = text.split('\n');
@@ -945,10 +947,12 @@ export function CanvasEditor() {
       }
       case 'ArrowLeft': {
         e.preventDefault();
+        let prevPi = caret.paraIdx - 1;
+        while (prevPi >= 0 && doc.paras[prevPi]?.fmt?.isCovered) prevPi--;
         const newC = caret.charOffset > 0
           ? { paraIdx: caret.paraIdx, charOffset: caret.charOffset - 1 }
-          : caret.paraIdx > 0
-            ? { paraIdx: caret.paraIdx - 1, charOffset: paraLen(doc.paras[caret.paraIdx - 1]) }
+          : prevPi >= 0
+            ? { paraIdx: prevPi, charOffset: paraLen(doc.paras[prevPi]) }
             : caret;
         if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
         else { setSel(null); setCaret(newC); }
@@ -957,10 +961,12 @@ export function CanvasEditor() {
       case 'ArrowRight': {
         e.preventDefault();
         const len = paraLen(doc.paras[caret.paraIdx]);
+        let nextPi = caret.paraIdx + 1;
+        while (nextPi < doc.paras.length && doc.paras[nextPi]?.fmt?.isCovered) nextPi++;
         const newC = caret.charOffset < len
           ? { paraIdx: caret.paraIdx, charOffset: caret.charOffset + 1 }
-          : caret.paraIdx < doc.paras.length - 1
-            ? { paraIdx: caret.paraIdx + 1, charOffset: 0 }
+          : nextPi < doc.paras.length
+            ? { paraIdx: nextPi, charOffset: 0 }
             : caret;
         if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
         else { setSel(null); setCaret(newC); }
@@ -970,10 +976,12 @@ export function CanvasEditor() {
         e.preventDefault();
         const lp = layout.paras[caret.paraIdx];
         const cl = lp?.lines.find(l => caret.charOffset >= l.charStart && caret.charOffset <= l.charEnd);
+        let prevUp = caret.paraIdx - 1;
+        while (prevUp >= 0 && doc.paras[prevUp]?.fmt?.isCovered) prevUp--;
         const newC = cl && cl.lineIdx > 0
           ? { paraIdx: caret.paraIdx, charOffset: lp.lines[cl.lineIdx - 1].charStart }
-          : caret.paraIdx > 0
-            ? { paraIdx: caret.paraIdx - 1, charOffset: layout.paras[caret.paraIdx - 1]?.lines.slice(-1)[0]?.charEnd ?? 0 }
+          : prevUp >= 0
+            ? { paraIdx: prevUp, charOffset: layout.paras[prevUp]?.lines.slice(-1)[0]?.charEnd ?? 0 }
             : caret;
         if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
         else { setSel(null); setCaret(newC); }
@@ -983,10 +991,12 @@ export function CanvasEditor() {
         e.preventDefault();
         const lp2 = layout.paras[caret.paraIdx];
         const cl2 = lp2?.lines.find(l => caret.charOffset >= l.charStart && caret.charOffset <= l.charEnd);
+        let nextDn = caret.paraIdx + 1;
+        while (nextDn < doc.paras.length && doc.paras[nextDn]?.fmt?.isCovered) nextDn++;
         const newC = cl2 && cl2.lineIdx < lp2.lines.length - 1
           ? { paraIdx: caret.paraIdx, charOffset: lp2.lines[cl2.lineIdx + 1].charEnd }
-          : caret.paraIdx < doc.paras.length - 1
-            ? { paraIdx: caret.paraIdx + 1, charOffset: 0 }
+          : nextDn < doc.paras.length
+            ? { paraIdx: nextDn, charOffset: 0 }
             : caret;
         if (shiftKey) setSel(s => s ? { anchor: s.anchor, focus: newC } : { anchor: caret, focus: newC });
         else { setSel(null); setCaret(newC); }
@@ -1067,6 +1077,13 @@ export function CanvasEditor() {
   useEffect(() => {
     const handleDocPaste = (e: ClipboardEvent) => {
       if (!e.clipboardData) return;
+      const targetEl = (e.target || document.activeElement) as HTMLElement | null;
+      if (targetEl && targetEl !== inputRef.current) {
+        const tag = targetEl.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || targetEl.isContentEditable) {
+          return;
+        }
+      }
       const cd = e.clipboardData;
 
       // 1. Image
@@ -1506,8 +1523,9 @@ export function CanvasEditor() {
       },
 
       clearDocument: () => {
+        const fresh = defaultDoc();
         const newDoc: DocModel = {
-          sections: doc.sections,
+          sections: fresh.sections,
           paras: [{
             id: `para_${Date.now()}`,
             runs: [{ id: `run_${Date.now()}`, text: '', fmt: {} }],
@@ -1517,6 +1535,7 @@ export function CanvasEditor() {
         setDoc(newDoc);
         setCaret({ paraIdx: 0, charOffset: 0 });
         setSel(null);
+        setSelectedTableId(null);
         hist.reset(newDoc);
         try { FileEngine.resetModified(); } catch {}
       },

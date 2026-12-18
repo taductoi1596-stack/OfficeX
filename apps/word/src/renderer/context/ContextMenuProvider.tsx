@@ -42,10 +42,10 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     setPosition({ x: e.clientX, y: e.clientY });
-    // Update context type to whatever is active in engine
-    setContextType(ContextEngine.activeContextType);
+    const currentType = ContextEngine.activeContextType || 'Text';
+    setContextType(currentType);
     setVisible(true);
-    CommandDispatcher.dispatch('WORD.CONTEXT.OPEN');
+    CommandDispatcher.dispatch('WORD.CONTEXT.OPEN', { type: currentType });
   };
 
   const dispatchAndClose = (cmd: string) => {

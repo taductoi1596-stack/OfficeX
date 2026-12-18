@@ -22,7 +22,7 @@ export function ValuePreviewTooltip({ inputId, formulaText, getCellValue }: Valu
 
       if (start !== null && end !== null && start < end) {
         try {
-          if (formulaText.startsWith('=')) {
+          if (typeof formulaText === 'string' && formulaText.startsWith('=')) {
             const val = parserRef.current.parseAndEvaluate(formulaText, getCellValue);
             if (val !== null && val !== undefined && val !== '#ERROR!' && val !== '#NAME?' && val !== '#DIV/0!') {
               // Format to 2 decimal places if it's a float

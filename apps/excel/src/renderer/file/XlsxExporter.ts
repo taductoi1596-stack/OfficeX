@@ -22,20 +22,72 @@ function toArgbHex(hex?: string): string | null {
   return null;
 }
 
+interface BorderSide {
+  style: string;
+  color: string | null;
+}
+
+interface BorderKey {
+  top: BorderSide | null;
+  bottom: BorderSide | null;
+  left: BorderSide | null;
+  right: BorderSide | null;
+}
+
 interface StyleKey {
   bold: boolean;
   italic: boolean;
+  underline: boolean;
+  strikethrough: boolean;
   fontSize: number;
+  fontFamily: string;
   color: string | null;
   bg: string | null;
   align: string | null;
+  vAlign: string | null;
+  numFmtCode: string | null;
+  borderKey: string;
+}
+
+function parseBorderSide(val: any): BorderSide | null {
+  if (!val) return null;
+  if (typeof val === 'object') {
+    const c = toArgbHex(val.color) || 'FF000000';
+    const st = val.style === 'dashed' ? 'dashed' : val.style === 'thick' || val.width >= 2 ? 'medium' : 'thin';
+    return { style: st, color: c };
+  }
+  if (typeof val === 'string') {
+    const parts = val.trim().split(/\s+/);
+    const width = parseFloat(parts[0]) || 1;
+    const styleRaw = parts[1] || 'solid';
+    const color = toArgbHex(parts[2] || parts[1]) || 'FF000000';
+    const st = styleRaw === 'dashed' ? 'dashed' : width >= 2 ? 'medium' : 'thin';
+    return { style: st, color };
+  }
+  return null;
+}
+
+function resolveNumFmtCode(fmt: any): string | null {
+  const nf = fmt?.numberFormat;
+  if (!nf || nf === 'general') return null;
+  if (nf === 'number') return '#,##0.00';
+  if (nf === 'currency') return '#,##0" ₫"';
+  if (nf === 'percentage') return '0.00%';
+  if (nf === 'date') return 'yyyy-mm-dd';
+  if (nf === 'text') return '@';
+  return typeof nf === 'string' && nf.length > 0 ? nf : null;
+}
+
+export interface XlsxExportOptions {
+  colWidths?: Record<number, number>;
+  rowHeights?: Record<number, number>;
 }
 
 export class XlsxExporter {
   /**
    * Export an OfficeX Workbook into a standard OOXML .xlsx Uint8Array buffer.
    */
-  public static async exportToUint8Array(workbook: Workbook): Promise<Uint8Array> {
+  public static async exportToUint8Array(workbook: Workbook, options?: XlsxExportOptions): Promise<Uint8Array> {
     const zip = new JSZip();
 
     const sharedStrings: string[] = [];
@@ -49,43 +101,76 @@ export class XlsxExporter {
       return idx;
     };
 
-    // Style tables (index 0 is always default)
-    const fonts: { bold: boolean; italic: boolean; fontSize: number; color: string | null }[] = [
-      { bold: false, italic: false, fontSize: 11, color: null },
+    const fonts: { bold: boolean; italic: boolean; underline: boolean; strikethrough: boolean; fontSize: number; fontFamily: string; color: string | null }[] = [
+      { bold: false, italic: false, underline: false, strikethrough: false, fontSize: 11, fontFamily: 'Calibri', color: null },
     ];
     const fontMap = new Map<string, number>();
-    fontMap.set('false|false|11|', 0);
+    fontMap.set('false|false|false|false|11|Calibri|', 0);
 
-    const fills: (string | null)[] = [null, 'gray125']; // OOXML requires 0=none, 1=gray125
+    const fills: (string | null)[] = [null, 'gray125'];
     const fillMap = new Map<string, number>();
 
-    const xfs: { fontId: number; fillId: number; align: string | null }[] = [
-      { fontId: 0, fillId: 0, align: null },
+    const borders: BorderKey[] = [{ top: null, bottom: null, left: null, right: null }];
+    const borderMap = new Map<string, number>();
+    borderMap.set('|||', 0);
+
+    const customNumFmts: { id: number; code: string }[] = [];
+    const numFmtMap = new Map<string, number>();
+    let nextNumFmtId = 164;
+
+    const xfs: { fontId: number; fillId: number; borderId: number; numFmtId: number; align: string | null; vAlign: string | null }[] = [
+      { fontId: 0, fillId: 0, borderId: 0, numFmtId: 0, align: null, vAlign: null },
     ];
     const xfMap = new Map<string, number>();
-    xfMap.set('0|0|', 0);
+    xfMap.set('0|0|0|0||', 0);
 
     const getStyleIndex = (fmt: any): number => {
       if (!fmt || typeof fmt !== 'object') return 0;
+      const bTop = parseBorderSide(fmt.borderTop ?? fmt.borders?.top);
+      const bBot = parseBorderSide(fmt.borderBottom ?? fmt.borders?.bottom);
+      const bLeft = parseBorderSide(fmt.borderLeft ?? fmt.borders?.left);
+      const bRight = parseBorderSide(fmt.borderRight ?? fmt.borders?.right);
+      const borderKey = [bTop, bBot, bLeft, bRight]
+        .map(b => (b ? `${b.style}:${b.color || ''}` : ''))
+        .join('|');
+
       const key: StyleKey = {
         bold: fmt.fontWeight === 'bold' || fmt.bold === true,
         italic: fmt.fontStyle === 'italic' || fmt.italic === true,
+        underline: fmt.textDecoration === 'underline' || fmt.underline === true,
+        strikethrough: fmt.strikethrough === true || fmt.textDecoration === 'line-through',
         fontSize: typeof fmt.fontSize === 'number' && fmt.fontSize > 0 ? fmt.fontSize : 11,
+        fontFamily: typeof fmt.fontFamily === 'string' && fmt.fontFamily.trim() ? fmt.fontFamily.trim() : 'Calibri',
         color: toArgbHex(fmt.color),
         bg: toArgbHex(fmt.backgroundColor),
         align: fmt.textAlign === 'center' || fmt.textAlign === 'right' || fmt.textAlign === 'left' ? fmt.textAlign : null,
+        vAlign: fmt.verticalAlign === 'top' || fmt.verticalAlign === 'bottom' || fmt.verticalAlign === 'middle' ? fmt.verticalAlign : null,
+        numFmtCode: resolveNumFmtCode(fmt),
+        borderKey,
       };
 
-      // Filter out default black/white no-ops unless explicitly needed
-      if (!key.bold && !key.italic && key.fontSize === 11 && !key.color && !key.bg && !key.align) {
+      if (
+        !key.bold && !key.italic && !key.underline && !key.strikethrough &&
+        key.fontSize === 11 && key.fontFamily === 'Calibri' &&
+        !key.color && !key.bg && !key.align && !key.vAlign &&
+        !key.numFmtCode && borderKey === '|||'
+      ) {
         return 0;
       }
 
-      const fKey = `${key.bold}|${key.italic}|${key.fontSize}|${key.color || ''}`;
+      const fKey = `${key.bold}|${key.italic}|${key.underline}|${key.strikethrough}|${key.fontSize}|${key.fontFamily}|${key.color || ''}`;
       let fontId = fontMap.get(fKey);
       if (fontId === undefined) {
         fontId = fonts.length;
-        fonts.push({ bold: key.bold, italic: key.italic, fontSize: key.fontSize, color: key.color });
+        fonts.push({
+          bold: key.bold,
+          italic: key.italic,
+          underline: key.underline,
+          strikethrough: key.strikethrough,
+          fontSize: key.fontSize,
+          fontFamily: key.fontFamily,
+          color: key.color,
+        });
         fontMap.set(fKey, fontId);
       }
 
@@ -101,11 +186,35 @@ export class XlsxExporter {
         }
       }
 
-      const xKey = `${fontId}|${fillId}|${key.align || ''}`;
+      let borderId = 0;
+      if (borderKey !== '|||') {
+        const existingBorder = borderMap.get(borderKey);
+        if (existingBorder !== undefined) {
+          borderId = existingBorder;
+        } else {
+          borderId = borders.length;
+          borders.push({ top: bTop, bottom: bBot, left: bLeft, right: bRight });
+          borderMap.set(borderKey, borderId);
+        }
+      }
+
+      let numFmtId = 0;
+      if (key.numFmtCode) {
+        const existingNf = numFmtMap.get(key.numFmtCode);
+        if (existingNf !== undefined) {
+          numFmtId = existingNf;
+        } else {
+          numFmtId = nextNumFmtId++;
+          numFmtMap.set(key.numFmtCode, numFmtId);
+          customNumFmts.push({ id: numFmtId, code: key.numFmtCode });
+        }
+      }
+
+      const xKey = `${fontId}|${fillId}|${borderId}|${numFmtId}|${key.align || ''}|${key.vAlign || ''}`;
       let xfId = xfMap.get(xKey);
       if (xfId === undefined) {
         xfId = xfs.length;
-        xfs.push({ fontId, fillId, align: key.align });
+        xfs.push({ fontId, fillId, borderId, numFmtId, align: key.align, vAlign: key.vAlign });
         xfMap.set(xKey, xfId);
       }
       return xfId;
@@ -130,6 +239,12 @@ export class XlsxExporter {
         rowsMap.get(cell.row)!.push({ col: cell.col, cell });
       }
 
+      if (sheet.hiddenRows) {
+        for (const hr of sheet.hiddenRows) {
+          if (!rowsMap.has(hr)) rowsMap.set(hr, []);
+        }
+      }
+
       const sortedRows = Array.from(rowsMap.keys()).sort((a, b) => a - b);
       let sheetDataXml = '';
 
@@ -145,13 +260,23 @@ export class XlsxExporter {
             ? cell.formula.replace(/^=/, '')
             : '';
 
+          const isTextFormat = cell.format?.numberFormat === 'text';
+          let numericVal: number | null = null;
+          if (typeof cell.value === 'number' && !isNaN(cell.value)) {
+            numericVal = cell.value;
+          } else if (typeof cell.value === 'string' && !isTextFormat) {
+            const trimmed = cell.value.trim();
+            if (/^-?\d+(\.\d+)?$/.test(trimmed) && !/^0\d+/.test(trimmed)) {
+              const n = Number(trimmed);
+              if (Number.isFinite(n)) numericVal = n;
+            }
+          }
+
           if (rawFormula) {
-            const valPart = typeof cell.value === 'number' && !isNaN(cell.value)
-              ? `<v>${cell.value}</v>`
-              : '';
+            const valPart = numericVal !== null ? `<v>${numericVal}</v>` : '';
             cellsXml += `<c r="${ref}"${sAttr}><f>${escapeXml(rawFormula)}</f>${valPart}</c>`;
-          } else if (typeof cell.value === 'number' && !isNaN(cell.value)) {
-            cellsXml += `<c r="${ref}"${sAttr}><v>${cell.value}</v></c>`;
+          } else if (numericVal !== null) {
+            cellsXml += `<c r="${ref}"${sAttr}><v>${numericVal}</v></c>`;
           } else if (typeof cell.value === 'boolean') {
             cellsXml += `<c r="${ref}" t="b"${sAttr}><v>${cell.value ? 1 : 0}</v></c>`;
           } else if (cell.value !== null && cell.value !== undefined && cell.value !== '') {
@@ -161,8 +286,29 @@ export class XlsxExporter {
             cellsXml += `<c r="${ref}"${sAttr}/>`;
           }
         }
-        if (cellsXml) {
-          sheetDataXml += `<row r="${r}">${cellsXml}</row>`;
+        const customH = options?.rowHeights?.[r];
+        const isHidden = sheet.hiddenRows?.has(r) || customH === 0;
+        const rowAttrs = [
+          `r="${r}"`,
+          isHidden ? 'hidden="1"' : '',
+          customH && customH > 0 ? `ht="${(customH * 0.75).toFixed(2)}" customHeight="1"` : '',
+        ].filter(Boolean).join(' ');
+        if (cellsXml || isHidden || customH) {
+          sheetDataXml += `<row ${rowAttrs}>${cellsXml}</row>`;
+        }
+      }
+
+      let colsXml = '';
+      if (options?.colWidths) {
+        const colEntries = Object.entries(options.colWidths)
+          .map(([c, w]) => ({ col: Number(c), width: Number(w) }))
+          .filter(e => Number.isFinite(e.col) && e.col >= 1 && e.width > 0)
+          .sort((a, b) => a.col - b.col);
+        if (colEntries.length > 0) {
+          const tags = colEntries
+            .map(e => `<col min="${e.col}" max="${e.col}" width="${Math.max(4, +(e.width / 7.2).toFixed(2))}" customWidth="1"/>`)
+            .join('');
+          colsXml = `<cols>${tags}</cols>`;
         }
       }
 
@@ -176,6 +322,7 @@ export class XlsxExporter {
 
       const wsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  ${colsXml}
   <sheetData>${sheetDataXml}</sheetData>
   ${mergeXml}
 </worksheet>`;
@@ -193,13 +340,19 @@ export class XlsxExporter {
 </sst>`;
     zip.file('xl/sharedStrings.xml', sstXml);
 
+    const numFmtsXml = customNumFmts.length > 0
+      ? `<numFmts count="${customNumFmts.length}">${customNumFmts.map(n => `<numFmt numFmtId="${n.id}" formatCode="${escapeXml(n.code)}"/>`).join('')}</numFmts>`
+      : '';
+
     // Styles XML
     const fontsXml = fonts
       .map((f) => {
         const b = f.bold ? '<b/>' : '';
         const i = f.italic ? '<i/>' : '';
+        const u = f.underline ? '<u/>' : '';
+        const strike = f.strikethrough ? '<strike/>' : '';
         const c = f.color ? `<color rgb="${f.color}"/>` : '';
-        return `<font>${b}${i}<sz val="${f.fontSize}"/>${c}<name val="Calibri"/></font>`;
+        return `<font>${b}${i}${u}${strike}<sz val="${f.fontSize}"/>${c}<name val="${escapeXml(f.fontFamily)}"/></font>`;
       })
       .join('');
 
@@ -211,21 +364,35 @@ export class XlsxExporter {
       })
       .join('');
 
+    const renderBorderSide = (tag: string, side: BorderSide | null) =>
+      side ? `<${tag} style="${side.style}">${side.color ? `<color rgb="${side.color}"/>` : ''}</${tag}>` : `<${tag}/>`;
+
+    const bordersXml = borders
+      .map(b => `<border>${renderBorderSide('left', b.left)}${renderBorderSide('right', b.right)}${renderBorderSide('top', b.top)}${renderBorderSide('bottom', b.bottom)}<diagonal/></border>`)
+      .join('');
+
     const xfsXml = xfs
       .map((xf) => {
-        const alignTag = xf.align ? `<alignment horizontal="${xf.align}" vertical="center"/>` : '';
-        const applyAlign = xf.align ? ' applyAlignment="1"' : '';
+        const vMap: Record<string, string> = { top: 'top', middle: 'center', bottom: 'bottom' };
+        const vVal = xf.vAlign ? vMap[xf.vAlign] || 'center' : 'center';
+        const alignTag = (xf.align || xf.vAlign)
+          ? `<alignment${xf.align ? ` horizontal="${xf.align}"` : ''} vertical="${vVal}"/>`
+          : '';
+        const applyAlign = (xf.align || xf.vAlign) ? ' applyAlignment="1"' : '';
         const applyFont = xf.fontId > 0 ? ' applyFont="1"' : '';
         const applyFill = xf.fillId > 0 ? ' applyFill="1"' : '';
-        return `<xf numFmtId="0" fontId="${xf.fontId}" fillId="${xf.fillId}" borderId="0" xfId="0"${applyFont}${applyFill}${applyAlign}>${alignTag}</xf>`;
+        const applyBorder = xf.borderId > 0 ? ' applyBorder="1"' : '';
+        const applyNf = xf.numFmtId > 0 ? ' applyNumberFormat="1"' : '';
+        return `<xf numFmtId="${xf.numFmtId}" fontId="${xf.fontId}" fillId="${xf.fillId}" borderId="${xf.borderId}" xfId="0"${applyNf}${applyFont}${applyFill}${applyBorder}${applyAlign}>${alignTag}</xf>`;
       })
       .join('');
 
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  ${numFmtsXml}
   <fonts count="${fonts.length}">${fontsXml}</fonts>
   <fills count="${fills.length}">${fillsXml}</fills>
-  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <borders count="${borders.length}">${bordersXml}</borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
   <cellXfs count="${xfs.length}">${xfsXml}</cellXfs>
 </styleSheet>`;
@@ -278,8 +445,8 @@ export class XlsxExporter {
     return zip.generateAsync({ type: 'uint8array' });
   }
 
-  public static async exportToBase64(workbook: Workbook): Promise<string> {
-    const zipBytes = await this.exportToUint8Array(workbook);
+  public static async exportToBase64(workbook: Workbook, options?: XlsxExportOptions): Promise<string> {
+    const zipBytes = await this.exportToUint8Array(workbook, options);
     if (typeof Buffer !== 'undefined') {
       return Buffer.from(zipBytes).toString('base64');
     }

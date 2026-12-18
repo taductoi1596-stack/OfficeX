@@ -11,6 +11,7 @@ import { FileStorageEngine, StorageProvider } from './FileStorageEngine';
 import { FileRecoveryEngine } from './FileRecoveryEngine';
 import { EditorAPI } from '../editorApi';
 import { DocxParser } from './DocxParser';
+import { DocxExporter } from './DocxExporter';
 
 export interface FileInfo {
   documentId: string;
@@ -423,8 +424,8 @@ class FileEngineImpl {
     }
     FilePermissionEngine.require('write', this.currentFile!.documentId);
 
-    const content = this.getDocumentContent();
     const path = this.currentFile!.path!;
+    const content = await this.getExportContent(path);
 
     const result = await FileStorageEngine.writeFile(path, content, this.currentFile!.provider);
     if (!result.success) {
@@ -448,12 +449,31 @@ class FileEngineImpl {
     const path = await FileStorageEngine.showSaveDialog(defaultName, [
       { name: 'Word Document', extensions: ['docx'] },
       { name: 'PDF', extensions: ['pdf'] },
+      { name: 'Web Page', extensions: ['html'] },
+      { name: 'Markdown', extensions: ['md'] },
       { name: 'Plain Text', extensions: ['txt'] },
       { name: 'All Files', extensions: ['*'] },
     ]);
     if (!path) return false;
 
-    const content = this.getDocumentContent();
+    if (path.toLowerCase().endsWith('.pdf')) {
+      const pdfOk = await this.tryExportPdf(path);
+      if (pdfOk) {
+        if (this.currentFile) {
+          const fileName = path.split(/[\\/]/).pop() ?? path;
+          this.currentFile.path = path;
+          this.currentFile.name = fileName;
+          this.currentFile.title = fileName;
+          this.currentFile.isModified = false;
+          this.currentFile.modified = new Date();
+          this.emit('file:saved', this.currentFile);
+          this.emit('file:renamed', this.currentFile);
+        }
+        return true;
+      }
+    }
+
+    const content = await this.getExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
       this.emit('file:error', result.error);
@@ -480,7 +500,7 @@ class FileEngineImpl {
     const defaultName = `Copy_of_${this.currentFile?.name || 'Document_1.docx'}`;
     const path = await FileStorageEngine.showSaveDialog(defaultName);
     if (!path) return false;
-    const content = this.getDocumentContent();
+    const content = await this.getExportContent(path);
     await FileStorageEngine.writeFile(path, content, 'local');
     return true;
   }
@@ -509,11 +529,15 @@ class FileEngineImpl {
     const filterMap: Record<string, { name: string; ext: string }> = {
       pdf:      { name: 'PDF Document', ext: 'pdf' },
       docx:     { name: 'Word Document', ext: 'docx' },
+      doc:      { name: 'Word 97-2003 Document', ext: 'doc' },
+      dotx:     { name: 'Word Template', ext: 'dotx' },
       odt:      { name: 'OpenDocument Text', ext: 'odt' },
+      rtf:      { name: 'Rich Text Format', ext: 'rtf' },
       html:     { name: 'HTML Document', ext: 'html' },
       markdown: { name: 'Markdown', ext: 'md' },
       txt:      { name: 'Plain Text', ext: 'txt' },
       xml:      { name: 'XML Document', ext: 'xml' },
+      json:     { name: 'JSON Document', ext: 'json' },
     };
     
     const filter = filterMap[format];
@@ -525,8 +549,20 @@ class FileEngineImpl {
     );
     
     if (!path) return false;
-    
-    const content = format === 'txt' ? this.getFullDocumentText() : this.getDocumentContent();
+
+    if (format === 'pdf') {
+      const pdfOk = await this.tryExportPdf(path);
+      if (pdfOk) {
+        this.currentFile.path = path;
+        this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
+        this.currentFile.isModified = false;
+        this.currentFile.modified = new Date();
+        this.emit('file:saved', this.currentFile);
+        return true;
+      }
+    }
+
+    const content = await this.getExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
       this.emit('file:error', result.error);
@@ -583,12 +619,20 @@ class FileEngineImpl {
     if (!filter) return false;
 
     const path = await FileStorageEngine.showSaveDialog(
-      `${this.currentFile.name}.${filter.ext}`,
+      `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`,
       [{ name: filter.name, extensions: [filter.ext] }]
     );
     if (!path) return false;
 
-    const content = format === 'txt' ? this.getFullDocumentText() : this.getDocumentContent();
+    if (format === 'pdf') {
+      const pdfOk = await this.tryExportPdf(path);
+      if (pdfOk) {
+        this.emit('file:exported', { path, format });
+        return true;
+      }
+    }
+
+    const content = await this.getExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (result.success) this.emit('file:exported', { path, format });
     return result.success;
@@ -813,13 +857,12 @@ class FileEngineImpl {
 
   getFileInfo(): FileInfo | null {
     if (!this.currentFile) return null;
-    // Update word/char counts from editor
-    const api = EditorAPI.getLegacy();
-    const text = api?.getSelectedText?.() ?? '';
+    // Update word/char counts from full document text
+    const text = this.getFullDocumentText();
     return {
       ...this.currentFile,
-      wordCount: text ? text.split(/\s+/).filter(Boolean).length : this.currentFile.wordCount,
-      charCount: text ? text.length : this.currentFile.charCount,
+      wordCount: text ? text.split(/\s+/).filter(Boolean).length : 0,
+      charCount: text ? text.length : 0,
     };
   }
 
@@ -882,6 +925,41 @@ class FileEngineImpl {
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────
+
+  async getExportContent(targetPath: string): Promise<any> {
+    const lower = (targetPath || '').toLowerCase();
+    const legacy = EditorAPI.getLegacy();
+    const model = legacy?.getDocModel?.();
+    if (model) {
+      if (lower.endsWith('.docx') || lower.endsWith('.dotx') || lower.endsWith('.doc')) {
+        const base64 = await DocxExporter.exportToBase64(model);
+        return { isBinary: true, base64, fileType: 'docx' };
+      }
+      if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+        return DocxExporter.exportToHtml(model, this.currentFile?.name || 'Document');
+      }
+      if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
+        return DocxExporter.exportToMarkdown(model);
+      }
+      if (lower.endsWith('.txt')) {
+        return this.getFullDocumentText();
+      }
+    }
+    if (lower.endsWith('.txt')) return this.getFullDocumentText();
+    return this.getDocumentContent();
+  }
+
+  private async tryExportPdf(targetPath: string): Promise<boolean> {
+    const legacy = EditorAPI.getLegacy();
+    const model = legacy?.getDocModel?.();
+    const html = model ? DocxExporter.exportToHtml(model, this.currentFile?.name || 'Document') : `<pre>${this.getFullDocumentText()}</pre>`;
+    const ipc = (window as any).ipc || (window as any).electronAPI;
+    if (ipc?.invoke) {
+      const ok = await ipc.invoke('pdf:exportHtml', { path: targetPath, html }).catch(() => false);
+      if (ok) return true;
+    }
+    return false;
+  }
 
   getDocumentContent(): string {
     const legacy = EditorAPI.getLegacy();

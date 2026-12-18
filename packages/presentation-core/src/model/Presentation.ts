@@ -229,6 +229,17 @@ export class Slide {
   }
 
   public applyLayout(layout: SlideLayout) {
+    const prevShapes = [...this.shapes];
+    const isPlaceholderDefault = (t?: string) => {
+      if (!t) return true;
+      const trimmed = t.trim();
+      return !trimmed || trimmed === 'Click to add title' || trimmed === 'Click to add subtitle' || trimmed.startsWith('• Click to add text') || trimmed.startsWith('• First column point') || trimmed.startsWith('• Second column point');
+    };
+    const prevTitle = prevShapes.find(s => s.format?.isTitle && !isPlaceholderDefault(s.content))
+      || prevShapes.find(s => s.type === 'text' && !s.format?.isContent && !isPlaceholderDefault(s.content));
+    const prevContents = prevShapes.filter(s => s !== prevTitle && (s.format?.isContent || s.type === 'text') && !isPlaceholderDefault(s.content));
+    const preservedNonText = prevShapes.filter(s => s !== prevTitle && !prevContents.includes(s) && s.type !== 'text' && !s.format?.isTitle && !s.format?.isContent);
+
     this.layout = layout;
     this.shapes = [];
 
@@ -366,6 +377,31 @@ export class Slide {
       default:
         break;
     }
+
+    // Re-apply preserved text and non-text shapes so layout switches never wipe slide content
+    if (prevTitle) {
+      const targetTitle = this.shapes.find(s => s.format?.isTitle);
+      if (targetTitle) {
+        targetTitle.content = prevTitle.content;
+        targetTitle.format = { ...targetTitle.format, ...prevTitle.format };
+      } else {
+        this.shapes.push(prevTitle);
+      }
+    }
+    if (prevContents.length > 0) {
+      const contentTargets = this.shapes.filter(s => s.format?.isContent || (s.type === 'text' && !s.format?.isTitle));
+      prevContents.forEach((src, idx) => {
+        if (contentTargets[idx]) {
+          contentTargets[idx].content = src.content;
+          contentTargets[idx].format = { ...contentTargets[idx].format, ...src.format };
+        } else {
+          this.shapes.push(src);
+        }
+      });
+    }
+    for (const extra of preservedNonText) {
+      this.shapes.push(extra);
+    }
   }
 }
 
@@ -441,6 +477,8 @@ export class Presentation {
       p.id = data.id || p.id;
       p.title = data.title || p.title;
       p.activeSlideId = data.activeSlideId;
+      p.slideWidth = data.slideWidth || p.slideWidth;
+      p.slideHeight = data.slideHeight || p.slideHeight;
       if (data.slides && data.slides.length > 0) {
         p.slides = data.slides.map((sData: any) => {
           const slide = new Slide(sData.order, sData.layout || 'titleAndContent');

@@ -20,7 +20,7 @@ class ConsoleLogger extends ILogger {
 import { IpcRouter } from '@officex/ipc';
 import { WindowFactory, WindowRegistry } from '@officex/window-manager';
 import { FileService, DocumentLoader } from '@officex/file-system';
-import { UpdateService, VersionManager, DownloadManager } from '@officex/updater';
+import { UpdateService, VersionManager, DownloadManager, applyPendingOtaSync, compareSemver } from '@officex/updater';
 import { RecoveryManager } from '@officex/recovery';
 import { DialogService } from '@officex/platform-dialogs';
 import { ClipboardService } from '@officex/platform-clipboard';
@@ -74,16 +74,27 @@ function resolveAppUrl(appId: string): string {
   const { pathToFileURL } = require('url');
   const fs = require('fs');
 
-  // 0. Hot-patched OTA apps in userData (higher version than installed base)
+  // 0. Hot-patched OTA apps in userData (ONLY if OTA version > installed base version)
   try {
     const userData = _electronApp.getPath('userData');
     const otaDir = path.join(userData, 'ota-apps');
-    const otaCandidates = [
-      path.join(otaDir, appId, 'dist', 'index.html'),
-      path.join(otaDir, appId, 'dist', 'renderer', 'index.html'),
-    ];
-    for (const p of otaCandidates) {
-      if (fs.existsSync(p)) return pathToFileURL(p).href;
+    const otaVersionFile = path.join(userData, 'ota-version.json');
+    const baseVersion = _electronApp.getVersion() || '1.0.0';
+    let otaIsNewer = false;
+    if (fs.existsSync(otaVersionFile)) {
+      const otaInfo = JSON.parse(fs.readFileSync(otaVersionFile, 'utf-8'));
+      if (otaInfo?.version && compareSemver(String(otaInfo.version), baseVersion) > 0) {
+        otaIsNewer = true;
+      }
+    }
+    if (otaIsNewer) {
+      const otaCandidates = [
+        path.join(otaDir, appId, 'dist', 'index.html'),
+        path.join(otaDir, appId, 'dist', 'renderer', 'index.html'),
+      ];
+      for (const p of otaCandidates) {
+        if (fs.existsSync(p)) return pathToFileURL(p).href;
+      }
     }
   } catch {}
 
@@ -408,6 +419,11 @@ lifecycle.bootstrap(async () => {
     {
       phase: StartupPhase.Services,
       task: async () => {
+        try {
+          applyPendingOtaSync(app.getPath('userData'));
+        } catch (otaErr) {
+          console.warn('[OTA] Startup pending apply skipped:', otaErr);
+        }
         ipcRouter.start();
         apiIpcHandler.registerHandlers();
 
@@ -757,6 +773,29 @@ lifecycle.bootstrap(async () => {
           return result;
         });
 
+        registerBoth('auth:encryptSecret', async (payload?: any) => {
+          try {
+            const secret = typeof payload === 'string' ? payload : String(payload?.secret ?? '');
+            const { safeStorage } = require('electron');
+            if (safeStorage?.isEncryptionAvailable?.()) {
+              return { encrypted: true, value: safeStorage.encryptString(secret).toString('base64') };
+            }
+          } catch {}
+          return { encrypted: false, value: '' };
+        });
+
+        registerBoth('auth:decryptSecret', async (payload?: any) => {
+          try {
+            const cipher = typeof payload === 'string' ? payload : String(payload?.value ?? '');
+            if (!cipher) return { decrypted: true, value: '' };
+            const { safeStorage } = require('electron');
+            if (safeStorage?.isEncryptionAvailable?.()) {
+              return { decrypted: true, value: safeStorage.decryptString(Buffer.from(cipher, 'base64')) };
+            }
+          } catch {}
+          return { decrypted: false, value: '' };
+        });
+
         // ── App Reinstall Handler (uninstall + install in sequence) ──────────
         registerBoth('app-manager:reinstall', async (payload: any) => {
           const appId = typeof payload === 'string' ? payload : (payload?.appId || payload?.id);
@@ -954,8 +993,27 @@ lifecycle.bootstrap(async () => {
           return { feedUrl: updateService.getFeedUrl() };
         });
 
+        let updaterReadyResolve: (() => void) | null = null;
+        registerBoth('updater:ready', async () => {
+          if (updaterReadyResolve) {
+            const fn = updaterReadyResolve;
+            updaterReadyResolve = null;
+            fn();
+          }
+          return true;
+        });
+
         registerBoth('check-update', async () => {
-          const win = windowFactory.create({ type: 'launcher', url: resolveAppUrl('updater'), width: 520, height: 440, frame: false });
+          const readyPromise = new Promise<void>((resolve) => {
+            updaterReadyResolve = resolve;
+            setTimeout(() => {
+              if (updaterReadyResolve === resolve) {
+                updaterReadyResolve = null;
+                resolve();
+              }
+            }, 1500);
+          });
+          const win = windowFactory.create({ type: 'updater', url: resolveAppUrl('updater'), width: 520, height: 440, frame: false });
           const sendProgress = (progressData: any) => {
             try {
               if (!win.isDestroyed()) win.webContents.send('update-progress', progressData);
@@ -968,9 +1026,7 @@ lifecycle.bootstrap(async () => {
             } catch {}
           };
 
-          setTimeout(async () => {
-            await updateService.checkAndDownload(sendProgress);
-          }, 500);
+          void readyPromise.then(() => updateService.checkAndDownload(sendProgress));
           return true;
         });
 
@@ -1215,6 +1271,42 @@ lifecycle.bootstrap(async () => {
 
         ipcMain.handle('fs:exists', async (_event: any, filePath: string) => {
           return fsSync.existsSync(filePath);
+        });
+
+        registerBoth('pdf:exportHtml', async (payload: { html?: string; outputPath?: string; orientation?: 'portrait' | 'landscape'; pageSize?: string }) => {
+          const html = typeof payload?.html === 'string' ? payload.html : '';
+          if (!html) return { success: false, error: 'Missing HTML content' };
+          const { BrowserWindow } = require('electron');
+          const hiddenWin = new BrowserWindow({
+            show: false,
+            width: 900,
+            height: 1200,
+            webPreferences: {
+              nodeIntegration: false,
+              contextIsolation: true,
+              javascript: true,
+            },
+          });
+          try {
+            await hiddenWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+            const pdfBuffer = await hiddenWin.webContents.printToPDF({
+              printBackground: true,
+              marginsType: 0,
+              pageSize: (payload?.pageSize as any) || 'A4',
+              landscape: payload?.orientation === 'landscape',
+            });
+            if (payload?.outputPath) {
+              await fsPromises.writeFile(payload.outputPath, pdfBuffer);
+              recordRecentDocument(payload.outputPath);
+              return { success: true, path: payload.outputPath };
+            }
+            return { success: true, base64: pdfBuffer.toString('base64') };
+          } catch (err: any) {
+            console.error('[pdf:exportHtml Error]', err);
+            return { success: false, error: err?.message || String(err) };
+          } finally {
+            try { if (!hiddenWin.isDestroyed()) hiddenWin.destroy(); } catch {}
+          }
         });
 
         registerBoth('recent-documents:list', async () => {

@@ -48,11 +48,11 @@ reg({ id: 'WORD.SELECTION.SELECT_WORD', label: 'Select Word', group: 'Editing', 
 reg({ id: 'WORD.SELECTION.SELECT_PARAGRAPH', label: 'Select Paragraph', group: 'Editing', handler: () => {} });
 reg({ id: 'WORD.SELECTION.CLEAR', label: 'Clear Selection', shortcut: 'Esc', group: 'Editing', handler: () => {} });
 reg({ id: 'WORD.GOTO.OPEN', label: 'Go To', shortcut: 'Ctrl+G', group: 'Editing', handler: () => {} });
-reg({ id: 'WORD.AI.REWRITE', label: 'AI Rewrite', shortcut: 'Ctrl+Shift+A', group: 'AI', handler: () => {} });
-reg({ id: 'WORD.AI.SUMMARIZE', label: 'AI Summarize', shortcut: 'Ctrl+Shift+S', group: 'AI', handler: () => {} });
-reg({ id: 'WORD.AI.TRANSLATE', label: 'AI Translate', shortcut: 'Ctrl+Shift+T', group: 'AI', handler: () => {} });
-reg({ id: 'WORD.DICTATE.START', label: 'Dictate', shortcut: 'Ctrl+Shift+D', group: 'Voice', handler: () => {} });
-reg({ id: 'WORD.AI.CHAT.OPEN', label: 'AI Chat', shortcut: 'Ctrl+Shift+C', group: 'AI', handler: () => {} });
+reg({ id: 'WORD.AI.REWRITE', label: 'AI Rewrite', shortcut: 'Ctrl+Alt+R', group: 'AI', handler: () => {} });
+reg({ id: 'WORD.AI.SUMMARIZE', label: 'AI Summarize', shortcut: 'Ctrl+Alt+S', group: 'AI', handler: () => {} });
+reg({ id: 'WORD.AI.TRANSLATE', label: 'AI Translate', shortcut: 'Ctrl+Alt+T', group: 'AI', handler: () => {} });
+reg({ id: 'WORD.DICTATE.START', label: 'Dictate', shortcut: 'Ctrl+Alt+D', group: 'Voice', handler: () => {} });
+reg({ id: 'WORD.AI.CHAT.OPEN', label: 'AI Chat', shortcut: 'Ctrl+Alt+C', group: 'AI', handler: () => {} });
 reg({ id: 'WORD.HOME.PASTE',          label: 'Paste',          shortcut: 'Ctrl+V',       group: 'Clipboard', handler: a => a.getLegacy()!.paste() });
 reg({ id: 'WORD.HOME.PASTE.SPECIAL',  label: 'Paste Special',                            group: 'Clipboard', handler: a => a.getLegacy()!.pasteSpecial() });
 reg({ id: 'WORD.HOME.PASTE.TEXT',     label: 'Paste Text',     shortcut: 'Ctrl+Shift+V', group: 'Clipboard', handler: a => a.getLegacy()!.pasteText() });

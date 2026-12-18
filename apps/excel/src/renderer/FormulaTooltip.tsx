@@ -36,7 +36,7 @@ const FUNC_DATABASE: Record<string, FuncMeta> = {
 };
 
 function parseFormula(text: string): { funcName: string, argIndex: number } | null {
-  if (!text.startsWith('=')) return null;
+  if (typeof text !== 'string' || !text.startsWith('=')) return null;
   
   let depth = 0;
   let argIndex = 0;

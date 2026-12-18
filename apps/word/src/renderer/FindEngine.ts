@@ -10,8 +10,8 @@ export interface SearchResult {
 }
 
 export class FindEngine {
-  static searchAll(root: DocModel, query: string, matchCase = false): SearchResult[] {
-    if (!query || query.trim() === '') return [];
+  static searchAll(root: DocModel | null | undefined, query: string, matchCase = false): SearchResult[] {
+    if (!root || !Array.isArray(root.paras) || !query || query.trim() === '') return [];
     
     const results: SearchResult[] = [];
     const q = matchCase ? query : query.toLowerCase();

@@ -22,7 +22,7 @@ export const TranslateCommands: CommandDefinition[] = [
   { id: 'WORD.AI.TRANSLATE.RUN', name: 'Translate', shortcut: 'Ctrl+Enter', handler: () => {} },
   { id: 'WORD.AI.TRANSLATE.STOP', name: 'Stop Translation', shortcut: 'Esc', handler: () => {} },
   { id: 'WORD.AI.TRANSLATE.CANCEL', name: 'Cancel Translation', handler: () => {} },
-  { id: 'WORD.AI.TRANSLATE.RETRY', name: 'Retry Translation', shortcut: 'Ctrl+R', handler: () => {} },
+  { id: 'WORD.AI.TRANSLATE.RETRY', name: 'Retry Translation', handler: () => {} },
   { id: 'WORD.AI.TRANSLATE.REGENERATE', name: 'Generate Alternative Translation', shortcut: 'Ctrl+Shift+G', handler: () => {} },
   { id: 'WORD.AI.TRANSLATE.RESET', name: 'Reset Translation Panel', handler: () => {} },
 

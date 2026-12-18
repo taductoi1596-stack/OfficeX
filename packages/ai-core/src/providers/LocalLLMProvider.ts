@@ -2,27 +2,40 @@ import { LLMProvider } from '../gateway/AIGateway';
 
 export class LocalLLMProvider implements LLMProvider {
   public name = 'LocalLLM (Ollama)';
-  private endpoint = 'http://127.0.0.1:11434/v1/chat/completions';
-  
-  // You can specify the model if you want, e.g., 'Qwen3:14b' or 'gemma3:12b'.
-  // If left empty, some generic Ollama wrappers will use the default model.
-  // We will default to a model if we want, or just let Ollama handle it.
-  private modelName = 'Gemma4:12b';
+  private endpoint: string;
+  private modelName: string;
+  private accessToken?: string;
+
+  constructor(options?: { endpoint?: string; modelName?: string; accessToken?: string }) {
+    this.endpoint = options?.endpoint || 'http://127.0.0.1:11434/v1/chat/completions';
+    this.modelName = options?.modelName || 'Gemma4:12b';
+    this.accessToken = options?.accessToken;
+  }
+
+  public configure(options: { endpoint?: string; modelName?: string; accessToken?: string }) {
+    if (options.endpoint) this.endpoint = options.endpoint;
+    if (options.modelName) this.modelName = options.modelName;
+    if (options.accessToken !== undefined) this.accessToken = options.accessToken;
+  }
 
   public async generateText(prompt: string, context?: any): Promise<string> {
+    const endpoint = context?.endpoint || this.endpoint;
+    const model = context?.model || this.modelName;
+    const token = context?.accessToken ?? this.accessToken;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
     try {
-      const response = await fetch(this.endpoint, {
+      const response = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
+        headers,
         body: JSON.stringify({
-          model: this.modelName,
+          model,
           messages: [
             { role: 'system', content: 'You are OfficeX AI, a highly capable assistant integrated into the OfficeX suite. You are helpful, concise, and smart.' },
             { role: 'user', content: prompt }
           ],
-          temperature: 0.7,
+          temperature: typeof context?.temperature === 'number' ? context.temperature : 0.7,
           stream: false
         })
       });

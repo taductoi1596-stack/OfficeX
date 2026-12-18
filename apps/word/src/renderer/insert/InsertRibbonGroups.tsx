@@ -104,7 +104,7 @@ const I = {
 };
 
 // Helper
-const exec = (cmd: string) => CommandDispatcher.dispatch(cmd);
+const exec = (cmd: string, payload?: unknown) => CommandDispatcher.dispatch(cmd, payload);
 
 // ─── 1. Pages ─────────────────────────────────────────────────────────────────
 export function PagesGroup() {
@@ -349,7 +349,7 @@ export function HeaderFooterGroup() {
         {positions.map((pos, idx) => (
           <div
             key={idx}
-            onClick={() => exec(pos.cmd)}
+            onClick={() => exec(pos.cmd, { includeTotal })}
             style={{
               width: 60, height: 76,
               border: '1px solid #ccc',

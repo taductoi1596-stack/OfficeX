@@ -344,12 +344,29 @@ export function AIChatPane({ onClose, embedded }: { onClose: () => void; embedde
     // Grab selected text as context
     const api = EditorAPI.getLegacy();
     if (api) setContextText(api.getSelectedText());
+    // Sync default model from Admin config once AIProviderManager has initialized
+    const refreshModel = () => {
+      const nextModel = engine.syncWithAdminConfig();
+      if (nextModel) setModel(nextModel);
+      rerender();
+    };
+    refreshModel();
+    const timer = setTimeout(refreshModel, 400);
+    const aiApi = (window as any).electronAPI?.ai;
+    const unsubCfg = typeof aiApi?.onConfigChanged === 'function'
+      ? aiApi.onConfigChanged(() => setTimeout(refreshModel, 150))
+      : undefined;
+
     // Start with a new conversation if none
     if (engine.getConversations().length === 0) {
       engine.newConversation();
       rerender();
     }
     inputRef.current?.focus();
+    return () => {
+      clearTimeout(timer);
+      if (typeof unsubCfg === 'function') unsubCfg();
+    };
   }, []);
 
   const scrollRef = useRef<HTMLDivElement>(null);

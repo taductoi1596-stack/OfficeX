@@ -672,10 +672,15 @@ function loadSavedCredentials(): { email: string; password: string; remember: bo
   }
 }
 
-function saveCredentials(remember: boolean, email: string, password: string): void {
+async function saveCredentials(remember: boolean, email: string, password: string): Promise<void> {
   try {
     if (!remember) {
       localStorage.removeItem(SAVED_CREDENTIALS_KEY);
+      return;
+    }
+    const encRes = await invoke('auth:encryptSecret', { secret: password }).catch(() => null);
+    if (encRes?.encrypted && encRes.value) {
+      localStorage.setItem(SAVED_CREDENTIALS_KEY, JSON.stringify({ email: email.trim().toLowerCase(), enc: encRes.value }));
       return;
     }
     const encoded = btoa(unescape(encodeURIComponent(password)));
@@ -722,6 +727,21 @@ const AccountPanel = () => {
 
   useEffect(() => {
     localStorage.removeItem('officex.user');
+    try {
+      const raw = localStorage.getItem(SAVED_CREDENTIALS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.enc) {
+          invoke('auth:decryptSecret', { value: parsed.enc }).then((dec: any) => {
+            if (dec?.decrypted && typeof dec.value === 'string') {
+              setEmail(parsed.email || '');
+              setPassword(dec.value);
+              setRememberPassword(true);
+            }
+          }).catch(() => {});
+        }
+      }
+    } catch {}
     void fetchAccountStatus();
 
     const licenseApi = (window as any).electronAPI?.license;
@@ -814,7 +834,7 @@ const AccountPanel = () => {
       if (!res?.success) {
         setError(res?.message || t('error_invalid_login'));
       } else {
-        saveCredentials(rememberPassword, payload.email, password);
+        await saveCredentials(rememberPassword, payload.email, password);
         setSuccess(res.message || '');
         if (!rememberPassword) setPassword('');
         await fetchAccountStatus();
@@ -1295,6 +1315,7 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
   const { t } = useI18n();
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [readyToRestart, setReadyToRestart] = useState(false);
   const [checkedOnce, setCheckedOnce] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateStatusInfo>({
     currentVersion: '1.0.0',
@@ -1361,6 +1382,7 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
       }
       if (data.readyToRestart) {
         setUpdating(false);
+        setReadyToRestart(true);
         setProgressText(data.status || '✓ Cập nhật thành công! Bấm Khởi động lại để áp dụng.');
         void checkUpdates(false);
       } else if (typeof data.status === 'string' && data.status) {
@@ -1438,9 +1460,22 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
                 <p className="text-xs font-medium text-blue-700 dark:text-blue-300">{progressText}</p>
               )}
               <div className="flex flex-wrap gap-2">
-                <Btn onClick={() => void startUpdate()} loading={updating} disabled={updating} variant="primary">
-                  <Download size={15} /> {updating ? 'Đang cập nhật...' : `Cập nhật lên v${updateInfo.latestVersion}`}
-                </Btn>
+                {readyToRestart ? (
+                  <Btn
+                    onClick={() => {
+                      const api = (window as any).electronAPI;
+                      if (api?.quitAndInstall) void api.quitAndInstall();
+                      else void invoke('quit-and-install');
+                    }}
+                    variant="primary"
+                  >
+                    <RefreshCw size={15} /> Khởi động lại để áp dụng
+                  </Btn>
+                ) : (
+                  <Btn onClick={() => void startUpdate()} loading={updating} disabled={updating} variant="primary">
+                    <Download size={15} /> {updating ? 'Đang cập nhật...' : `Cập nhật lên v${updateInfo.latestVersion}`}
+                  </Btn>
+                )}
                 <Btn onClick={() => void checkUpdates(true)} loading={checking} disabled={checking || updating} variant="outline">
                   <RefreshCw size={14} /> {checking ? t('checking') : t('check_updates')}
                 </Btn>

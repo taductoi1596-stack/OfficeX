@@ -104,18 +104,34 @@ export class AIChatEngine {
   private conversations: Conversation[] = [];
   private activeConvId: string | null = null;
   private provider: string = 'ollama';
-  private model: string = AIProviderManager.getModelsForProvider('ollama')[0]?.id || 'Qwen3:8b';
+  private model: string = '';
+  private modelManuallyChosen: boolean = false;
   private pendingCancel: (() => void) | null = null;
+
+  private resolveDefaultModel(): string {
+    return AIProviderManager.getModelsForProvider(this.provider)[0]?.id || 'Qwen3:8b';
+  }
+
+  public syncWithAdminConfig(): string {
+    const adminDefault = this.resolveDefaultModel();
+    if (!this.modelManuallyChosen || !this.model) {
+      this.model = adminDefault;
+      const conv = this.getActiveConversation();
+      if (conv) conv.model = adminDefault;
+    }
+    return this.getModel();
+  }
 
   // ── Conversation Management ────────────────────────────────────────────────
 
   newConversation(title?: string): Conversation {
+    const model = this.getModel();
     const conv: Conversation = {
       id: convId(),
       title: title ?? `Chat ${this.conversations.length + 1}`,
       messages: [],
       createdAt: new Date(),
-      model: this.model,
+      model,
       provider: this.provider,
     };
     this.conversations.unshift(conv);
@@ -164,16 +180,18 @@ export class AIChatEngine {
 
   setProvider(providerId: string) {
     this.provider = providerId;
+    this.modelManuallyChosen = false;
     const models = AIProviderManager.getModelsForProvider(providerId);
     if (models.length > 0) this.model = models[0].id;
   }
 
   setModel(model: string) {
     this.model = model;
+    this.modelManuallyChosen = true;
   }
 
   getProvider() { return this.provider; }
-  getModel() { return this.model; }
+  getModel() { return this.model || this.resolveDefaultModel(); }
 
   // ── Messaging ──────────────────────────────────────────────────────────────
 
@@ -219,15 +237,14 @@ export class AIChatEngine {
       safeContext = AISecurityEngine.validateRequest(contextText, 'chat');
       safeUserPromptText = AISecurityEngine.validateRequest(userContent, 'chat');
     } catch (e: any) {
-      // Create error message immediately
-      const assistantMsg: ChatMessage = {
-        id: genId(), role: 'assistant', content: `[Error: ${e.message}]`, timestamp: new Date()
-      };
-      conv.messages.push(assistantMsg);
+      // Populate existing placeholder message instead of pushing a duplicate bubble
+      assistantMsg.content = `[Error: ${e.message}]`;
+      assistantMsg.isStreaming = false;
       onComplete(assistantMsg.id, assistantMsg.content);
       return assistantMsg.id;
     }
 
+    const activeModel = this.getModel();
     const mockInstruction = buildMockResponse(userContent, contextText, conv.messages);
     const { systemPrompt, safeUserPrompt } = PromptBuilder.build({
       operation: 'chat',
@@ -239,14 +256,14 @@ export class AIChatEngine {
       conversationId: conv.id,
       userMessage: userContent,
       providerId: this.provider,
-      modelId: this.model
+      modelId: activeModel
     }, (ctx) => {
       // Context collected
     }, () => {
       // Streaming phase
       const stream = AIStreamingEngine.openStream({
         providerId: this.provider,
-        modelId: this.model,
+        modelId: activeModel,
         prompt: safeUserPrompt || userContent,
         systemPrompt,
         operation: 'chat',

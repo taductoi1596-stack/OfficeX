@@ -29,6 +29,8 @@ export class ContextCommandRegistry {
       cmd('WORD.CONTEXT.PARAGRAPH', 'Paragraph', () => ContextEngine.TextFormat('paragraph')),
       cmd('WORD.CONTEXT.STYLE', 'Styles', () => ContextEngine.TextFormat('style')),
       cmd('WORD.CONTEXT.BULLET', 'Bullets', () => ContextEngine.TextFormat('bullet')),
+      cmd('WORD.CONTEXT.BULLETS', 'Bullets', () => ContextEngine.TextFormat('bullets')),
+      cmd('WORD.CONTEXT.PAGE.BREAK', 'Page Break Before', () => ContextEngine.TextFormat('pagebreak')),
       cmd('WORD.CONTEXT.NUMBERING', 'Numbering', () => ContextEngine.TextFormat('numbering')),
       cmd('WORD.CONTEXT.ALIGN', 'Alignment', () => ContextEngine.TextFormat('align')),
       cmd('WORD.CONTEXT.LINE', 'Line Spacing', () => ContextEngine.TextFormat('line')),
@@ -50,6 +52,12 @@ export class ContextCommandRegistry {
       cmd('WORD.CONTEXT.IMAGE.SIZE', 'Size & Position', () => ContextEngine.Image('size')),
       cmd('WORD.CONTEXT.IMAGE.WRAP', 'Wrap Text', () => ContextEngine.Image('wrap')),
       cmd('WORD.CONTEXT.IMAGE.SAVE', 'Save Picture', () => ContextEngine.Image('save')),
+      cmd('WORD.IMAGE.REPLACE', 'Replace Picture', () => ContextEngine.Image('replace')),
+      cmd('WORD.IMAGE.CROP', 'Crop', () => ContextEngine.Image('crop')),
+      cmd('WORD.IMAGE.WRAP.INLINE', 'In Line with Text', () => ContextEngine.Image('wrap_inline')),
+      cmd('WORD.IMAGE.WRAP.SQUARE', 'Square', () => ContextEngine.Image('wrap_square')),
+      cmd('WORD.IMAGE.SAVE', 'Save As Picture', () => ContextEngine.Image('save')),
+      cmd('WORD.IMAGE.AI.ENHANCE', 'AI Enhance', () => ContextEngine.AI('enhance')),
 
       // TABLE
       cmd('WORD.CONTEXT.TABLE', 'Table Menu', () => ContextEngine.Open('Table')),

@@ -516,24 +516,36 @@ class FileEngineImpl {
 
     const filterMap: Record<string, { name: string; ext: string }> = {
       pdf:      { name: 'PDF Workbook', ext: 'pdf' },
-      docx:     { name: 'Excel Workbook', ext: 'docx' },
-      odt:      { name: 'OpenWorkbook Text', ext: 'odt' },
+      xlsx:     { name: 'Excel Workbook', ext: 'xlsx' },
+      xls:      { name: 'Excel 97-2003', ext: 'xls' },
+      csv:      { name: 'CSV File', ext: 'csv' },
+      tsv:      { name: 'TSV File', ext: 'tsv' },
       html:     { name: 'HTML Workbook', ext: 'html' },
       markdown: { name: 'Markdown', ext: 'md' },
       txt:      { name: 'Plain Text', ext: 'txt' },
-      xml:      { name: 'XML Workbook', ext: 'xml' },
       json:     { name: 'JSON', ext: 'json' },
-      epub:     { name: 'EPUB eBook', ext: 'epub' },
     };
 
     const filter = filterMap[format];
     if (!filter) return false;
 
     const path = await FileStorageEngine.showSaveDialog(
-      `${this.currentFile.name}.${filter.ext}`,
+      `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`,
       [{ name: filter.name, extensions: [filter.ext] }]
     );
     if (!path) return false;
+
+    if (format === 'pdf') {
+      const html = this.getWorkbookContent(path);
+      const ipc = (window as any).ipc || (window as any).electronAPI;
+      if (ipc?.invoke) {
+        const pdfOk = await ipc.invoke('pdf:exportHtml', { path, html }).catch(() => false);
+        if (pdfOk) {
+          this.emit('file:exported', { path, format });
+          return true;
+        }
+      }
+    }
 
     const content = await this.getWorkbookExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
@@ -788,11 +800,11 @@ class FileEngineImpl {
   }
 
   async getWorkbookExportContent(targetPath?: string): Promise<any> {
-    const target = targetPath || this.currentFile?.path || '';
-    if (target.toLowerCase().endsWith('.xlsx') && this._binaryExporter) {
-      return await this._binaryExporter(target);
+    const target = (targetPath || this.currentFile?.path || '').toLowerCase();
+    if ((target.endsWith('.xlsx') || target.endsWith('.xls')) && this._binaryExporter) {
+      return await this._binaryExporter(targetPath);
     }
-    return this.getWorkbookContent(target);
+    return this.getWorkbookContent(targetPath);
   }
 
   getPagesData(): { doc: any, layout: any, pages: any[] } | null {

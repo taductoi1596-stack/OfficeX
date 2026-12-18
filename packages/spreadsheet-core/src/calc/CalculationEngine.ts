@@ -94,4 +94,22 @@ export class CalculationEngine {
       this.recalculateNode(sheet, dep, updatedCells, visited);
     }
   }
+
+  public rebuildAndRecalculate(sheet: Worksheet): void {
+    const cellsMap = sheet.getCellsMap();
+    const formulaRefs: string[] = [];
+    for (const [ref, cell] of cellsMap.entries()) {
+      this.graph.clearDependencies(ref);
+      if (cell.formula && typeof cell.formula === 'string' && cell.formula.startsWith('=')) {
+        formulaRefs.push(ref);
+        const deps = this.parser.extractReferences(cell.formula);
+        for (const dep of deps) {
+          this.graph.addDependency(dep, ref);
+        }
+      }
+    }
+    for (const ref of formulaRefs) {
+      this.recalculateNode(sheet, ref, [], new Set<string>());
+    }
+  }
 }
