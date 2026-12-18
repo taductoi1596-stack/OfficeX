@@ -20,6 +20,7 @@ export class InsertTextCommandRegistry {
 
       // TEXT BOX
       cmd('WORD.INSERT.TEXTBOX', 'Insert Text Box', () => InsertTextEngine.TextBox('simple')),
+      cmd('WORD.INSERT.TEXTBOX.DIALOG', 'Text Box Options', () => InsertTextEngine.TextBox('simple')),
       cmd('WORD.INSERT.TEXTBOX.SIMPLE', 'Simple Text Box', () => InsertTextEngine.TextBox('simple')),
       cmd('WORD.INSERT.TEXTBOX.SIDEBAR', 'Sidebar Text Box', () => InsertTextEngine.TextBox('sidebar')),
       cmd('WORD.INSERT.TEXTBOX.QUOTE', 'Quote Text Box', () => InsertTextEngine.TextBox('quote')),

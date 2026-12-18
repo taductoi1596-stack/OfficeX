@@ -355,16 +355,18 @@ export class VersionManager {
 @injectable()
 export class DownloadManager extends EventEmitter {
   private isDownloading = false;
+  private activeOtaPromise: Promise<void> | null = null;
 
   public async downloadAndExtractOta(
     manifest: { latestVersion: string; bundleUrl: string; sha256?: string; notes?: string },
     pendingAppsDir: string,
     pendingVersionFile: string
   ): Promise<void> {
-    if (this.isDownloading) return;
+    if (this.activeOtaPromise) return this.activeOtaPromise;
     this.isDownloading = true;
     const stagingDir = path.join(path.dirname(pendingAppsDir), 'ota-staging');
 
+    this.activeOtaPromise = (async () => {
     try {
       this.emit('progress', {
         progress: 5,
@@ -425,10 +427,13 @@ export class DownloadManager extends EventEmitter {
       });
     } finally {
       this.isDownloading = false;
+      this.activeOtaPromise = null;
       try {
         if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
       } catch {}
     }
+    })();
+    return this.activeOtaPromise;
   }
 
   public async startDownload(): Promise<void> {

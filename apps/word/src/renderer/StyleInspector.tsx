@@ -143,7 +143,7 @@ export function StyleInspector({ onClose }: StyleInspectorProps) {
         <button className="p-1 hover:bg-[#EAEAEA] rounded" title="Clear All Formatting" onClick={() => exec('WORD.STYLEINSPECTOR.CLEAR_ALL')}>
           🗑️ Clear All
         </button>
-        <button className="p-1 hover:bg-[#EAEAEA] rounded" title="New Style">
+        <button className="p-1 hover:bg-[#EAEAEA] rounded" title="New Style" onClick={() => exec('WORD.STYLEPANE.TOGGLE')}>
           ➕ New
         </button>
       </div>

@@ -34,7 +34,11 @@ function decodeDataUrl(dataUrl: string): { bytes: Uint8Array; ext: string } | nu
   const m = dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
   if (!m) return null;
   const rawExt = m[1].toLowerCase();
-  const ext = rawExt === 'jpeg' ? 'jpg' : rawExt.includes('png') ? 'png' : rawExt.includes('gif') ? 'gif' : 'png';
+  const ext = rawExt === 'jpeg' ? 'jpg'
+    : rawExt.includes('svg') ? 'svg'
+    : rawExt.includes('png') ? 'png'
+    : rawExt.includes('gif') ? 'gif'
+    : 'png';
   const b64 = m[2];
   if (typeof Buffer !== 'undefined') {
     return { bytes: new Uint8Array(Buffer.from(b64, 'base64')), ext };
@@ -410,6 +414,7 @@ export class DocxExporter {
   <Default Extension="png" ContentType="image/png"/>
   <Default Extension="jpg" ContentType="image/jpeg"/>
   <Default Extension="gif" ContentType="image/gif"/>
+  <Default Extension="svg" ContentType="image/svg+xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   ${hfOverrides.join('')}
 </Types>`);

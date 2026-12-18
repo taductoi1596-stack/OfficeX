@@ -506,6 +506,12 @@ export class MongoLicenseService {
   public async upgradePlan(planId: UserAccount['planId']): Promise<{ success: boolean; message: string }> {
     const current = await this.getCurrentUser();
     if (!current) return { success: false, message: 'Vui lòng đăng nhập trước khi gia hạn.' };
+    if (current.status === 'blocked' || current.status === 'rejected') {
+      return { success: false, message: 'Tài khoản đã bị khóa hoặc bị từ chối. Vui lòng liên hệ Quản trị viên.' };
+    }
+    if (current.status !== 'approved' && current.role !== 'admin') {
+      return { success: false, message: 'Tài khoản đang chờ Quản trị viên phê duyệt trước khi gia hạn.' };
+    }
     const plan = SUBSCRIPTION_PLANS[planId];
     if (!plan || plan.id === 'trial_3d') return { success: false, message: 'Gói bản quyền không hợp lệ.' };
     const expiresAt = new Date(Math.max(current.expiresAt, Date.now()) + plan.durationMs);

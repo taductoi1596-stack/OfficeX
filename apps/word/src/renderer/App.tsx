@@ -577,9 +577,14 @@ function WordEditor() {
 
   // Hook commands đóng tài liệu
   useEffect(() => {
+    FileEngine.setExitHandler(handleClose);
     const u1 = CommandDispatcher.subscribe('WORD.FILE.CLOSE', () => handleClose());
     const u2 = CommandDispatcher.subscribe('WORD.FILE.EXIT', () => handleClose());
-    return () => { u1(); u2(); };
+    return () => {
+      FileEngine.setExitHandler(null);
+      u1();
+      u2();
+    };
   }, [handleClose]);
 
   useEffect(() => {

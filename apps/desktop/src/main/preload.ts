@@ -11,7 +11,8 @@ contextBridge.exposeInMainWorld('ipc', {
 
 contextBridge.exposeInMainWorld('electronAPI', {
   invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args),
-  invokeRaw: (request: any) => ipcRenderer.invoke('ipc-router', request),
+  invokeRaw: (request: any) => ipcRenderer.invoke('ipc-invoke', request),
+  openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   onRequestClose: (callback: () => void) => {
     const sub = () => callback();
     ipcRenderer.on('window:request-close', sub);

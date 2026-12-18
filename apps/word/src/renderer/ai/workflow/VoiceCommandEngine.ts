@@ -46,14 +46,14 @@ export class VoiceCommandEngine {
     { pattern: /^(new paragraph|next paragraph)$/i, commandId: 'WORD.HOME.NEW_PARAGRAPH' },
 
     // --- Formatting ---
-    { pattern: /^(bold that|make bold|bold)$/i, commandId: 'WORD.HOME.FONT.BOLD' },
-    { pattern: /^(italic that|make italic|italic)$/i, commandId: 'WORD.HOME.FONT.ITALIC' },
-    { pattern: /^(underline that|make underline|underline)$/i, commandId: 'WORD.HOME.FONT.UNDERLINE' },
-    { pattern: /^(strikethrough)$/i, commandId: 'WORD.HOME.FONT.STRIKETHROUGH' },
-    { pattern: /^(align left|left align)$/i, commandId: 'WORD.HOME.PARAGRAPH.ALIGN_LEFT' },
-    { pattern: /^(align center|center align|center that)$/i, commandId: 'WORD.HOME.PARAGRAPH.ALIGN_CENTER' },
-    { pattern: /^(align right|right align)$/i, commandId: 'WORD.HOME.PARAGRAPH.ALIGN_RIGHT' },
-    { pattern: /^(justify)$/i, commandId: 'WORD.HOME.PARAGRAPH.JUSTIFY' },
+    { pattern: /^(bold that|make bold|bold)$/i, commandId: 'WORD.HOME.BOLD' },
+    { pattern: /^(italic that|make italic|italic)$/i, commandId: 'WORD.HOME.ITALIC' },
+    { pattern: /^(underline that|make underline|underline)$/i, commandId: 'WORD.HOME.UNDERLINE' },
+    { pattern: /^(strikethrough)$/i, commandId: 'WORD.HOME.STRIKETHROUGH' },
+    { pattern: /^(align left|left align)$/i, commandId: 'WORD.PARAGRAPH.ALIGN.LEFT' },
+    { pattern: /^(align center|center align|center that)$/i, commandId: 'WORD.PARAGRAPH.ALIGN.CENTER' },
+    { pattern: /^(align right|right align)$/i, commandId: 'WORD.PARAGRAPH.ALIGN.RIGHT' },
+    { pattern: /^(justify)$/i, commandId: 'WORD.PARAGRAPH.ALIGN.JUSTIFY' },
 
     // --- Parameterized Commands ---
     { 

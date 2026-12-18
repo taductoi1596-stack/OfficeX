@@ -143,6 +143,7 @@ reg({ id: 'WORD.HOME.DOUBLE_STRIKETHROUGH', label: 'Double Strikethrough', group
 reg({ id: 'WORD.HOME.SMALL_CAPS', label: 'Small Caps', shortcut: 'Ctrl+Shift+K', group: 'Font', handler: a => a.getLegacy()!.toggleSmallCaps(), isActive: s => s.smallCaps });
 reg({ id: 'WORD.HOME.ALL_CAPS', label: 'All Caps', shortcut: 'Ctrl+Shift+A', group: 'Font', handler: a => a.getLegacy()!.toggleAllCaps(), isActive: s => s.allCaps });
 reg({ id: 'WORD.HOME.HIDDEN', label: 'Hidden Text', shortcut: 'Ctrl+Shift+H', group: 'Font', handler: a => a.getLegacy()!.toggleHidden(), isActive: s => s.hiddenText });
+reg({ id: 'WORD.HOME.FONT.DIALOG', label: 'Font Settings...', group: 'Font', handler: () => {} });
 reg({ id: 'WORD.HOME.CLEAR.FORMAT',label: 'Clear Formatting', shortcut: 'Ctrl+Space', group: 'Font', handler: a => a.getLegacy()!.clearFormatting() });
 
 // ═══════════════════════════════════════════════════
@@ -150,6 +151,18 @@ reg({ id: 'WORD.HOME.CLEAR.FORMAT',label: 'Clear Formatting', shortcut: 'Ctrl+Sp
 // ═══════════════════════════════════════════════════
 
 reg({ id: 'WORD.PARAGRAPH.DIALOG', label: 'Paragraph Settings...', group: 'Paragraph', handler: () => {} });
+reg({ id: 'WORD.HOME.PARAGRAPH.DIALOG', label: 'Paragraph Settings...', group: 'Paragraph', handler: () => {} });
+reg({
+  id: 'WORD.HOME.DELETE.WORD', label: 'Delete Last Word', group: 'Editing',
+  handler: a => {
+    const leg = a.getLegacy?.();
+    const sel = leg?.getSelectedText?.();
+    if (sel) { leg?.insertTextAtSelection?.(''); return; }
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', ctrlKey: true, bubbles: true }));
+  }
+});
+reg({ id: 'WORD.HOME.NEW_LINE', label: 'New Line', group: 'Editing', handler: a => a.getLegacy?.()?.insertTextAtSelection?.('\n') });
+reg({ id: 'WORD.HOME.NEW_PARAGRAPH', label: 'New Paragraph', group: 'Editing', handler: a => a.getLegacy?.()?.insertTextAtSelection?.('\n') });
 
 // STYLE GROUP
 reg({
@@ -215,6 +228,12 @@ reg({
     if (s?.styleId) a.getLegacy()!.setRunFmt({ styleId: s.styleId });
     else a.getLegacy()!.setRunFmt({});
   }
+});
+reg({
+  id: 'WORD.STYLEINSPECTOR.REVEAL',
+  label: 'Reveal Formatting',
+  group: 'Styles',
+  handler: () => {}
 });
 reg({
   id: 'WORD.STYLEINSPECTOR.CLEAR_ALL',

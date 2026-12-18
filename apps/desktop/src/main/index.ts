@@ -51,10 +51,10 @@ function parseTargetApp(args: string[]): { targetApp: string | null; targetFile:
       targetApp = 'ai';
     } else if (!arg.startsWith('-') && !arg.startsWith('/')) {
       const ext = arg.split('.').pop()?.toLowerCase();
-      if (['docx', 'doc', 'dotx', 'rtf', 'odt', 'txt', 'md'].includes(ext || '')) {
+      if (['docx', 'doc', 'dotx', 'rtf', 'odt', 'txt', 'md', 'oxdoc', 'pdf'].includes(ext || '')) {
         if (!targetApp) targetApp = 'word';
         targetFile = arg;
-      } else if (['xlsx', 'xls', 'csv', 'tsv', 'ods', 'xltx'].includes(ext || '')) {
+      } else if (['xlsx', 'xls', 'csv', 'tsv', 'ods', 'xltx', 'xlsm'].includes(ext || '')) {
         if (!targetApp) targetApp = 'excel';
         targetFile = arg;
       } else if (['pptx', 'ppt', 'potx', 'odp'].includes(ext || '')) {
@@ -126,13 +126,14 @@ function resolveAppUrl(appId: string): string {
 
   // 3. Fallback to Vite dev server ports
   const appMap: Record<string, string> = {
-    launcher:   'http://localhost:5175',
-    word:       'http://localhost:5181',
-    excel:      'http://localhost:5182',
-    powerpoint: 'http://localhost:5183',
-    ai:         'http://localhost:5190',
-    settings:   'http://localhost:5180',
-    updater:    'http://localhost:5184',
+    launcher:      'http://localhost:5175',
+    word:          'http://localhost:5181',
+    excel:         'http://localhost:5182',
+    powerpoint:    'http://localhost:5183',
+    ai:            'http://localhost:5190',
+    settings:      'http://localhost:5180',
+    updater:       'http://localhost:5184',
+    'recovery-ui': 'http://localhost:5185',
   };
   return appMap[appId] || 'http://localhost:5175';
 }
@@ -243,23 +244,24 @@ async function openApp(appId: string, filePath?: string) {
   if (!status.isLoggedIn || !status.canAccessApps) {
     console.warn(`[LicenseLock] Blocked launching ${appId} - user not logged in, pending approval, or license expired.`);
     try {
-      const { dialog } = require('electron');
+      const { dialog, BrowserWindow } = require('electron');
       const msg = status.isPendingApproval
         ? `Tài khoản ${status.user?.email || ''} đang ở trạng thái CHỜ QUẢN TRỊ VIÊN PHÊ DUYỆT.\n\nVui lòng liên hệ Admin để được phê duyệt trước khi mở ứng dụng ${appId.toUpperCase()}!`
         : `Bạn chưa đăng nhập hoặc bản quyền Talos Office đã hết hạn.\n\nVui lòng đăng ký (3 ngày dùng thử miễn phí) hoặc đăng nhập trên Talos Office để sử dụng ${appId.toUpperCase()}!`;
 
-      dialog.showMessageBox({
+      const res = await dialog.showMessageBox({
         type: 'warning',
         title: 'Talos Office - Yêu cầu Phê duyệt & Bản quyền',
         message: msg,
         buttons: ['Mở Talos Office để Đăng nhập', 'Đóng'],
         defaultId: 0,
         cancelId: 1,
-      }).then((res: any) => {
-        if (res.response === 0) {
-          openLauncher('requireAuth=true');
-        }
       });
+      if (res.response === 0) {
+        openLauncher('requireAuth=true');
+      } else if (BrowserWindow.getAllWindows().length === 0) {
+        _electronApp.quit();
+      }
     } catch {
       openLauncher('requireAuth=true');
     }
@@ -895,6 +897,18 @@ lifecycle.bootstrap(async () => {
           ipcMain.handle('window-close', async (event: any) => closeTargetWindow(event));
         } catch {}
 
+        registerBoth('shell:openExternal', async (targetUrl: string) => {
+          try {
+            const parsed = new URL(String(targetUrl || ''));
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+            const { shell } = require('electron');
+            await shell.openExternal(parsed.toString());
+            return true;
+          } catch {
+            return false;
+          }
+        });
+
         ipcRouter.register('window-minimize', async () => {
           resolveEventWindow()?.minimize();
           return true;
@@ -1398,7 +1412,7 @@ lifecycle.bootstrap(async () => {
       task: async () => {
         if (recoveryManager.isCrashed()) {
           console.log('[Recovery] Crash detected! Launching Recovery Center...');
-          windowFactory.create({ type: 'launcher', url: resolveAppUrl('recovery-ui'), width: 600, height: 500, frame: false });
+          windowFactory.create({ type: 'recovery', url: resolveAppUrl('recovery-ui'), width: 600, height: 500, frame: false });
           throw new Error('RECOVERY_MODE');
         }
       },

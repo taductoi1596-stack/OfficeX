@@ -38,6 +38,10 @@ export class InsertPageCommandRegistry {
       cmd('WORD.INSERT.PAGE.COVER.TEMPLATE', 'Insert Template Cover', (payload: any) => InsertPageEngine.CoverPage(payload?.templateId || 'default')),
       cmd('WORD.INSERT.PAGE.COVER.REMOVE', 'Remove Cover Page', () => InsertPageEngine.CoverPage('remove')),
       cmd('WORD.INSERT.PAGE.COVER.REPLACE', 'Replace Cover Page', () => InsertPageEngine.CoverPage('replace')),
+      cmd('WORD.INSERT.PAGE.COVER.IMPORT', 'Import Cover Template', () => InsertPageEngine.CoverPage('modern')),
+      cmd('WORD.INSERT.PAGE.COVER.EXPORT', 'Export Cover Template', () => InsertPageEngine.CoverPage('corporate')),
+      cmd('WORD.INSERT.PAGE.COVER.NEW', 'Create New Cover Template', () => InsertPageEngine.CoverPage('custom')),
+      cmd('WORD.INSERT.PAGE.COVER.DELETE', 'Delete Cover Template', () => InsertPageEngine.CoverPage('remove')),
 
       // PAGE BREAK
       cmd('WORD.INSERT.PAGEBREAK', 'Insert Page Break', () => InsertPageEngine.PageBreak()),

@@ -192,7 +192,18 @@ export class PptxExporter {
               const fillXml = fill ? `<a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>` : '';
               const gridSpan = rSt?.colSpan && rSt.colSpan > 1 ? ` gridSpan="${rSt.colSpan}"` : '';
               const rowSpan = rSt?.rowSpan && rSt.rowSpan > 1 ? ` rowSpan="${rSt.rowSpan}"` : '';
-              const covered = rSt?.covered ? ' hMerge="1"' : '';
+              let covered = '';
+              if (rSt?.covered) {
+                let isVerticallyCovered = false;
+                for (let up = rIdx - 1; up >= 0; up--) {
+                  const above = richStyles?.[up]?.[cIdx];
+                  if (above && !above.covered) {
+                    isVerticallyCovered = Boolean(above.rowSpan && above.rowSpan > (rIdx - up));
+                    break;
+                  }
+                }
+                covered = isVerticallyCovered ? ' vMerge="1"' : ' hMerge="1"';
+              }
               return `<a:tc${gridSpan}${rowSpan}${covered}><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="${algn}"/><a:r><a:rPr lang="en-US" sz="${sz}"${b}${it}><a:solidFill><a:srgbClr val="${colorHex}"/></a:solidFill></a:rPr><a:t>${esc(txt)}</a:t></a:r></a:p></a:txBody><a:tcPr>${fillXml}</a:tcPr></a:tc>`;
             }).join('');
             return `<a:tr h="${rowH}">${tcs}</a:tr>`;

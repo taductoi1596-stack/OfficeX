@@ -1492,19 +1492,18 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
   const hasPages = pages.length > 0 && doc && layout;
 
   const doPrint = (pageBoxes: Element[], pageW: number, pageH: number) => {
-    // Clone each page's outer HTML
+    // Clone each sheet container without clipping multi-page spreadsheets
     let pagesHtml = '';
     pageBoxes.forEach((box) => {
       const clone = box.cloneNode(true) as HTMLElement;
-      // Clean up visual-only styles
       clone.style.boxShadow = 'none';
       clone.style.marginBottom = '0';
       clone.style.border = 'none';
       clone.style.cursor = 'default';
       clone.style.userSelect = 'text';
-      clone.style.overflow = 'hidden';
-      clone.style.width = pageW + 'px';
-      clone.style.height = pageH + 'px';
+      clone.style.overflow = 'visible';
+      clone.style.width = 'auto';
+      clone.style.height = 'auto';
       clone.removeAttribute('onmousedown');
       clone.removeAttribute('onmousemove');
       pagesHtml += `<div class="print-wrapper">${clone.outerHTML}</div>`;
@@ -1534,30 +1533,23 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
 <meta charset="UTF-8"/>
 <title>Print</title>
 <style>
-  @page { margin: 0; }
+  @page { margin: 10mm; }
   html { margin: 0; padding: 0; }
   body { margin: 0; padding: 0; background: #fff; }
   .print-wrapper {
-    width: 100vw;
-    height: 100vh;
-    overflow: hidden;
+    width: 100%;
     position: relative;
+    overflow: visible;
     page-break-after: always;
     break-after: page;
-    page-break-inside: avoid;
-    break-inside: avoid;
-    display: flex;
-    align-items: flex-start;
-    justify-content: flex-start;
   }
   .print-wrapper:last-child {
     page-break-after: auto;
     break-after: auto;
   }
-  .print-wrapper > div {
-    transform-origin: top left;
-    transform: scale(calc(100vw / ${pageW}));
-  }
+  table { border-collapse: collapse; max-width: 100%; }
+  tr { page-break-inside: avoid; break-inside: avoid; }
+  thead { display: table-header-group; }
   .ox-caret, .ox-selection, .no-print { display: none !important; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 </style>

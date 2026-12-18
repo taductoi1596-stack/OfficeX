@@ -394,6 +394,29 @@ class FileEngineImpl {
     ]);
     if (!path) return false;
 
+    if (path.toLowerCase().endsWith('.pdf')) {
+      const html = this.getWorkbookContent(path);
+      const ipc = (window as any).ipc || (window as any).electronAPI;
+      if (ipc?.invoke) {
+        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html }).catch(() => null);
+        if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) {
+          if (this.currentFile) {
+            const fileName = path.split(/[\\/]/).pop() ?? path;
+            this.currentFile.path = path;
+            this.currentFile.name = fileName;
+            this.currentFile.title = fileName;
+            this.currentFile.isModified = false;
+            this.currentFile.modified = new Date();
+            this.emit('file:saved', this.currentFile);
+            this.emit('file:renamed', this.currentFile);
+          }
+          return true;
+        }
+      }
+      this.emit('file:error', 'Xuất PDF thất bại.');
+      return false;
+    }
+
     const content = await this.getWorkbookExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
@@ -686,12 +709,20 @@ class FileEngineImpl {
   }
 
   // ── Exit ─────────────────────────────────────────────────────────────
+  private exitHandler: (() => void | Promise<void>) | null = null;
+
+  setExitHandler(cb: (() => void | Promise<void>) | null): void {
+    this.exitHandler = cb;
+  }
 
   async exit(): Promise<void> {
+    if (this.exitHandler) {
+      await this.exitHandler();
+      return;
+    }
     if (this.currentFile?.isModified) {
-      // In a real app, prompt the user
-      // For now, we'll auto-save
-      await this.save();
+      const saved = await this.save();
+      if (!saved) return;
     }
     const ipc = (window as any).ipc;
     if (ipc) {

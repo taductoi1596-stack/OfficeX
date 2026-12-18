@@ -1,5 +1,6 @@
 param(
-    [string]$Action = "register"  # register | unregister
+    [string]$Action = "register",  # register | unregister
+    [string]$AppId = "all"         # all | word | excel | powerpoint
 )
 
 $WorkspaceRoot = Split-Path -Parent $PSScriptRoot
@@ -18,6 +19,7 @@ $BinDir      = Join-Path $WritableRoot "bin"
 
 $Apps = @(
     @{
+        AppId        = "word"
         Ext          = ".docx"
         ProgId       = "Workplace.Word.Document"
         DisplayName  = "Talos Word Document"
@@ -28,6 +30,7 @@ $Apps = @(
         Template     = Join-Path $TemplateDir "Workplace Word Document.docx"
     },
     @{
+        AppId        = "excel"
         Ext          = ".xlsx"
         ProgId       = "Workplace.Excel.Sheet"
         DisplayName  = "Talos Excel Spreadsheet"
@@ -38,6 +41,7 @@ $Apps = @(
         Template     = Join-Path $TemplateDir "Workplace Excel Spreadsheet.xlsx"
     },
     @{
+        AppId        = "powerpoint"
         Ext          = ".pptx"
         ProgId       = "Workplace.PowerPoint.Presentation"
         DisplayName  = "Talos PowerPoint Presentation"
@@ -48,6 +52,10 @@ $Apps = @(
         Template     = Join-Path $TemplateDir "Workplace PowerPoint Presentation.pptx"
     }
 )
+
+if ($AppId -and $AppId.ToLower() -ne "all") {
+    $Apps = @($Apps | Where-Object { $_.AppId -eq $AppId.ToLower() })
+}
 
 if ($Action -eq "register") {
     Write-Host "=====================================================" -ForegroundColor Cyan
@@ -61,6 +69,7 @@ if ($Action -eq "register") {
         $Icon     = $App.Icon
         $Template = $App.Template
         $VbsLauncher = Join-Path $BinDir "$($App.ExeName).vbs"
+        if (-not (Test-Path $VbsLauncher)) { continue }
         $OpenCmd = '"' + "$env:SystemRoot\System32\wscript.exe" + '" "' + $VbsLauncher + '" "%1"'
 
         # 1. Dang ky ProgId neu chua co

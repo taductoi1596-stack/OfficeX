@@ -59,7 +59,7 @@ export function HomeRibbon({
       <ExcelFontGroup fontState={fontState} onFontChange={onFontChange} />
 
       {/* Alignment Group */}
-      <RGroup label="Căn chỉnh" onDialogClick={() => {}}>
+      <RGroup label="Căn chỉnh" onDialogClick={() => CommandDispatcher.dispatch('EXCEL.VIEW.TOGGLE_FORMAT_SIDEBAR')}>
         <div className="flex items-start gap-2">
           <div className="flex flex-col gap-1">
             <div className="flex gap-1">
@@ -317,13 +317,13 @@ export function HomeRibbon({
 
           </div>
           <div className="flex flex-col gap-1">
-            <Button variant="ghost" className="h-[60px] flex-col gap-1 px-2 hover:bg-slate-200 text-xs font-normal text-slate-700">
+            <Button variant="ghost" onClick={() => CommandDispatcher.dispatch('EXCEL.DATA.SORT_ASC')} className="h-[60px] flex-col gap-1 px-2 hover:bg-slate-200 text-xs font-normal text-slate-700" title="Sắp xếp tăng dần theo cột đang chọn">
               <Filter size={20} className="text-slate-600" />
               Sắp xếp & Bộ lọc
             </Button>
           </div>
           <div className="flex flex-col gap-1">
-            <Button variant="ghost" className="h-[60px] flex-col gap-1 px-2 hover:bg-slate-200 text-xs font-normal text-slate-700">
+            <Button variant="ghost" onClick={() => CommandDispatcher.dispatch('EXCEL.EDIT.FIND')} className="h-[60px] flex-col gap-1 px-2 hover:bg-slate-200 text-xs font-normal text-slate-700" title="Tìm kiếm & Thay thế (Ctrl+F)">
               <Search size={20} className="text-slate-600" />
               Tìm & Chọn
             </Button>
@@ -334,7 +334,7 @@ export function HomeRibbon({
       {/* Analyze Group */}
       <RGroup label="Phân tích">
         <div className="flex gap-1">
-          <Button variant="ghost" className="h-[60px] flex-col gap-1 px-2 hover:bg-slate-200 text-xs font-normal text-slate-700">
+          <Button variant="ghost" onClick={() => CommandDispatcher.dispatch('EXCEL.VIEW.OPEN_AI_ANALYZE')} className="h-[60px] flex-col gap-1 px-2 hover:bg-slate-200 text-xs font-normal text-slate-700" title="Mở trợ lý phân tích dữ liệu AI">
             <Sparkles size={20} className="text-yellow-600" />
             Phân tích<br/>Dữ liệu
           </Button>

@@ -229,7 +229,8 @@ export class FormulaParser {
         if (typeof n === 'string') return n;
         const d = Math.trunc(toNum(ev(1)));
         const factor = Math.pow(10, d);
-        return Math.round((n + Number.EPSILON) * factor) / factor;
+        const sign = n < 0 ? -1 : 1;
+        return (sign * Math.round((Math.abs(n) + 1e-12) * factor)) / factor;
       }
       case 'ROUNDUP': {
         const n = toNumStrict(ev(0));
@@ -416,10 +417,23 @@ export class FormulaParser {
         const dec = fmt.includes('.') ? fmt.split('.')[1].replace(/[^0#]/g, '').length : 0;
         return fmt.includes(',') ? n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : n.toFixed(dec);
       }
-      case 'TODAY':
-        return new Date().toISOString().slice(0, 10);
-      case 'NOW':
-        return new Date().toLocaleString();
+      case 'TODAY': {
+        const now = new Date();
+        const utc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+        return Math.floor(utc / 86400000) + 25569;
+      }
+      case 'NOW': {
+        const now = new Date();
+        const localMs = Date.UTC(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate(),
+          now.getHours(),
+          now.getMinutes(),
+          now.getSeconds()
+        );
+        return localMs / 86400000 + 25569;
+      }
       case 'DATE': {
         const y = Math.trunc(toNum(ev(0)));
         const m = Math.trunc(toNum(ev(1))) - 1;
@@ -619,12 +633,47 @@ export class FormulaParser {
         const rangeCells = expandRangeRefs(args[1] || '');
         const matchType = args.length > 2 ? Math.trunc(toNum(ev(2))) : 1;
         if (!rangeCells || rangeCells.length === 0) return '#N/A';
+
+        const cmpVals = (a: any, b: any): number => {
+          const na = Number(a);
+          const nb = Number(b);
+          if (a !== '' && a !== null && b !== '' && b !== null && !isNaN(na) && !isNaN(nb)) {
+            return na - nb;
+          }
+          return String(a ?? '').toLowerCase().localeCompare(String(b ?? '').toLowerCase());
+        };
+
+        if (matchType === 0) {
+          for (let i = 0; i < rangeCells.length; i++) {
+            const v = getCellValue(rangeCells[i].ref);
+            if (typeof lookup === 'string' && (lookup.includes('*') || lookup.includes('?'))) {
+              if (matchCriteria(v, lookup)) return i + 1;
+            } else if (cmpVals(v, lookup) === 0) {
+              return i + 1;
+            }
+          }
+          return '#N/A';
+        }
+
+        if (matchType > 0) {
+          let best = -1;
+          for (let i = 0; i < rangeCells.length; i++) {
+            const v = getCellValue(rangeCells[i].ref);
+            if (v === '' || v === null || v === undefined) continue;
+            if (cmpVals(v, lookup) <= 0) best = i + 1;
+            else break;
+          }
+          return best > 0 ? best : '#N/A';
+        }
+
+        let bestDesc = -1;
         for (let i = 0; i < rangeCells.length; i++) {
           const v = getCellValue(rangeCells[i].ref);
-          if (matchType === 0 && String(v ?? '').toLowerCase() === String(lookup ?? '').toLowerCase()) return i + 1;
-          if (matchType !== 0 && String(v ?? '').toLowerCase() === String(lookup ?? '').toLowerCase()) return i + 1;
+          if (v === '' || v === null || v === undefined) continue;
+          if (cmpVals(v, lookup) >= 0) bestDesc = i + 1;
+          else break;
         }
-        return '#N/A';
+        return bestDesc > 0 ? bestDesc : '#N/A';
       }
       case 'INDEX': {
         const rangeCells = expandRangeRefs(args[0] || '');
@@ -815,11 +864,17 @@ export class FormulaParser {
         continue;
       }
       if (ch === "'") {
-        // Quoted sheet reference: 'Sheet Name'!A1
+        // Quoted sheet reference: 'John''s Sheet'!A1
         let j = i + 1;
-        while (j < expr.length && expr[j] !== "'") {
-          if (expr[j] === "'" && expr[j + 1] === "'") j += 2;
-          else j++;
+        while (j < expr.length) {
+          if (expr[j] === "'") {
+            if (expr[j + 1] === "'") {
+              j += 2;
+              continue;
+            }
+            break;
+          }
+          j++;
         }
         if (j < expr.length && expr[j + 1] === '!') {
           let k = j + 2;

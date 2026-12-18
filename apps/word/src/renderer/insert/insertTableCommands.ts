@@ -43,6 +43,7 @@ export class InsertTableCommandRegistry {
       cmd('WORD.INSERT.TABLE.QUICK.INVOICE', 'Invoice', () => InsertTableEngine.QuickTable('invoice')),
       cmd('WORD.INSERT.TABLE.QUICK.TIMELINE', 'Timeline', () => InsertTableEngine.QuickTable('timeline')),
       cmd('WORD.INSERT.TABLE.QUICK.CUSTOM', 'Custom Template', () => InsertTableEngine.QuickTable('custom')),
+      cmd('WORD.INSERT.TABLE.QUICK.SAVE', 'Save Selection to Quick Tables', () => InsertTableEngine.QuickTable('custom')),
 
       // EXCEL TABLE
       cmd('WORD.INSERT.TABLE.EXCEL', 'Insert Excel Spreadsheet', () => InsertTableEngine.ExcelTable()),

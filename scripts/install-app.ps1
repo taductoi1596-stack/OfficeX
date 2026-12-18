@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Action = "install",
     [string]$AppId = "word"
 )
@@ -315,10 +315,10 @@ if ($Action -eq "install") {
     Write-Host "[OK] Da tao Desktop Shortcut tai: $DesktopPath" -ForegroundColor Green
     Write-Host "[OK] Da tao Start Menu Shortcut tai: $StartMenuPath" -ForegroundColor Green
 
-    # 6. Dang ky menu chuot phai > New (Shell New)
+    # 6. Dang ky menu chuot phai > New (Shell New) chi cho app dang cai
     $ShellNewScript = Join-Path $WorkspaceRoot "scripts\register-shell-new.ps1"
     if (Test-Path $ShellNewScript) {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File "$ShellNewScript" -Action register
+        & powershell -NoProfile -ExecutionPolicy Bypass -File "$ShellNewScript" -Action register -AppId $AppId
     }
 
 } elseif ($Action -eq "uninstall") {
@@ -348,8 +348,15 @@ if ($Action -eq "install") {
     if (Test-Path $StartMenuPath) { Remove-Item -Path $StartMenuPath -Force -ErrorAction SilentlyContinue | Out-Null }
 
     # 3. Xoa File Associations va ShellNew
+    cmd /c reg delete "HKCU\Software\Classes\$ProgId" /f 2>$null | Out-Null
     foreach ($Ext in $Extensions) {
-        cmd /c reg delete "HKCU\Software\Classes\$ProgId" /f 2>$null | Out-Null
+        $ExtKey = "HKCU:\Software\Classes\$Ext"
+        if (Test-Path $ExtKey) {
+            $curDef = (Get-ItemProperty -Path $ExtKey -Name "(default)" -ErrorAction SilentlyContinue).'(default)'
+            if ($curDef -eq $ProgId) {
+                Remove-ItemProperty -Path $ExtKey -Name "(default)" -ErrorAction SilentlyContinue
+            }
+        }
         cmd /c reg delete "HKCU\Software\Classes\$Ext\ShellNew" /f 2>$null | Out-Null
     }
 

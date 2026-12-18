@@ -406,8 +406,10 @@ $Shortcut2.Save()
   public async unregisterFileAssociations(appDef: WorkplaceAppDefinition): Promise<void> {
     if (!appDef.fileExtensions || appDef.fileExtensions.length === 0) return;
 
+    await this.runCmdSafe(`reg delete "HKCU\\Software\\Classes\\${appDef.progId}" /f`);
     for (const ext of appDef.fileExtensions) {
-      await this.runCmdSafe(`reg delete "HKCU\\Software\\Classes\\${appDef.progId}" /f`);
+      await this.runCmdSafe(`reg delete "HKCU\\Software\\Classes\\${ext}" /ve /f`);
+      await this.runCmdSafe(`reg delete "HKCU\\Software\\Classes\\${ext}\\ShellNew" /f`);
     }
   }
 

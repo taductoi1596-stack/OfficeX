@@ -458,19 +458,21 @@ class FileEngineImpl {
 
     if (path.toLowerCase().endsWith('.pdf')) {
       const pdfOk = await this.tryExportPdf(path);
-      if (pdfOk) {
-        if (this.currentFile) {
-          const fileName = path.split(/[\\/]/).pop() ?? path;
-          this.currentFile.path = path;
-          this.currentFile.name = fileName;
-          this.currentFile.title = fileName;
-          this.currentFile.isModified = false;
-          this.currentFile.modified = new Date();
-          this.emit('file:saved', this.currentFile);
-          this.emit('file:renamed', this.currentFile);
-        }
-        return true;
+      if (!pdfOk) {
+        this.emit('file:error', 'Xuất PDF thất bại.');
+        return false;
       }
+      if (this.currentFile) {
+        const fileName = path.split(/[\\/]/).pop() ?? path;
+        this.currentFile.path = path;
+        this.currentFile.name = fileName;
+        this.currentFile.title = fileName;
+        this.currentFile.isModified = false;
+        this.currentFile.modified = new Date();
+        this.emit('file:saved', this.currentFile);
+        this.emit('file:renamed', this.currentFile);
+      }
+      return true;
     }
 
     const content = await this.getExportContent(path);
@@ -552,14 +554,16 @@ class FileEngineImpl {
 
     if (format === 'pdf') {
       const pdfOk = await this.tryExportPdf(path);
-      if (pdfOk) {
-        this.currentFile.path = path;
-        this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
-        this.currentFile.isModified = false;
-        this.currentFile.modified = new Date();
-        this.emit('file:saved', this.currentFile);
-        return true;
+      if (!pdfOk) {
+        this.emit('file:error', 'Xuất PDF thất bại.');
+        return false;
       }
+      this.currentFile.path = path;
+      this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
+      this.currentFile.isModified = false;
+      this.currentFile.modified = new Date();
+      this.emit('file:saved', this.currentFile);
+      return true;
     }
 
     const content = await this.getExportContent(path);
@@ -626,10 +630,12 @@ class FileEngineImpl {
 
     if (format === 'pdf') {
       const pdfOk = await this.tryExportPdf(path);
-      if (pdfOk) {
-        this.emit('file:exported', { path, format });
-        return true;
+      if (!pdfOk) {
+        this.emit('file:error', 'Xuất PDF thất bại.');
+        return false;
       }
+      this.emit('file:exported', { path, format });
+      return true;
     }
 
     const content = await this.getExportContent(path);
@@ -798,12 +804,20 @@ class FileEngineImpl {
   }
 
   // ── Exit ─────────────────────────────────────────────────────────────
+  private exitHandler: (() => void | Promise<void>) | null = null;
+
+  setExitHandler(cb: (() => void | Promise<void>) | null): void {
+    this.exitHandler = cb;
+  }
 
   async exit(): Promise<void> {
+    if (this.exitHandler) {
+      await this.exitHandler();
+      return;
+    }
     if (this.currentFile?.isModified) {
-      // In a real app, prompt the user
-      // For now, we'll auto-save
-      await this.save();
+      const saved = await this.save();
+      if (!saved) return;
     }
     const ipc = (window as any).ipc;
     if (ipc) {

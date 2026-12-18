@@ -78,6 +78,7 @@ export class AICommandRegistry {
       // ASSISTANT & CHAT
       cmd('WORD.AI.CHAT', 'Open AI Chat', () => AIEngine.Panel('chat'), 'ctrl+alt+c'),
       cmd('WORD.AI.CHAT.OPEN', 'Open AI Chat', () => AIEngine.Panel('chat')),
+      cmd('WORD.AI.COPILOT.OPEN', 'Open AI Copilot', () => AIEngine.Panel('chat')),
       cmd('WORD.AI.NEW_CHAT', 'New Chat', () => AIEngine.Chat('newchat')),
       cmd('WORD.AI.OPEN_SIDEBAR', 'Open AI Sidebar', () => AIEngine.Panel('chat')),
       cmd('WORD.AI.RECENT_CHATS', 'Recent Chats', () => AIEngine.Panel('chat')),
@@ -92,6 +93,7 @@ export class AICommandRegistry {
       cmd('WORD.AI.TONE', 'Adjust Tone', () => AIEngine.Rewrite('improve_tone')),
 
       // REVIEW
+      cmd('WORD.AI.REVIEW', 'Review Document', () => AIEngine.Review('document')),
       cmd('WORD.AI.REVIEW_SELECTION', 'Review Selection', () => AIEngine.Review('selection')),
       cmd('WORD.AI.ACCESSIBILITY', 'Accessibility Review', () => AIEngine.Review('accessibility')),
       cmd('WORD.AI.READABILITY', 'Readability Analysis', () => AIEngine.Review('readability')),

@@ -301,8 +301,8 @@ export class XlsxParser {
               if (master) {
                 const dRow = row - master.masterRow;
                 const dCol = col - master.masterCol;
-                const shifted = master.text.replace(/("[^"]*")|(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(])/gi, (full, strLit, cPin, cStr, rPin, rStr) => {
-                  if (strLit) return full;
+                const shifted = master.text.replace(/("[^"]*")|((?:'[^']+'|[A-Za-z0-9_]+)!)|(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(!])/gi, (full, strLit, sheetPrefix, cPin, cStr, rPin, rStr) => {
+                  if (strLit || sheetPrefix) return full;
                   let nc = 0;
                   for (let k = 0; k < cStr.length; k++) nc = nc * 26 + (cStr.toUpperCase().charCodeAt(k) - 64);
                   let nr = parseInt(rStr, 10);

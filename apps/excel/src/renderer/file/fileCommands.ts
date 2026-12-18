@@ -2101,6 +2101,26 @@ const FileCommands: CommandDefinition[] = [
   cmd('EXCEL.ONEDRIVE.DELETE',            'OneDrive Delete Item',      (_, p) => p?.id && MicrosoftGraphEngine.deleteItem(p.id)),
   cmd('EXCEL.ONEDRIVE.RENAME',            'OneDrive Rename Item',      (_, p) => p?.id && p?.name && MicrosoftGraphEngine.renameItem(p.id, p.name)),
   cmd('EXCEL.ONEDRIVE.REFRESH',           'OneDrive Refresh',          () => MicrosoftGraphEngine.getRootChildren()),
+
+  // ══ FILE MENU UI EXTENSIONS ═══════════════════════════════════════════════
+  cmd('EXCEL.FILE.NEW_TEMPLATE',          'New From Template',         () => { /* Handled by NewPanel + Sheet creation */ }),
+  cmd('EXCEL.FILE.AUTOSAVE.SETTINGS',     'AutoSave Settings',         () => FileEngine.saveBackground()),
+  cmd('EXCEL.FILE.VERSION_COMPARE',       'Compare Versions',          () => {
+    const vers = FileEngine.getVersions();
+    alert(vers.length >= 2 ? `Phiên bản gần nhất: ${vers[0].label} (${vers[0].size}B) vs ${vers[1].label} (${vers[1].size}B)` : 'Cần ít nhất 2 phiên bản để so sánh.');
+  }),
+  cmd('EXCEL.FILE.VERSION_RESTORE',       'Restore Version',           (_, p) => p?.id && FileEngine.restoreVersion(p.id)),
+  cmd('EXCEL.FILE.VERSION_DELETE',        'Delete Version',            (_, p) => {
+    if (p?.id) FileRecoveryEngine.deleteVersion(String(p.id));
+  }),
+  cmd('EXCEL.FILE.PROPERTIES.TITLE',      'Set Title Property',        (_, p) => p?.value !== undefined && FileEngine.updateProperties({ title: String(p.value) })),
+  cmd('EXCEL.FILE.PROPERTIES.SUBJECT',    'Set Subject Property',      (_, p) => p?.value !== undefined && FileEngine.updateProperties({ subject: String(p.value) })),
+  cmd('EXCEL.FILE.PROPERTIES.AUTHOR',     'Set Author Property',       (_, p) => p?.value !== undefined && FileEngine.updateProperties({ author: String(p.value) })),
+  cmd('EXCEL.FILE.PROPERTIES.COMPANY',    'Set Company Property',      (_, p) => p?.value !== undefined && FileEngine.updateProperties({ company: String(p.value) })),
+  cmd('EXCEL.FILE.PROPERTIES.KEYWORDS',   'Set Keywords Property',     (_, p) => p?.value !== undefined && FileEngine.updateProperties({ keywords: String(p.value) } as any)),
+  cmd('EXCEL.FILE.PROPERTIES.COMMENTS',   'Set Comments Property',     (_, p) => p?.value !== undefined && FileEngine.updateProperties({ comments: String(p.value) } as any)),
+  cmd('EXCEL.FILE.PROPERTIES.CATEGORY',   'Set Category Property',     (_, p) => p?.value !== undefined && FileEngine.updateProperties({ category: String(p.value) })),
+  cmd('EXCEL.FILE.PROPERTIES.MANAGER',    'Set Manager Property',      (_, p) => p?.value !== undefined && FileEngine.updateProperties({ manager: String(p.value) } as any)),
 ];
 
 // ── Export ──────────────────────────────────────────────────────────────────

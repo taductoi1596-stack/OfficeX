@@ -343,6 +343,8 @@ export const PPTApp = () => {
   const [isSlideShow, setIsSlideShow] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
+  const handleRequestCloseRef = useRef<() => void>(() => {});
 
   // Canvas Drag / Resize / Rotate state
   const [dragState, setDragState] = useState<{
@@ -408,21 +410,16 @@ export const PPTApp = () => {
       }, 350);
     }
 
-    let unsubClose: (() => void) | undefined;
-    let isClosing = false;
-    const handleRequestClose = async () => {
-      if (isClosing) return;
-      isClosing = true;
-      try {
-        if (FileEngine.getCurrentFile()?.isModified) {
-          await Promise.race([
-            FileEngine.saveIfDirty(),
-            new Promise((resolve) => setTimeout(resolve, 1500)),
-          ]);
-        }
-      } catch {}
-      await closeWindow();
+    const handleRequestClose = () => {
+      if (FileEngine.getCurrentFile()?.isModified) {
+        setShowUnsavedDialog(true);
+      } else {
+        void closeWindow();
+      }
     };
+    handleRequestCloseRef.current = handleRequestClose;
+    FileEngine.setExitHandler(handleRequestClose);
+    let unsubClose: (() => void) | undefined;
     if (electronAPI?.onRequestClose) {
       unsubClose = electronAPI.onRequestClose(handleRequestClose);
     } else if (ipc?.on) {
@@ -478,6 +475,7 @@ export const PPTApp = () => {
       document.removeEventListener('officex:finish-print', unsubPrintFinish);
       unsubFileNew();
       unsubClose?.();
+      FileEngine.setExitHandler(null);
       FileEngine.dispose();
     };
   }, []);
@@ -2157,8 +2155,15 @@ export const PPTApp = () => {
   const [slideShowBlackout, setSlideShowBlackout] = useState<'black' | 'white' | null>(null);
   const [hiddenShowShapeIds, setHiddenShowShapeIds] = useState<Set<string>>(new Set());
   const [pendingClickAnimIds, setPendingClickAnimIds] = useState<string[]>([]);
+  const slideShowAnimTimersRef = useRef<number[]>([]);
+
+  const clearSlideShowAnimTimers = useCallback(() => {
+    slideShowAnimTimersRef.current.forEach(t => window.clearTimeout(t));
+    slideShowAnimTimersRef.current = [];
+  }, []);
 
   const prepareSlideShowAnimations = useCallback((slide?: Slide) => {
+    clearSlideShowAnimTimers();
     if (!slide) {
       setHiddenShowShapeIds(new Set());
       setPendingClickAnimIds([]);
@@ -2176,18 +2181,20 @@ export const PPTApp = () => {
         onClickQueue.push(s.id);
       } else if (a.trigger === 'withPrev') {
         const delayMs = Math.max(0, (a.delay || 0) * 1000);
-        setTimeout(() => triggerShapeAnimation(s), delayMs);
+        const tid = window.setTimeout(() => triggerShapeAnimation(s), delayMs);
+        slideShowAnimTimersRef.current.push(tid);
         afterDelayMs = Math.max(afterDelayMs, delayMs + (a.duration || 0.6) * 1000);
       } else if (a.trigger === 'afterPrev') {
         const delayMs = afterDelayMs + Math.max(0, (a.delay || 0) * 1000);
-        setTimeout(() => triggerShapeAnimation(s), delayMs);
+        const tid = window.setTimeout(() => triggerShapeAnimation(s), delayMs);
+        slideShowAnimTimersRef.current.push(tid);
         afterDelayMs = delayMs + (a.duration || 0.6) * 1000;
       }
     });
 
     setHiddenShowShapeIds(hidden);
     setPendingClickAnimIds(onClickQueue);
-  }, []);
+  }, [clearSlideShowAnimTimers]);
 
   const enterShowSlide = useCallback((slide?: Slide) => {
     if (!slide) return;
@@ -2285,6 +2292,7 @@ export const PPTApp = () => {
       if (isSlideShow) {
         if (e.key === 'Escape') {
           e.preventDefault();
+          clearSlideShowAnimTimers();
           if (rehearsalTimerRef.current) clearInterval(rehearsalTimerRef.current);
           setIsRehearsing(false);
           setSlideShowBlackout(null);
@@ -2593,6 +2601,7 @@ export const PPTApp = () => {
   const handleMouseDownRotate = (e: React.MouseEvent, shape: Shape) => {
     e.stopPropagation();
     setSelectedShapeId(shape.id);
+    setSelectedShapeIds([shape.id]);
     setDragState({
       isDragging: false,
       isResizing: false,
@@ -3448,7 +3457,7 @@ export const PPTApp = () => {
         <div className="flex items-center" style={{ WebkitAppRegion: 'no-drag' } as any}>
           <button className="h-9 w-11 hover:bg-white/20 flex items-center justify-center transition-colors text-xs" onClick={minimizeWindow}>—</button>
           <button className="h-9 w-11 hover:bg-white/20 flex items-center justify-center transition-colors text-xs" onClick={maximizeWindow}>□</button>
-          <button className="h-9 w-11 hover:bg-red-700 flex items-center justify-center transition-colors text-sm" onClick={closeWindow}>✕</button>
+          <button className="h-9 w-11 hover:bg-red-700 flex items-center justify-center transition-colors text-sm" onClick={() => handleRequestCloseRef.current()}>✕</button>
         </div>
       </div>
 
@@ -4791,6 +4800,42 @@ export const PPTApp = () => {
           </button>
         </div>
       </div>
+
+      {showUnsavedDialog && (
+        <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/50">
+          <div className="bg-white dark:bg-slate-900 rounded-lg shadow-xl w-96 overflow-hidden flex flex-col border border-slate-200 dark:border-slate-700">
+            <div className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 font-semibold text-sm text-slate-800 dark:text-slate-100">
+              Lưu thay đổi?
+            </div>
+            <div className="p-4 text-sm text-slate-700 dark:text-slate-300">
+              Bài thuyết trình hiện tại có thay đổi chưa lưu. Bạn có muốn lưu trước khi thoát không?
+            </div>
+            <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setShowUnsavedDialog(false)}>Hủy</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setShowUnsavedDialog(false);
+                  void closeWindow();
+                }}
+              >
+                Không lưu
+              </Button>
+              <Button
+                size="sm"
+                onClick={async () => {
+                  setShowUnsavedDialog(false);
+                  const saved = await FileEngine.save();
+                  if (saved) await closeWindow();
+                }}
+              >
+                Lưu &amp; Thoát
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -201,11 +201,22 @@ const ExcelApp = () => {
         const sheet = activeSheetRef.current;
         const { baseRange, targetRow, targetCol } = fd;
         if (sheet) {
-          calcEngine.setWorkbook(workbook);
+          calcEngine.setWorkbook(workbookRef.current);
           let changed = false;
-          if (targetRow > baseRange.maxR) {
+          const dRowAbs = targetRow > baseRange.maxR
+            ? targetRow - baseRange.maxR
+            : targetRow < baseRange.minR
+            ? baseRange.minR - targetRow
+            : 0;
+          const dColAbs = targetCol > baseRange.maxC
+            ? targetCol - baseRange.maxC
+            : targetCol < baseRange.minC
+            ? baseRange.minC - targetCol
+            : 0;
+
+          if (dRowAbs >= dColAbs && targetRow > baseRange.maxR) {
+            const srcHeight = baseRange.maxR - baseRange.minR + 1;
             for (let c = baseRange.minC; c <= baseRange.maxC; c++) {
-              const srcHeight = baseRange.maxR - baseRange.minR + 1;
               for (let r = baseRange.maxR + 1; r <= targetRow; r++) {
                 const srcR = baseRange.minR + ((r - baseRange.minR) % srcHeight);
                 const srcCell = sheet.getCell(srcR, c);
@@ -216,11 +227,39 @@ const ExcelApp = () => {
                 changed = true;
               }
             }
+          } else if (dRowAbs >= dColAbs && targetRow < baseRange.minR) {
+            const srcHeight = baseRange.maxR - baseRange.minR + 1;
+            for (let c = baseRange.minC; c <= baseRange.maxC; c++) {
+              for (let r = baseRange.minR - 1; r >= targetRow; r--) {
+                const offset = (baseRange.minR - r) % srcHeight;
+                const srcR = offset === 0 ? baseRange.minR : baseRange.maxR - offset + 1;
+                const srcCell = sheet.getCell(srcR, c);
+                const raw = getCellEditText(srcCell);
+                const val = raw.startsWith('=') ? shiftFormulaRelative(raw, r - srcR, 0) : raw;
+                calcEngine.updateCell(sheet, r, c, val);
+                if (srcCell.format) sheet.getCell(r, c).format = { ...srcCell.format };
+                changed = true;
+              }
+            }
           } else if (targetCol > baseRange.maxC) {
+            const srcWidth = baseRange.maxC - baseRange.minC + 1;
             for (let r = baseRange.minR; r <= baseRange.maxR; r++) {
-              const srcWidth = baseRange.maxC - baseRange.minC + 1;
               for (let c = baseRange.maxC + 1; c <= targetCol; c++) {
                 const srcC = baseRange.minC + ((c - baseRange.minC) % srcWidth);
+                const srcCell = sheet.getCell(r, srcC);
+                const raw = getCellEditText(srcCell);
+                const val = raw.startsWith('=') ? shiftFormulaRelative(raw, 0, c - srcC) : raw;
+                calcEngine.updateCell(sheet, r, c, val);
+                if (srcCell.format) sheet.getCell(r, c).format = { ...srcCell.format };
+                changed = true;
+              }
+            }
+          } else if (targetCol < baseRange.minC) {
+            const srcWidth = baseRange.maxC - baseRange.minC + 1;
+            for (let r = baseRange.minR; r <= baseRange.maxR; r++) {
+              for (let c = baseRange.minC - 1; c >= targetCol; c--) {
+                const offset = (baseRange.minC - c) % srcWidth;
+                const srcC = offset === 0 ? baseRange.minC : baseRange.maxC - offset + 1;
                 const srcCell = sheet.getCell(r, srcC);
                 const raw = getCellEditText(srcCell);
                 const val = raw.startsWith('=') ? shiftFormulaRelative(raw, 0, c - srcC) : raw;
@@ -328,8 +367,12 @@ const ExcelApp = () => {
 
   // Core Engines
   const [workbook, setWorkbook] = useState<Workbook>(() => new Workbook());
+  const workbookRef = useRef(workbook);
+  workbookRef.current = workbook;
   const cfEngine = useMemo(() => new ConditionalFormattingEngine(), []);
   const [activeSheetId, setActiveSheetId] = useState<string>(workbook.activeSheetId!);
+  const activeSheetIdRef = useRef(activeSheetId);
+  activeSheetIdRef.current = activeSheetId;
   const [sheetsVersion, setSheetsVersion] = useState(0);
 
   useEffect(() => {
@@ -432,6 +475,7 @@ const ExcelApp = () => {
         }
 
         if (loadedWb) {
+          engineRef.current.setWorkbook(loadedWb);
           loadedWb.sheets.forEach(sh => {
             try { engineRef.current.rebuildAndRecalculate(sh); } catch {}
           });
@@ -440,9 +484,8 @@ const ExcelApp = () => {
           if (firstSheetId) setActiveSheetId(firstSheetId);
           setRowCount(Math.max(100, maxRow + 25));
           setColCount(Math.max(26, maxCol + 6));
-          if (newColWidths && Object.keys(newColWidths).length > 0) {
-            setColWidths(prev => ({ ...prev, ...newColWidths }));
-          }
+          setColWidths(newColWidths || {});
+          setRowHeights({});
           const loadedSheet = loadedWb.sheets.find(sh => sh.id === firstSheetId) || loadedWb.sheets[0];
           if (loadedSheet) {
             const cellsMap = loadedSheet.getCellsMap();
@@ -489,13 +532,18 @@ const ExcelApp = () => {
   }, []);
 
   useEffect(() => {
+    FileEngine.setExitHandler(handleRequestClose);
     const electronAPI = (window as any).electronAPI;
+    let unsub: (() => void) | undefined;
     if (electronAPI?.onRequestClose) {
-      return electronAPI.onRequestClose(() => handleRequestClose());
+      unsub = electronAPI.onRequestClose(() => handleRequestClose());
+    } else if (ipc?.on) {
+      unsub = ipc.on('window:request-close', () => handleRequestClose());
     }
-    if (ipc?.on) {
-      return ipc.on('window:request-close', () => handleRequestClose());
-    }
+    return () => {
+      FileEngine.setExitHandler(null);
+      unsub?.();
+    };
   }, [handleRequestClose]);
 
   useEffect(() => {
@@ -927,7 +975,7 @@ const ExcelApp = () => {
       for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
       return n;
     };
-    return formula.replace(/("[^"]*")|([A-Za-z0-9_']+!)?(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(])/gi, (full, strLit, sheetPrefix, cPin, colStr, rPin, rowStr) => {
+    return formula.replace(/("[^"]*")|((?:'(?:''|[^'])+'|[A-Za-z0-9_]+)!)?(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(!])/gi, (full, strLit, sheetPrefix, cPin, colStr, rPin, rowStr) => {
       if (strLit) return strLit;
       const baseCol = colLettersToNum(colStr.toUpperCase());
       const col = cPin ? baseCol : baseCol + dC;
@@ -1549,6 +1597,7 @@ const ExcelApp = () => {
           }
 
           try {
+            calcEngine.setWorkbook(workbookRef.current);
             for (let r = 0; r <= cbMaxR - cbMinR; r++) {
               for (let c = 0; c <= cbMaxC - cbMinC; c++) {
                 const destR = targetMinR + r;
@@ -1610,11 +1659,13 @@ const ExcelApp = () => {
             return sA.toLowerCase().localeCompare(sB.toLowerCase());
           });
           
+          calcEngine.setWorkbook(workbookRef.current);
           for (let r = minR; r <= maxR; r++) {
             for (let c = minC; c <= maxC; c++) {
               const data = rows[r - minR][c - minC];
-              calcEngine.updateCell(sheet, r, c, String(data.formula || data.value || ''));
-              sheet.getCell(r, c).format = data.format;
+              const rawInput = data.formula ? String(data.formula) : (data.value !== undefined && data.value !== null ? String(data.value) : '');
+              calcEngine.updateCell(sheet, r, c, rawInput);
+              sheet.getCell(r, c).format = data.format || {};
             }
           }
           setVersion(v => v + 1);
@@ -1654,11 +1705,13 @@ const ExcelApp = () => {
             return sB.toLowerCase().localeCompare(sA.toLowerCase());
           });
           
+          calcEngine.setWorkbook(workbookRef.current);
           for (let r = minR; r <= maxR; r++) {
             for (let c = minC; c <= maxC; c++) {
               const data = rows[r - minR][c - minC];
-              calcEngine.updateCell(sheet, r, c, String(data.formula || data.value || ''));
-              sheet.getCell(r, c).format = data.format;
+              const rawInput = data.formula ? String(data.formula) : (data.value !== undefined && data.value !== null ? String(data.value) : '');
+              calcEngine.updateCell(sheet, r, c, rawInput);
+              sheet.getCell(r, c).format = data.format || {};
             }
           }
           setVersion(v => v + 1);
@@ -1759,7 +1812,88 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.DATA.FILTER_BY_ICON', name: 'Filter by Icon', handler: () => {
-          console.log("Filter by Icon clicked");
+          const ac = activeCellRef.current;
+          const sheet = activeSheetRef.current;
+          const targetCell = sheet.getCell(ac.row, ac.col);
+          const targetVal = targetCell?.value ?? '';
+          const iconCfCtx = {
+            getCellValue: (row: number, col: number) => sheet.getCell(row, col).value,
+            getRangeValues: () => [],
+            evalFormula: () => '',
+          };
+          const targetRes = cfEngine.evaluateCell(ac.row, ac.col, String(targetVal), iconCfCtx);
+          const targetIcon = targetRes?.iconSet?.icon || null;
+
+          setRowHeights(prev => {
+            const next = { ...prev };
+            let maxRow = 100;
+            sheet.getCellsMap().forEach((cell) => { if (cell.col === ac.col && cell.row > maxRow) maxRow = cell.row; });
+            if (maxRow > 1000) maxRow = 1000;
+            for (let r = 1; r <= maxRow; r++) {
+              if (r === ac.row) {
+                if (next[r] === 0) delete next[r];
+                continue;
+              }
+              const cell = sheet.getCell(r, ac.col);
+              const valStr = String(cell?.value ?? '');
+              const rowRes = cfEngine.evaluateCell(r, ac.col, valStr, iconCfCtx);
+              const matches = targetIcon ? (rowRes?.iconSet?.icon === targetIcon) : (valStr === String(targetVal));
+              if (!matches) next[r] = 0;
+              else if (next[r] === 0) delete next[r];
+            }
+            return next;
+          });
+          saveSnapshot();
+          setVersion(v => v + 1);
+        }
+      },
+      {
+        id: 'EXCEL.EDIT.SERIES', name: 'Fill Series', handler: () => {
+          const sr = selectionRangeRef.current;
+          const ac = activeCellRef.current;
+          const sheet = activeSheetRef.current;
+          const startCell = sheet.getCell(sr ? Math.min(sr.start.row, sr.end.row) : ac.row, sr ? Math.min(sr.start.col, sr.end.col) : ac.col);
+          const startNum = Number(startCell?.value);
+          const base = !isNaN(startNum) && startCell?.value !== '' ? startNum : 1;
+          setPromptDialog({
+            title: 'Điền chuỗi tuyến tính (Nhập bước nhảy Step, vd: 1):',
+            defaultValue: '1',
+            onConfirm: (stepStr) => {
+              const step = Number(stepStr);
+              if (isNaN(step)) return;
+              const minR = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
+              const maxR = sr ? Math.max(sr.start.row, sr.end.row) : ac.row + 9;
+              const minC = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
+              const maxC = sr ? Math.max(sr.start.col, sr.end.col) : ac.col;
+              calcEngine.setWorkbook(workbookRef.current);
+              let idx = 0;
+              if (maxR - minR >= maxC - minC) {
+                for (let c = minC; c <= maxC; c++) {
+                  idx = 0;
+                  for (let r = minR; r <= maxR; r++) {
+                    calcEngine.updateCell(sheet, r, c, String(base + idx * step));
+                    idx++;
+                  }
+                }
+              } else {
+                for (let r = minR; r <= maxR; r++) {
+                  idx = 0;
+                  for (let c = minC; c <= maxC; c++) {
+                    calcEngine.updateCell(sheet, r, c, String(base + idx * step));
+                    idx++;
+                  }
+                }
+              }
+              saveSnapshot();
+              setVersion(v => v + 1);
+            }
+          });
+        }
+      },
+      {
+        id: 'EXCEL.VIEW.OPEN_AI_ANALYZE', name: 'Analyze Data AI', handler: () => {
+          setIsAIPanelOpen(true);
+          setAiInitialMessage('Phân tích xu hướng, tổng hợp số liệu và gợi ý biểu đồ cho bảng tính hiện tại.');
         }
       },
       {
@@ -2825,8 +2959,9 @@ const ExcelApp = () => {
       {
         id: 'EXCEL.SHEET.COPY', name: 'Copy Sheet', handler: () => {
           const sheet = activeSheetRef.current;
+          const wb = workbookRef.current;
           const clonedSheet = sheet.clone(sheet.name + ' (Copy)');
-          workbook.sheets.push(clonedSheet);
+          wb.sheets.push(clonedSheet);
           setIsModifiedIndicator(true);
           FileEngine.markModified();
           setSheetsVersion(v => v + 1);
@@ -2845,8 +2980,10 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.SHEET.DELETE', name: 'Delete Sheet', handler: (api, payload: any) => {
-          const targetId = payload?.sheetId || activeSheetId;
-          if (workbook.sheets.length <= 1) {
+          const wb = workbookRef.current;
+          const curId = activeSheetIdRef.current;
+          const targetId = payload?.sheetId || curId;
+          if (wb.sheets.length <= 1) {
             setPromptDialog({ title: 'Lỗi', defaultValue: 'Không thể xóa trang tính cuối cùng!', onConfirm: () => { } });
             return;
           }
@@ -2855,13 +2992,16 @@ const ExcelApp = () => {
             defaultValue: 'Bạn có chắc chắn muốn xóa trang tính này không? Hành động này không thể hoàn tác.',
             isConfirm: true,
             onConfirm: () => {
-              const index = workbook.sheets.findIndex(s => s.id === targetId);
+              const index = wb.sheets.findIndex(s => s.id === targetId);
               if (index === -1) return;
-              workbook.sheets.splice(index, 1);
+              wb.sheets.splice(index, 1);
+              saveSnapshot();
+              setIsModifiedIndicator(true);
+              FileEngine.markModified();
               setSheetsVersion(v => v + 1);
-              if (activeSheetId === targetId) {
+              if (curId === targetId) {
                 const newIndex = Math.max(0, index - 1);
-                switchSheet(workbook.sheets[newIndex].id);
+                switchSheet(wb.sheets[newIndex].id);
               }
             }
           });
@@ -2869,7 +3009,7 @@ const ExcelApp = () => {
       },
     ]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [undo, redo, mergeCellsAndCenter, mergeCellsAcross, mergeCellsOnly, unmergeCells, toggleFormat, currentFormat, cfEngine]);
+  }, [undo, redo, mergeCellsAndCenter, mergeCellsAcross, mergeCellsOnly, unmergeCells, toggleFormat, currentFormat, cfEngine, workbook, activeSheetId]);
 
   useEffect(() => {
     KeyboardManager.setEditingState(isEditing);
@@ -3417,7 +3557,7 @@ const ExcelApp = () => {
                               onMouseDown={(e) => { handleCellClickWithFont(r, c, true); }}
                               onMouseEnter={() => {
                                 if (fillDrag) {
-                                  setFillDrag(prev => prev ? { ...prev, targetRow: Math.max(prev.baseRange.maxR, r), targetCol: Math.max(prev.baseRange.maxC, c) } : null);
+                                  setFillDrag(prev => prev ? { ...prev, targetRow: r, targetCol: c } : null);
                                 } else {
                                   handleCellMouseEnter(r, c);
                                 }
@@ -3950,12 +4090,13 @@ const ExcelApp = () => {
               return dir === 'asc' ? sA.localeCompare(sB) : sB.localeCompare(sA);
             });
 
-            engineRef.current.setWorkbook(workbook);
+            engineRef.current.setWorkbook(workbookRef.current);
             for (let i = 0; i < rowsData.length; i++) {
               for (let c = table.range.start.col; c <= table.range.end.col; c++) {
                 const d = rowsData[i][c - table.range.start.col];
-                engineRef.current.updateCell(activeSheet, startR + i, c, String(d.formula || d.value || ''));
-                if (d.format) activeSheet.getCell(startR + i, c).format = d.format;
+                const rawInput = d.formula ? String(d.formula) : (d.value !== undefined && d.value !== null ? String(d.value) : '');
+                engineRef.current.updateCell(activeSheet, startR + i, c, rawInput);
+                activeSheet.getCell(startR + i, c).format = d.format || {};
               }
             }
             saveSnapshot();

@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.2",
-    "releasedAt":  "2026-12-18T08:33:30Z",
-    "sha256":  "3e80c07eab6c3ca710e82079556f9cb761298590bc4a73115117c0d4aff8f91f",
-    "sizeBytes":  1431097,
+    "version":  "1.2.3",
+    "releasedAt":  "2026-12-18T14:53:47Z",
+    "sha256":  "9228e0f3e979a46dc9c6a6421d910e8a20f03bdfdeab3d4a6b69cacb979766ea",
+    "sizeBytes":  1435041,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.2: Bo sung hieu ung Spotlight Modal 4 buoc, shimmer progress bar, phao hoa hoan tat va nut phat sang khi cap nhat OTA trong Cai dat"
+    "notes":  "v1.2.3: Khac phuc toan dien Recovery Center, IPC/OpenExternal, File Association Windows, Khoa tu nang goi khi bi chan, Dong cua so hoi luu (PowerPoint/Exit), Xuat PDF/SVG/vMerge \u0026 In Excel nhieu trang, Sua ROUND am/TODAY()+7/MATCH/Fill Handle 4 huong \u0026 noi toan bo nut/lenh bi thieu"
 }

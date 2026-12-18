@@ -11,6 +11,7 @@ export class InsertPictureCommandRegistry {
 
       // --- Canonical Spec IDs ---
       cmd('WORD.INSERT.PICTURE', 'Pictures', () => InsertPictureEngine.Picture('file')),
+      cmd('WORD.INSERT.PICTURE.DIALOG', 'Picture Dialog', () => InsertPictureEngine.Picture('file')),
       cmd('WORD.INSERT.PICTURE_DEVICE', 'Pictures From Device', () => InsertPictureEngine.Picture('file')),
       cmd('WORD.INSERT.PICTURE_ONLINE', 'Online Pictures', () => InsertPictureEngine.Picture('online')),
       cmd('WORD.INSERT.STOCK_IMAGE', 'Stock Images', () => InsertPictureEngine.Picture('stock')),
