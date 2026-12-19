@@ -2916,7 +2916,7 @@ export const App = () => {
                           className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-sm text-white text-center tracking-[0.35em] font-mono placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
                         />
                         <p className="text-[11px] text-slate-400">
-                          Mã 6 số có hiệu lực 15 phút (lấy từ Admin hoặc nhật ký hệ thống).
+                          Mã 6 số đã được gửi tới email của bạn (hiệu lực 15 phút). Kiểm tra cả mục Thư rác (Spam).
                         </p>
                       </div>
                       <div className="space-y-1.5">

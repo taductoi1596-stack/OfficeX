@@ -6,6 +6,7 @@ import * as bcrypt from 'bcryptjs';
 import { Collection, Document, MongoClient } from 'mongodb';
 import { WindowsAppInstallerService, WORKPLACE_APPS } from './WindowsAppInstallerService';
 import { SUBSCRIPTION_PLANS, DeviceTrialRecord, LicenseStatusResult, UserAccount, UserAccountStatus } from './LicenseService';
+import { readSmtpConfigFromEnv, sendPasswordResetEmail, SmtpConfig } from './SmtpMailer';
 
 interface MongoUserDocument extends Document {
   _id: string;
@@ -422,12 +423,39 @@ export class MongoLicenseService {
     return { success: true, message: `Đăng nhập thành công. Chào mừng ${user.fullName}.`, user: publicUser(user) };
   }
 
+  private async resolveSmtpConfig(): Promise<SmtpConfig | null> {
+    const fromEnv = readSmtpConfigFromEnv();
+    if (fromEnv) return fromEnv;
+    try {
+      const users = await getUserCollection();
+      const sysCol = users.db.collection<{ _id: string; config?: Partial<SmtpConfig> }>('SystemConfig');
+      const doc = await sysCol.findOne({ _id: 'smtp_config' });
+      const c = doc?.config;
+      if (c && c.host && c.user && c.pass) {
+        return {
+          host: String(c.host).trim(),
+          port: Number(c.port) || 465,
+          secure: typeof c.secure === 'boolean' ? c.secure : (Number(c.port) || 465) === 465,
+          user: String(c.user).trim(),
+          pass: String(c.pass).trim(),
+          from: String(c.from || `Talos Office <${c.user}>`).trim(),
+        };
+      }
+    } catch (err) {
+      console.warn('[PasswordReset] Could not load smtp_config from MongoDB:', err);
+    }
+    return null;
+  }
+
   public async requestPasswordReset(email: string): Promise<{ success: boolean; message: string }> {
     const trimmedEmail = email?.trim().toLowerCase();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
       return { success: false, message: 'Vui lòng nhập địa chỉ email hợp lệ.' };
     }
-    const genericMsg = 'Nếu email tồn tại trong hệ thống, mã xác nhận 6 số đã được tạo (hiệu lực 15 phút). Liên hệ Admin hoặc kiểm tra nhật ký hệ thống để nhận mã.';
+    const smtpConfig = await this.resolveSmtpConfig();
+    const genericMsg = smtpConfig
+      ? 'Nếu email tồn tại trong hệ thống, mã xác nhận 6 số đã được gửi tới hộp thư của bạn (hiệu lực 15 phút). Vui lòng kiểm tra cả mục Thư rác (Spam).'
+      : 'Nếu email tồn tại trong hệ thống, mã xác nhận 6 số đã được tạo (hiệu lực 15 phút). Liên hệ Admin hoặc kiểm tra nhật ký hệ thống để nhận mã.';
     const users = await getUserCollection();
     const document = await users.findOne({ email: trimmedEmail });
     if (!document) {
@@ -444,7 +472,22 @@ export class MongoLicenseService {
       { _id: document._id },
       { $set: { resetCodeHash, resetCodeExpiresAt, resetRequestedAt: new Date(), updatedAt: new Date() } },
     );
-    console.log(`[PasswordReset] Code for ${trimmedEmail}: ${code} (expires in 15m)`);
+
+    if (smtpConfig) {
+      try {
+        await sendPasswordResetEmail(smtpConfig, trimmedEmail, code);
+        console.log(`[PasswordReset] Sent 6-digit verification code email to ${trimmedEmail}`);
+        return { success: true, message: genericMsg };
+      } catch (err: any) {
+        console.error('[PasswordReset] SMTP send failed:', err?.message || err);
+        return {
+          success: false,
+          message: `Không thể gửi email xác nhận qua SMTP (${err?.message || 'lỗi kết nối'}). Vui lòng kiểm tra cấu hình Gmail SMTP.`,
+        };
+      }
+    }
+
+    console.warn(`[PasswordReset] SMTP not configured. Code for ${trimmedEmail}: ${code} (expires in 15m)`);
     return { success: true, message: genericMsg };
   }
 

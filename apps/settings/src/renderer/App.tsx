@@ -1432,7 +1432,7 @@ const AccountPanel = () => {
                         className="w-full px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm tracking-[0.35em] text-center font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
                       />
                       <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
-                        Mã 6 số có hiệu lực 15 phút (lấy từ Admin hoặc nhật ký hệ thống).
+                        Mã 6 số đã được gửi tới email của bạn (hiệu lực 15 phút). Kiểm tra cả mục Thư rác (Spam).
                       </p>
                     </div>
                     <div>
