@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.4",
-    "releasedAt":  "2026-12-19T19:19:38Z",
-    "sha256":  "687d2e1b3aacd9923fc51f99e78eb1cf75499108a1ba2f8c3555880c50c60aab",
-    "sizeBytes":  1440985,
+    "version":  "1.2.5",
+    "releasedAt":  "2026-12-19T19:28:29Z",
+    "sha256":  "db07b59afd12db5e9954a4f1b52b995497fb864cba7c4a42eb66392a19f5c086",
+    "sizeBytes":  1441034,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.4: Sua loi OTA Spotlight 99%, Settings Dark Mode/Export/Gia goi, Launcher Auth/Admin logout/Templates/Batch Install, Recovery reopen, Print cancel, Word GoTo \u0026 command aliases, Excel PivotTable/CF active range, LocalLLM safe parse, bao mat Electron \u0026 Backend, uninstall ShellNew."
+    "notes":  "v1.2.5: Sua ID canvas-editor Word (Templates/GoTo/Find), tinh lai cong thuc Excel Templates, xoa 2 file cu loi cu phap, sua REG_EXPAND_SZ/suite count/rejectUser, va cac lo hong Backend (refresh/addMember/AI double-wrap/atomic version/WS CORS)."
 }

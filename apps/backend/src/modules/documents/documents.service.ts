@@ -82,7 +82,7 @@ export class DocumentsService {
       where: { id },
       data: {
         ...dto,
-        version: doc.version + 1,
+        version: { increment: 1 },
       },
     });
   }

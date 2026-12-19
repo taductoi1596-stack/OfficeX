@@ -10,19 +10,16 @@ export class AiController {
 
   @Post('summarize')
   async summarize(@Body() dto: AiSummarizeDto) {
-    const result = await this.aiService.summarize(dto.text);
-    return { data: result };
+    return this.aiService.summarize(dto.text);
   }
 
   @Post('translate')
   async translate(@Body() dto: AiTranslateDto) {
-    const result = await this.aiService.translate(dto.text, dto.targetLanguage);
-    return { data: result };
+    return this.aiService.translate(dto.text, dto.targetLanguage);
   }
 
   @Post('suggest')
   async suggest(@Body() dto: AiSuggestDto) {
-    const result = await this.aiService.suggest(dto.context);
-    return { data: result };
+    return this.aiService.suggest(dto.context);
   }
 }

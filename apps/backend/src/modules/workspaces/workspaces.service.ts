@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { CreateWorkspaceDto } from './dto/create-workspace.dto';
 import { AddMemberDto } from './dto/add-member.dto';
@@ -63,6 +63,18 @@ export class WorkspacesService {
 
     if (!ownerMembership || ownerMembership.role !== WorkspaceRole.OWNER) {
       throw new ForbiddenException('Only owners can add members');
+    }
+
+    const targetUser = await this.prisma.user.findUnique({ where: { id: dto.userId } });
+    if (!targetUser) {
+      throw new NotFoundException('User not found');
+    }
+
+    const existing = await this.prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: dto.userId } },
+    });
+    if (existing) {
+      throw new ConflictException('User is already a member of this workspace');
     }
 
     return this.prisma.workspaceMember.create({

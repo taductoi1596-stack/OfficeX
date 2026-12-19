@@ -1125,7 +1125,7 @@ export const App = () => {
     d.filePath.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const installedCount = Object.values(appStatus).filter((s: any) => s?.isInstalled || s?.inControlPanel).length;
+  const installedCount = Object.values(appStatus).filter((s: any) => s?.id !== 'suite' && (s?.isInstalled || s?.inControlPanel)).length;
 
   return (
     <div className="flex h-screen bg-[#0f172a] text-slate-100 overflow-hidden font-sans select-none relative">

@@ -13,7 +13,10 @@ import { Permission } from '@prisma/client';
 
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: process.env.CORS_ORIGINS
+      ? process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+      : ['http://localhost:5173', 'http://localhost:3000'],
+    credentials: true,
   },
   namespace: '/collaboration',
 })

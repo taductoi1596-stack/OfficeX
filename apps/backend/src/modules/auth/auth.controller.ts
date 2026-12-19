@@ -1,4 +1,4 @@
-import { Controller, Post, Body, UseGuards, Req, HttpCode, HttpStatus } from '@nestjs/common';
+import { BadRequestException, Controller, Post, Body, UseGuards, Req, HttpCode, HttpStatus } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -40,6 +40,9 @@ export class AuthController {
     @Body('userId') userId: string,
     @Body('refreshToken') refreshToken: string,
   ) {
+    if (!userId || typeof userId !== 'string' || !refreshToken || typeof refreshToken !== 'string') {
+      throw new BadRequestException('userId and refreshToken are required');
+    }
     return this.authService.refreshTokens(userId, refreshToken);
   }
 }

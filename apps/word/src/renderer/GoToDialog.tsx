@@ -28,7 +28,7 @@ export function GoToDialog({ onClose }: { onClose: () => void }) {
     if (isNaN(delta)) return;
 
     if (targetType === 'Heading') {
-      const editor = document.getElementById('canvas-editor-container');
+      const editor = document.getElementById('canvas-editor');
       const headings = editor
         ? Array.from(editor.querySelectorAll('h1,h2,h3,h4,h5,h6,[data-style^="Heading"]')) as HTMLElement[]
         : [];
@@ -52,29 +52,29 @@ export function GoToDialog({ onClose }: { onClose: () => void }) {
     }
 
     if (targetType === 'Page') {
-      const currentPage = Number((document.getElementById('canvas-editor-container') as any)?.__currentPage || 1);
+      const currentPage = Number((document.getElementById('canvas-editor') as any)?.__currentPage || 1);
       const target = isRelative ? Math.max(1, currentPage + delta) : Math.max(1, delta);
-      if (document.getElementById('canvas-editor-container')) {
-        (document.getElementById('canvas-editor-container') as any).__currentPage = target;
+      if (document.getElementById('canvas-editor')) {
+        (document.getElementById('canvas-editor') as any).__currentPage = target;
       }
       api.goToPage(target);
-      document.getElementById('canvas-editor-container')?.focus();
+      document.getElementById('canvas-editor')?.focus();
       return;
     }
 
     if (targetType === 'Line') {
-      const currentLine = Number((document.getElementById('canvas-editor-container') as any)?.__currentLine || 1);
+      const currentLine = Number((document.getElementById('canvas-editor') as any)?.__currentLine || 1);
       const target = isRelative ? Math.max(1, currentLine + delta) : Math.max(1, delta);
-      if (document.getElementById('canvas-editor-container')) {
-        (document.getElementById('canvas-editor-container') as any).__currentLine = target;
+      if (document.getElementById('canvas-editor')) {
+        (document.getElementById('canvas-editor') as any).__currentLine = target;
       }
       api.goToLine(target);
-      document.getElementById('canvas-editor-container')?.focus();
+      document.getElementById('canvas-editor')?.focus();
       return;
     }
 
     // Fallback for Table/Footnote/etc.: jump to matching DOM node if present
-    const editor = document.getElementById('canvas-editor-container');
+    const editor = document.getElementById('canvas-editor');
     const selectorMap: Record<string, string> = {
       Table: 'table',
       Graphic: 'img, svg',

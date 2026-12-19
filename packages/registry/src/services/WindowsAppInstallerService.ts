@@ -185,7 +185,7 @@ export class WindowsAppInstallerService {
         'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders" /v Desktop',
         { encoding: 'utf8' }
       );
-      const match = result.match(/Desktop\s+REG_SZ\s+(.+)/);
+      const match = result.match(/Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/);
       if (match) {
         let p = match[1].trim();
         // Expand env variables like %USERPROFILE%

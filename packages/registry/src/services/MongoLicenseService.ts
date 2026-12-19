@@ -462,7 +462,7 @@ export class MongoLicenseService {
     const target = await users.findOne({ _id: userId });
     if (!target) return { success: false, message: 'Không tìm thấy người dùng.' };
     if (target.role === 'ADMIN' || target.role === 'SUPER_ADMIN') return { success: false, message: 'Không thể từ chối tài khoản Admin.' };
-    await users.updateOne({ _id: userId }, { $set: { licenseStatus: 'REJECTED', updatedAt: new Date() } });
+    await users.updateOne({ _id: userId }, { $set: { licenseStatus: 'REJECTED', isActive: false, updatedAt: new Date() } });
     return { success: true, message: `Đã từ chối tài khoản ${target.email}.` };
   }
 

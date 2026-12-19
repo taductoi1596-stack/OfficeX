@@ -381,19 +381,65 @@ function WordEditor() {
         FileEngine.openFromPath(initialFile);
       }, 350);
     } else if (initialTemplate) {
-      const WORD_TEMPLATES: Record<string, string> = {
-        w_report: `<h1>BÁO CÁO DỰ ÁN</h1><p><em>Ngày lập: ${new Date().toLocaleDateString('vi-VN')}</em></p><h2>1. Tóm tắt tổng quan</h2><p>Mô tả ngắn gọn mục tiêu, phạm vi và kết quả nổi bật của dự án.</p><h2>2. Tiến độ thực hiện</h2><table border="1" style="border-collapse:collapse;width:100%"><tr><th>Hạng mục</th><th>Phụ trách</th><th>Trạng thái</th><th>Ghi chú</th></tr><tr><td>Khảo sát yêu cầu</td><td>Nhóm BA</td><td>Hoàn thành</td><td></td></tr><tr><td>Thiết kế &amp; Triển khai</td><td>Nhóm Dev</td><td>Đang thực hiện</td><td></td></tr><tr><td>Kiểm thử</td><td>Nhóm QA</td><td>Kế hoạch</td><td></td></tr></table><h2>3. Đề xuất &amp; Bước tiếp theo</h2><ul><li>Đề xuất 1</li><li>Đề xuất 2</li></ul>`,
-        w_resume: `<h1>HỌ VÀ TÊN</h1><p>Email: email@example.com &nbsp;|&nbsp; Điện thoại: 09xx xxx xxx &nbsp;|&nbsp; Địa chỉ: TP. Hồ Chí Minh</p><h2>Mục tiêu nghề nghiệp</h2><p>Trình bày ngắn gọn định hướng phát triển và giá trị mang lại cho doanh nghiệp.</p><h2>Kinh nghiệm làm việc</h2><p><strong>Chức danh — Tên công ty</strong> (2024 – Hiện tại)</p><ul><li>Mô tả thành tích nổi bật có số liệu cụ thể.</li><li>Phối hợp triển khai các dự án trọng điểm.</li></ul><h2>Học vấn</h2><p><strong>Chuyên ngành — Trường Đại học</strong> (2020 – 2024)</p><h2>Kỹ năng</h2><ul><li>Kỹ năng chuyên môn</li><li>Ngoại ngữ &amp; Tin học văn phòng</li></ul>`,
-        w_proposal: `<h1>ĐỀ XUẤT KINH DOANH</h1><p><em>Kính gửi: [Tên đối tác / Khách hàng]</em></p><h2>1. Bối cảnh &amp; Vấn đề</h2><p>Nêu rõ nhu cầu và thách thức mà khách hàng đang gặp phải.</p><h2>2. Giải pháp đề xuất</h2><p>Trình bày phương án, lợi ích chính và điểm khác biệt của giải pháp.</p><h2>3. Dự toán ngân sách</h2><table border="1" style="border-collapse:collapse;width:100%"><tr><th>Hạng mục</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr><tr><td>Gói triển khai</td><td>1</td><td>—</td><td>—</td></tr><tr><td>Đào tạo &amp; hỗ trợ</td><td>1</td><td>—</td><td>—</td></tr></table><h2>4. Lộ trình triển khai</h2><p>Giai đoạn 1 → Giai đoạn 2 → Nghiệm thu &amp; bàn giao.</p>`,
+      const makePara = (text: string, opts?: { bold?: boolean; italic?: boolean; size?: number; color?: string; style?: string }) => {
+        const id = `tpl_p_${Math.random().toString(36).slice(2, 9)}`;
+        return {
+          id,
+          runs: [{ id: `tpl_r_${Math.random().toString(36).slice(2, 9)}`, text, fmt: { ...(opts?.bold ? { bold: true } : {}), ...(opts?.italic ? { italic: true } : {}), ...(opts?.size ? { fontSize: opts.size } : {}), ...(opts?.color ? { color: opts.color } : {}) } }],
+          fmt: opts?.style ? { style: opts.style } : {},
+        };
       };
-      const html = WORD_TEMPLATES[initialTemplate];
-      if (html) {
+      const WORD_TEMPLATES: Record<string, Array<{ text: string; opts?: { bold?: boolean; italic?: boolean; size?: number; color?: string; style?: string } }>> = {
+        w_report: [
+          { text: 'BÁO CÁO DỰ ÁN', opts: { bold: true, size: 22, color: '#1e3a8a', style: 'Heading1' } },
+          { text: `Ngày lập: ${new Date().toLocaleDateString('vi-VN')}`, opts: { italic: true, color: '#64748b' } },
+          { text: '1. Tóm tắt tổng quan', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: 'Mô tả ngắn gọn mục tiêu, phạm vi và kết quả nổi bật của dự án.' },
+          { text: '2. Tiến độ thực hiện', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: '• Khảo sát yêu cầu — Nhóm BA — Hoàn thành' },
+          { text: '• Thiết kế & Triển khai — Nhóm Dev — Đang thực hiện' },
+          { text: '• Kiểm thử — Nhóm QA — Kế hoạch' },
+          { text: '3. Đề xuất & Bước tiếp theo', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: '• Đề xuất 1' },
+          { text: '• Đề xuất 2' },
+        ],
+        w_resume: [
+          { text: 'HỌ VÀ TÊN', opts: { bold: true, size: 22, color: '#0f172a', style: 'Heading1' } },
+          { text: 'Email: email@example.com  |  Điện thoại: 09xx xxx xxx  |  TP. Hồ Chí Minh', opts: { color: '#475569' } },
+          { text: 'Mục tiêu nghề nghiệp', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: 'Trình bày ngắn gọn định hướng phát triển và giá trị mang lại cho doanh nghiệp.' },
+          { text: 'Kinh nghiệm làm việc', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: 'Chức danh — Tên công ty (2024 – Hiện tại)', opts: { bold: true } },
+          { text: '• Mô tả thành tích nổi bật có số liệu cụ thể.' },
+          { text: '• Phối hợp triển khai các dự án trọng điểm.' },
+          { text: 'Học vấn', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: 'Chuyên ngành — Trường Đại học (2020 – 2024)' },
+          { text: 'Kỹ năng', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: '• Kỹ năng chuyên môn' },
+          { text: '• Ngoại ngữ & Tin học văn phòng' },
+        ],
+        w_proposal: [
+          { text: 'ĐỀ XUẤT KINH DOANH', opts: { bold: true, size: 22, color: '#1e3a8a', style: 'Heading1' } },
+          { text: 'Kính gửi: [Tên đối tác / Khách hàng]', opts: { italic: true, color: '#475569' } },
+          { text: '1. Bối cảnh & Vấn đề', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: 'Nêu rõ nhu cầu và thách thức mà khách hàng đang gặp phải.' },
+          { text: '2. Giải pháp đề xuất', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: 'Trình bày phương án, lợi ích chính và điểm khác biệt của giải pháp.' },
+          { text: '3. Dự toán ngân sách', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: '• Gói triển khai — Số lượng: 1 — Đơn giá: —' },
+          { text: '• Đào tạo & hỗ trợ — Số lượng: 1 — Đơn giá: —' },
+          { text: '4. Lộ trình triển khai', opts: { bold: true, size: 15, style: 'Heading2' } },
+          { text: 'Giai đoạn 1 → Giai đoạn 2 → Nghiệm thu & bàn giao.' },
+        ],
+      };
+      const lines = WORD_TEMPLATES[initialTemplate];
+      if (lines) {
         setTimeout(() => {
-          const editor = document.getElementById('canvas-editor-container');
-          if (editor) {
-            editor.innerHTML = html;
-            editor.dispatchEvent(new Event('input', { bubbles: true }));
+          const api = EditorAPI.getLegacy() as any;
+          if (api && typeof api.setContent === 'function') {
+            api.setContent(JSON.stringify({ paras: lines.map((l) => makePara(l.text, l.opts)) }));
           }
+          document.getElementById('canvas-editor')?.focus();
         }, 400);
       }
     }

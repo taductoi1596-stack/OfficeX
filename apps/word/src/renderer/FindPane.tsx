@@ -44,7 +44,7 @@ export function FindPane({ onClose }: { onClose: () => void }) {
       // Set selection and scroll into view (if editor supports it)
       api.setSelection(res.paraId, res.matchStart, res.matchStart + res.matchLength);
       // Let's force focus the editor element as well
-      const editorEl = document.getElementById('canvas-editor-container');
+      const editorEl = document.getElementById('canvas-editor');
       if (editorEl) editorEl.focus();
     }
   };
@@ -178,7 +178,7 @@ function HeadingsTree({ documentRoot, searchQuery }: { documentRoot: DocModel, s
     const api = EditorAPI.getLegacy();
     if (api) {
       api.setSelection(id, 0, 0);
-      document.getElementById('canvas-editor-container')?.focus();
+      document.getElementById('canvas-editor')?.focus();
     }
   };
 
@@ -234,7 +234,7 @@ function PagesThumbnails({ documentRoot }: { documentRoot: DocModel }) {
     const api = EditorAPI.getLegacy();
     if (api) {
       api.setSelection(id, 0, 0);
-      document.getElementById('canvas-editor-container')?.focus();
+      document.getElementById('canvas-editor')?.focus();
     }
   };
 
