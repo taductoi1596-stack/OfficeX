@@ -670,9 +670,10 @@ export const App = () => {
           setAuthTab('login');
           setShowAuthModal(true);
         } else if (forcePurchase || (res.requiresPurchase || !res.canAccessApps) && !res.isAdmin) {
+          setActivePaymentOrder(null);
           setAuthTab('upgrade');
           setShowAuthModal(true);
-        } else if (explicitRequire) {
+        } else if (explicitRequire && !res.isLoggedIn) {
           setAuthTab('login');
           setShowAuthModal(true);
         }
@@ -2829,7 +2830,10 @@ export const App = () => {
       </div>
 
       {/* ── AUTH & SUBSCRIPTION MODAL ─────────────────────────────────────── */}
-      {showAuthModal && (
+      {showAuthModal && (() => {
+        const isLoggedInModal = Boolean(licenseStatus?.isLoggedIn);
+        const activeModalTab: 'register' | 'login' | 'upgrade' | 'forgot' = isLoggedInModal ? 'upgrade' : authTab;
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200">
           <div className="relative w-full max-w-2xl bg-gradient-to-b from-[#1e293b] to-[#0f172a] border border-slate-700 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
             {/* Modal Header */}
@@ -2840,13 +2844,15 @@ export const App = () => {
                 </div>
                 <div>
                   <h3 className="text-lg font-bold text-white">
-                    {authTab === 'register' && 'Đăng ký & Chọn gói Bản quyền'}
-                    {authTab === 'login' && 'Đăng nhập Tài khoản'}
-                    {authTab === 'upgrade' && 'Nâng cấp & Gia hạn Bản quyền'}
-                    {authTab === 'forgot' && 'Đặt lại Mật khẩu'}
+                    {activeModalTab === 'register' && 'Đăng ký & Chọn gói Bản quyền'}
+                    {activeModalTab === 'login' && 'Đăng nhập Tài khoản'}
+                    {activeModalTab === 'upgrade' && (isLoggedInModal && !licenseStatus?.canAccessApps ? 'Mua Bản Quyền Talos Office' : 'Nâng cấp & Gia hạn Bản quyền')}
+                    {activeModalTab === 'forgot' && 'Đặt lại Mật khẩu'}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Trải nghiệm Talos Office đầy đủ trên PC với các gói thời hạn linh hoạt
+                    {isLoggedInModal
+                      ? `Tài khoản đang đăng nhập: ${licenseStatus?.user?.email || ''}`
+                      : 'Trải nghiệm Talos Office đầy đủ trên PC với các gói thời hạn linh hoạt'}
                   </p>
                 </div>
               </div>
@@ -2859,13 +2865,14 @@ export const App = () => {
               </button>
             </div>
 
-            {/* Tab selector */}
+            {/* Tab selector (hidden once signed in — only show Pricing & Buy License) */}
+            {!isLoggedInModal ? (
             <div className="flex border-b border-slate-800 px-6 pt-2 bg-slate-900/40">
               <button
                 onClick={() => { setAuthTab('register'); setForgotStep('request'); setAuthError(null); setAuthSuccess(null); }}
                 className={`px-4 py-2.5 font-bold text-xs border-b-2 transition-all ${
-                  authTab === 'register' 
-                    ? 'border-blue-500 text-blue-400' 
+                  activeModalTab === 'register'
+                    ? 'border-blue-500 text-blue-400'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -2875,8 +2882,8 @@ export const App = () => {
               <button
                 onClick={() => { setAuthTab('login'); setForgotStep('request'); setAuthError(null); setAuthSuccess(null); }}
                 className={`px-4 py-2.5 font-bold text-xs border-b-2 transition-all ${
-                  authTab === 'login' 
-                    ? 'border-blue-500 text-blue-400' 
+                  activeModalTab === 'login'
+                    ? 'border-blue-500 text-blue-400'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -2886,14 +2893,39 @@ export const App = () => {
               <button
                 onClick={() => { setAuthTab('upgrade'); setForgotStep('request'); setAuthError(null); setAuthSuccess(null); }}
                 className={`px-4 py-2.5 font-bold text-xs border-b-2 transition-all ${
-                  authTab === 'upgrade' 
-                    ? 'border-blue-500 text-blue-400' 
+                  activeModalTab === 'upgrade'
+                    ? 'border-blue-500 text-blue-400'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
                 Gói Bản quyền & Gia hạn
               </button>
             </div>
+            ) : (
+            <div className="flex items-center justify-between px-6 py-2.5 bg-slate-900/50 border-b border-slate-800 text-xs">
+              <div className="flex items-center gap-2 text-slate-300">
+                {licenseStatus?.user?.avatarUrl ? (
+                  <img src={licenseStatus.user.avatarUrl} alt="" className="w-5 h-5 rounded-full object-cover" />
+                ) : (
+                  <User size={14} className="text-blue-400" />
+                )}
+                <span className="font-semibold text-white">{licenseStatus?.user?.fullName}</span>
+                <span className="text-slate-400">({licenseStatus?.user?.email})</span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  setShowAuthModal(false);
+                  await handleLogout();
+                  setAuthTab('login');
+                  setShowAuthModal(true);
+                }}
+                className="text-[11px] font-semibold text-slate-400 hover:text-red-400 transition-colors"
+              >
+                Đổi tài khoản
+              </button>
+            </div>
+            )}
 
             {/* Modal Body */}
             <div className="p-6 overflow-y-auto space-y-5 flex-1">
@@ -2912,7 +2944,7 @@ export const App = () => {
               )}
 
               {/* ── TAB: REGISTER ── */}
-              {authTab === 'register' && (
+              {activeModalTab === 'register' && (
                 <form onSubmit={handleRegisterSubmit} className="space-y-5">
                   <button
                     type="button"
@@ -3072,7 +3104,7 @@ export const App = () => {
               )}
 
               {/* ── TAB: LOGIN ── */}
-              {authTab === 'login' && (
+              {activeModalTab === 'login' && (
                 <form onSubmit={handleLoginSubmit} className="space-y-4 max-w-md mx-auto py-2">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
@@ -3168,7 +3200,7 @@ export const App = () => {
               )}
 
               {/* ── TAB: FORGOT PASSWORD (2-Step Reset Code) ── */}
-              {authTab === 'forgot' && (
+              {activeModalTab === 'forgot' && (
                 <form onSubmit={handleForgotSubmit} className="space-y-4 max-w-md mx-auto py-2">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
@@ -3260,7 +3292,7 @@ export const App = () => {
               )}
 
               {/* ── TAB: UPGRADE & BUY LICENSE (VietQR VPBank) ── */}
-              {authTab === 'upgrade' && (
+              {activeModalTab === 'upgrade' && (
                 <div className="space-y-4">
                   {activePaymentOrder ? (
                     <div className="max-w-lg mx-auto p-5 rounded-2xl bg-slate-800/70 border border-emerald-500/40 space-y-4">
@@ -3410,7 +3442,8 @@ export const App = () => {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ── OFFICIAL SOFTWARE LICENSE CERTIFICATE MODAL (TẠ ĐỨC TỚI) ───────── */}
       {showCertificateModal && licenseStatus?.isLoggedIn && (

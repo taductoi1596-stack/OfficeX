@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.9",
-    "releasedAt":  "2026-12-19T20:51:34Z",
-    "sha256":  "3fb4e676695bf159913e434d2fd2f931c09f90edba1048a8261472193b14bef5",
-    "sizeBytes":  1448049,
+    "version":  "1.2.10",
+    "releasedAt":  "2026-12-19T21:01:08Z",
+    "sha256":  "f7d5e35a283788fa1051e8c3ccd86916a5ccd07a07f4062994788675d53a2452",
+    "sizeBytes":  1448332,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.9: Tich hop dang nhap Google OAuth 2.0 (PKCE + trinh duyet he thong), tai khoan Google moi vao thang Launcher o trang thai chua co ban quyen (bam mo Word/Excel/PPT/AI se hien bang gia), va thanh toan VietQR VPBank (0869041596 - TA DUC TOI) gui Admin duyet kem email thong bao."
+    "notes":  "v1.2.10: An tab Dang nhap/Dang ky khi da dang nhap Google/Email, luon hien thang giao dien Mua Ban Quyen \u0026 Bang Gia VietQR VPBank (co nut Doi tai khoan o goc phai)."
 }
