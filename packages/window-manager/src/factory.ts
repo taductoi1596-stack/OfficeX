@@ -25,6 +25,11 @@ export class WindowFactory {
       const existing = this.registry.getAll().find(w => w.type === 'launcher');
       if (existing) {
         this.registry.focus(existing.id);
+        if (options.url && options.url.includes('requireAuth=true')) {
+          try {
+            existing.browserWindow.webContents.send('launcher:require-auth');
+          } catch {}
+        }
         return existing.browserWindow;
       }
     }
@@ -58,7 +63,7 @@ export class WindowFactory {
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
-        webSecurity: false,
+        webSecurity: Boolean(elApp?.isPackaged),
         preload: resolvedPreload,
       }
     };

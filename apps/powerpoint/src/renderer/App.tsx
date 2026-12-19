@@ -404,10 +404,53 @@ export const PPTApp = () => {
     // Auto-open file if passed via URL or double-click
     const urlParams = new URLSearchParams(window.location.search);
     const initialFile = urlParams.get('file');
+    const initialTemplate = urlParams.get('template');
     if (initialFile) {
       setTimeout(() => {
         FileEngine.openFromPath(initialFile);
       }, 350);
+    } else if (initialTemplate) {
+      const makePres = (title: string, slides: Array<{ heading: string; body: string }>) => {
+        const p = new Presentation(title);
+        slides.forEach((sl, idx) => {
+          const s = p.addSlide(idx === 0 ? 'title' : 'titleAndContent');
+          if (s.shapes[0]) s.shapes[0].content = sl.heading;
+          if (s.shapes[1]) s.shapes[1].content = sl.body;
+        });
+        return p;
+      };
+      const PPT_TEMPLATES: Record<string, () => Presentation> = {
+        p_pitch: () => makePres('Startup Pitch Deck', [
+          { heading: 'Tên Startup', body: 'Giải pháp đột phá cho vấn đề thực tế' },
+          { heading: 'Vấn đề', body: '• Nỗi đau chính của khách hàng\n• Chi phí hoặc bất tiện hiện tại' },
+          { heading: 'Giải pháp', body: '• Sản phẩm của chúng tôi\n• Lợi thế cạnh tranh khác biệt' },
+          { heading: 'Thị trường & Mô hình kinh doanh', body: '• Quy mô thị trường (TAM/SAM/SOM)\n• Cách tạo doanh thu' },
+          { heading: 'Kêu gọi hợp tác / Gọi vốn', body: '• Nhu cầu vốn & lộ trình sử dụng\n• Liên hệ đội ngũ sáng lập' },
+        ]),
+        p_marketing: () => makePres('Chiến dịch Marketing', [
+          { heading: 'Kế hoạch Chiến dịch Marketing', body: 'Mục tiêu, Kênh truyền thông & KPI' },
+          { heading: 'Mục tiêu & Đối tượng', body: '• Chân dung khách hàng mục tiêu\n• Mục tiêu nhận diện & chuyển đổi' },
+          { heading: 'Kênh triển khai', body: '• Mạng xã hội & Nội dung\n• Quảng cáo trả phí & PR' },
+          { heading: 'KPI & Ngân sách', body: '• Chỉ số đo lường hiệu quả\n• Phân bổ ngân sách theo giai đoạn' },
+        ]),
+        p_portfolio: () => makePres('Portfolio Cá nhân', [
+          { heading: 'Hồ sơ Năng lực & Dự án', body: 'Họ và tên • Vị trí chuyên môn' },
+          { heading: 'Giới thiệu bản thân', body: '• Kinh nghiệm cốt lõi\n• Thế mạnh chuyên môn' },
+          { heading: 'Dự án nổi bật', body: '• Tên dự án & vai trò\n• Kết quả đạt được' },
+          { heading: 'Liên hệ', body: '• Email / Điện thoại\n• LinkedIn / GitHub' },
+        ]),
+      };
+      const builder = PPT_TEMPLATES[initialTemplate];
+      if (builder) {
+        setTimeout(() => {
+          const p = builder();
+          p.activeSlideId = p.slides[0]?.id || null;
+          setPresentation(p);
+          setHistory([p.serialize()]);
+          setHistoryIndex(0);
+          setVersion(v => v + 1);
+        }, 200);
+      }
     }
 
     const handleRequestClose = () => {

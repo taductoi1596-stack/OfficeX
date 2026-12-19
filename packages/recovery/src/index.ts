@@ -1,4 +1,4 @@
-﻿import { injectable } from 'tsyringe';
+import { injectable } from 'tsyringe';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -8,6 +8,8 @@ export interface RecoveryItem {
   appName: string;
   fileName: string;
   timestamp: number;
+  /** Absolute path of the document, used to reopen it on "Recover all". */
+  filePath?: string;
 }
 
 @injectable()

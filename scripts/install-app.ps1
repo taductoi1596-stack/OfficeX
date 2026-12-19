@@ -347,17 +347,17 @@ if ($Action -eq "install") {
     }
     if (Test-Path $StartMenuPath) { Remove-Item -Path $StartMenuPath -Force -ErrorAction SilentlyContinue | Out-Null }
 
-    # 3. Xoa File Associations va ShellNew
+    # 3. Xoa File Associations va ShellNew (chi xoa neu thuoc Talos/Workplace)
     cmd /c reg delete "HKCU\Software\Classes\$ProgId" /f 2>$null | Out-Null
     foreach ($Ext in $Extensions) {
         $ExtKey = "HKCU:\Software\Classes\$Ext"
         if (Test-Path $ExtKey) {
             $curDef = (Get-ItemProperty -Path $ExtKey -Name "(default)" -ErrorAction SilentlyContinue).'(default)'
             if ($curDef -eq $ProgId) {
-                Remove-ItemProperty -Path $ExtKey -Name "(default)" -ErrorAction SilentlyContinue
+                cmd /c reg delete "HKCU\Software\Classes\$Ext" /ve /f 2>$null | Out-Null
+                cmd /c reg delete "HKCU\Software\Classes\$Ext\ShellNew" /f 2>$null | Out-Null
             }
         }
-        cmd /c reg delete "HKCU\Software\Classes\$Ext\ShellNew" /f 2>$null | Out-Null
     }
 
     Write-Host "[OK] Da go cai dat $DisplayName khoi Windows Control Panel va he thong!" -ForegroundColor Green

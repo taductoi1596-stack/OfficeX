@@ -375,6 +375,72 @@ const ExcelApp = () => {
   activeSheetIdRef.current = activeSheetId;
   const [sheetsVersion, setSheetsVersion] = useState(0);
 
+  // Apply starter template when launched from Launcher Templates tab (?template=...)
+  const templateAppliedRef = useRef(false);
+  useEffect(() => {
+    if (templateAppliedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('file')) return;
+    const tpl = params.get('template');
+    if (!tpl) return;
+    const EXCEL_TEMPLATES: Record<string, { sheetName: string; rows: (string | number)[][] }> = {
+      e_finance: {
+        sheetName: 'BaoCaoTaiChinh',
+        rows: [
+          ['Hạng mục', 'Tháng 1', 'Tháng 2', 'Tháng 3', 'Tổng cộng'],
+          ['Doanh thu bán hàng', 120000000, 145000000, 160000000, '=SUM(B2:D2)'],
+          ['Doanh thu dịch vụ', 35000000, 40000000, 50000000, '=SUM(B3:D3)'],
+          ['Giá vốn hàng bán', 60000000, 72000000, 78000000, '=SUM(B4:D4)'],
+          ['Chi phí vận hành', 28000000, 30000000, 32000000, '=SUM(B5:D5)'],
+          ['Lợi nhuận ròng', '=B2+B3-B4-B5', '=C2+C3-C4-C5', '=D2+D3-D4-D5', '=SUM(B6:D6)'],
+        ],
+      },
+      e_budget: {
+        sheetName: 'NganSach',
+        rows: [
+          ['Khoản mục', 'Ngân sách dự kiến', 'Chi thực tế', 'Chênh lệch'],
+          ['Nhân sự', 50000000, 48000000, '=B2-C2'],
+          ['Marketing', 20000000, 22500000, '=B3-C3'],
+          ['Văn phòng & Hạ tầng', 15000000, 14200000, '=B4-C4'],
+          ['Dự phòng', 10000000, 3000000, '=B5-C5'],
+          ['Tổng cộng', '=SUM(B2:B5)', '=SUM(C2:C5)', '=SUM(D2:D5)'],
+        ],
+      },
+      e_inventory: {
+        sheetName: 'KhoHang',
+        rows: [
+          ['Mã SP', 'Tên sản phẩm', 'Nhóm', 'Số lượng', 'Đơn giá', 'Giá trị tồn'],
+          ['SP001', 'Bàn làm việc gỗ', 'Nội thất', 24, 1500000, '=D2*E2'],
+          ['SP002', 'Ghế xoay văn phòng', 'Nội thất', 35, 1200000, '=D3*E3'],
+          ['SP003', 'Màn hình 27 inch', 'Thiết bị', 12, 4800000, '=D4*E4'],
+          ['SP004', 'Bàn phím cơ', 'Phụ kiện', 40, 850000, '=D5*E5'],
+          ['Tổng', '', '', '=SUM(D2:D5)', '', '=SUM(F2:F5)'],
+        ],
+      },
+    };
+    const data = EXCEL_TEMPLATES[tpl];
+    if (!data) return;
+    templateAppliedRef.current = true;
+    const sheet = workbook.sheets[0];
+    if (!sheet) return;
+    sheet.name = data.sheetName;
+    data.rows.forEach((rowArr, rIdx) => {
+      rowArr.forEach((val, cIdx) => {
+        const cell = sheet.getCell(rIdx + 1, cIdx + 1);
+        if (typeof val === 'string' && val.startsWith('=')) {
+          cell.formula = val;
+        } else {
+          cell.value = val;
+        }
+        if (rIdx === 0) {
+          cell.format = { ...(cell.format || {}), bold: true, backgroundColor: '#e2e8f0' };
+        }
+      });
+    });
+    setSheetsVersion(v => v + 1);
+    setVersion(v => v + 1);
+  }, [workbook]);
+
   useEffect(() => {
     FileEngine.setDataProvider((targetPath?: string) => {
       const p = targetPath || FileEngine.getCurrentFile()?.path || '';
@@ -3943,6 +4009,21 @@ const ExcelApp = () => {
         <CFDialog
           isOpen={!!cfDialogState}
           mode={cfDialogState}
+          defaultAppliesTo={(() => {
+            const colToL = (c: number) => {
+              let n = c, s = '';
+              while (n > 0) { const rem = (n - 1) % 26; s = String.fromCharCode(65 + rem) + s; n = Math.floor((n - 1) / 26); }
+              return s || 'A';
+            };
+            const r = selectionRange;
+            if (r) {
+              const r1 = Math.min(r.start.row, r.end.row), r2 = Math.max(r.start.row, r.end.row);
+              const c1 = Math.min(r.start.col, r.end.col), c2 = Math.max(r.start.col, r.end.col);
+              return `${colToL(c1)}${r1}:${colToL(c2)}${r2}`;
+            }
+            const ac = activeCells[activeSheetId];
+            return ac ? `${colToL(ac.col)}${ac.row}` : 'A1:Z100';
+          })()}
           onClose={() => setCfDialogState(null)}
           onApply={(rule: CFRule) => {
             cfEngine.addRule(rule);
@@ -4042,9 +4123,110 @@ const ExcelApp = () => {
       />
 
       {/* Pivot Table Dialog */}
-      {isPivotTableOpen && (
-        <PivotTableDialog onClose={() => setIsPivotTableOpen(false)} />
-      )}
+      {isPivotTableOpen && (() => {
+        const colToL = (c: number) => {
+          let n = c, s = '';
+          while (n > 0) { const rem = (n - 1) % 26; s = String.fromCharCode(65 + rem) + s; n = Math.floor((n - 1) / 26); }
+          return s || 'A';
+        };
+        const letterToCol = (letters: string) => {
+          let col = 0;
+          const up = letters.toUpperCase();
+          for (let i = 0; i < up.length; i++) col = col * 26 + (up.charCodeAt(i) - 64);
+          return col;
+        };
+        const parseRef = (ref: string) => {
+          const m = ref.replace(/\$/g, '').trim().match(/^([A-Za-z]+)(\d+)$/);
+          return m ? { col: letterToCol(m[1]), row: parseInt(m[2], 10) } : null;
+        };
+        let minR = 1, maxR = 1, minC = 1, maxC = 1;
+        if (selectionRange && (selectionRange.start.row !== selectionRange.end.row || selectionRange.start.col !== selectionRange.end.col)) {
+          minR = Math.min(selectionRange.start.row, selectionRange.end.row);
+          maxR = Math.max(selectionRange.start.row, selectionRange.end.row);
+          minC = Math.min(selectionRange.start.col, selectionRange.end.col);
+          maxC = Math.max(selectionRange.start.col, selectionRange.end.col);
+        } else {
+          let found = false;
+          for (const c of activeSheet.getCellsMap().values()) {
+            if (c.value === null || c.value === undefined || c.value === '') continue;
+            if (!found) { minR = maxR = c.row; minC = maxC = c.col; found = true; }
+            else {
+              if (c.row < minR) minR = c.row;
+              if (c.row > maxR) maxR = c.row;
+              if (c.col < minC) minC = c.col;
+              if (c.col > maxC) maxC = c.col;
+            }
+          }
+        }
+        const defaultRange = `${colToL(minC)}${minR}:${colToL(maxC)}${maxR}`;
+        const headers: string[] = [];
+        for (let c = minC; c <= maxC; c++) {
+          headers.push(String(activeSheet.getCell(minR, c).value ?? `Cột ${colToL(c)}`));
+        }
+        return (
+          <PivotTableDialog
+            defaultRange={defaultRange}
+            defaultLocation={`${colToL(maxC + 2)}${minR}`}
+            headers={headers}
+            onClose={() => setIsPivotTableOpen(false)}
+            onCreate={(cfg) => {
+              const parts = cfg.range.replace(/.*!/, '').split(':');
+              const sRef = parseRef(parts[0] || '');
+              const eRef = parseRef(parts[1] || parts[0] || '');
+              if (!sRef || !eRef) return;
+              const sr = Math.min(sRef.row, eRef.row), er = Math.max(sRef.row, eRef.row);
+              const sc = Math.min(sRef.col, eRef.col), ec = Math.max(sRef.col, eRef.col);
+              const rowCol = Math.min(ec, sc + cfg.rowColIndex);
+              const valCol = Math.min(ec, sc + cfg.valueColIndex);
+              const rowHeader = String(activeSheet.getCell(sr, rowCol).value ?? colToL(rowCol));
+              const valHeader = String(activeSheet.getCell(sr, valCol).value ?? colToL(valCol));
+              const groups = new Map<string, { sum: number; count: number }>();
+              for (let r = sr + 1; r <= er; r++) {
+                const key = String(activeSheet.getCell(r, rowCol).value ?? '(Trống)');
+                const rawV = activeSheet.getCell(r, valCol).value;
+                const numV = typeof rawV === 'number' ? rawV : parseFloat(String(rawV ?? '').replace(/,/g, ''));
+                const entry = groups.get(key) || { sum: 0, count: 0 };
+                entry.count += 1;
+                if (Number.isFinite(numV)) entry.sum += numV;
+                groups.set(key, entry);
+              }
+              const targetSheet = cfg.locationType === 'new'
+                ? workbook.addSheet(`Pivot_${workbook.sheets.length + 1}`)
+                : activeSheet;
+              const dest = cfg.locationType === 'new'
+                ? { row: 1, col: 1 }
+                : (parseRef(cfg.location.replace(/.*!/, '')) || { row: 1, col: maxC + 2 });
+              const aggLabel = cfg.agg === 'sum' ? 'Sum' : cfg.agg === 'avg' ? 'Average' : 'Count';
+              const h1 = targetSheet.getCell(dest.row, dest.col);
+              h1.value = rowHeader; h1.format = { ...(h1.format || {}), bold: true, backgroundColor: '#dbeafe' };
+              const h2 = targetSheet.getCell(dest.row, dest.col + 1);
+              h2.value = `${aggLabel} of ${valHeader}`; h2.format = { ...(h2.format || {}), bold: true, backgroundColor: '#dbeafe' };
+              let outR = dest.row + 1;
+              let grandSum = 0, grandCount = 0;
+              for (const [k, aggVal] of groups.entries()) {
+                targetSheet.getCell(outR, dest.col).value = k;
+                const v = cfg.agg === 'sum' ? aggVal.sum : cfg.agg === 'count' ? aggVal.count : (aggVal.count ? aggVal.sum / aggVal.count : 0);
+                targetSheet.getCell(outR, dest.col + 1).value = Math.round(v * 100) / 100;
+                grandSum += aggVal.sum;
+                grandCount += aggVal.count;
+                outR++;
+              }
+              const t1 = targetSheet.getCell(outR, dest.col);
+              t1.value = 'Tổng cộng'; t1.format = { ...(t1.format || {}), bold: true, backgroundColor: '#f1f5f9' };
+              const grandVal = cfg.agg === 'sum' ? grandSum : cfg.agg === 'count' ? grandCount : (grandCount ? grandSum / grandCount : 0);
+              const t2 = targetSheet.getCell(outR, dest.col + 1);
+              t2.value = Math.round(grandVal * 100) / 100; t2.format = { ...(t2.format || {}), bold: true, backgroundColor: '#f1f5f9' };
+              if (cfg.locationType === 'new') {
+                setActiveSheetId(targetSheet.id);
+                setSheetsVersion(v => v + 1);
+              }
+              setIsModifiedIndicator(true);
+              FileEngine.markModified();
+              setVersion(v => v + 1);
+            }}
+          />
+        );
+      })()}
 
       {/* AutoFilter Menu */}
       {openFilterCol && (

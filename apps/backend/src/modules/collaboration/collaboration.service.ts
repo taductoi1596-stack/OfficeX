@@ -21,6 +21,14 @@ export class CollaborationService {
     }
   }
 
+  getUserId(socketId: string): string | undefined {
+    return this.activeUsers.get(socketId);
+  }
+
+  isInDocument(socketId: string, documentId: string): boolean {
+    return Boolean(this.documentRooms.get(documentId)?.has(socketId));
+  }
+
   joinDocument(socketId: string, documentId: string) {
     if (!this.documentRooms.has(documentId)) {
       this.documentRooms.set(documentId, new Set());

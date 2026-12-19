@@ -37,7 +37,16 @@ export class AuthService {
       },
     });
 
-    return this.generateTokens(user);
+    return {
+      pending: true,
+      message: 'Account created and awaiting admin approval',
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        licenseStatus: user.licenseStatus,
+      },
+    };
   }
 
   async login(dto: LoginDto) {
@@ -87,7 +96,9 @@ export class AuthService {
     }
 
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !user.isActive) throw new UnauthorizedException('User inactive');
+    if (!user || !user.isActive || (user.licenseStatus && user.licenseStatus !== 'APPROVED')) {
+      throw new UnauthorizedException('User inactive or awaiting approval');
+    }
 
     // Rotate refresh token
     await this.prisma.session.delete({ where: { id: session.id } });

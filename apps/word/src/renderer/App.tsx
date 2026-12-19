@@ -375,11 +375,39 @@ function WordEditor() {
     // Auto-open file if passed via URL or double-click
     const urlParams = new URLSearchParams(window.location.search);
     const initialFile = urlParams.get('file');
+    const initialTemplate = urlParams.get('template');
     if (initialFile) {
       setTimeout(() => {
         FileEngine.openFromPath(initialFile);
       }, 350);
+    } else if (initialTemplate) {
+      const WORD_TEMPLATES: Record<string, string> = {
+        w_report: `<h1>BÁO CÁO DỰ ÁN</h1><p><em>Ngày lập: ${new Date().toLocaleDateString('vi-VN')}</em></p><h2>1. Tóm tắt tổng quan</h2><p>Mô tả ngắn gọn mục tiêu, phạm vi và kết quả nổi bật của dự án.</p><h2>2. Tiến độ thực hiện</h2><table border="1" style="border-collapse:collapse;width:100%"><tr><th>Hạng mục</th><th>Phụ trách</th><th>Trạng thái</th><th>Ghi chú</th></tr><tr><td>Khảo sát yêu cầu</td><td>Nhóm BA</td><td>Hoàn thành</td><td></td></tr><tr><td>Thiết kế &amp; Triển khai</td><td>Nhóm Dev</td><td>Đang thực hiện</td><td></td></tr><tr><td>Kiểm thử</td><td>Nhóm QA</td><td>Kế hoạch</td><td></td></tr></table><h2>3. Đề xuất &amp; Bước tiếp theo</h2><ul><li>Đề xuất 1</li><li>Đề xuất 2</li></ul>`,
+        w_resume: `<h1>HỌ VÀ TÊN</h1><p>Email: email@example.com &nbsp;|&nbsp; Điện thoại: 09xx xxx xxx &nbsp;|&nbsp; Địa chỉ: TP. Hồ Chí Minh</p><h2>Mục tiêu nghề nghiệp</h2><p>Trình bày ngắn gọn định hướng phát triển và giá trị mang lại cho doanh nghiệp.</p><h2>Kinh nghiệm làm việc</h2><p><strong>Chức danh — Tên công ty</strong> (2024 – Hiện tại)</p><ul><li>Mô tả thành tích nổi bật có số liệu cụ thể.</li><li>Phối hợp triển khai các dự án trọng điểm.</li></ul><h2>Học vấn</h2><p><strong>Chuyên ngành — Trường Đại học</strong> (2020 – 2024)</p><h2>Kỹ năng</h2><ul><li>Kỹ năng chuyên môn</li><li>Ngoại ngữ &amp; Tin học văn phòng</li></ul>`,
+        w_proposal: `<h1>ĐỀ XUẤT KINH DOANH</h1><p><em>Kính gửi: [Tên đối tác / Khách hàng]</em></p><h2>1. Bối cảnh &amp; Vấn đề</h2><p>Nêu rõ nhu cầu và thách thức mà khách hàng đang gặp phải.</p><h2>2. Giải pháp đề xuất</h2><p>Trình bày phương án, lợi ích chính và điểm khác biệt của giải pháp.</p><h2>3. Dự toán ngân sách</h2><table border="1" style="border-collapse:collapse;width:100%"><tr><th>Hạng mục</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr><tr><td>Gói triển khai</td><td>1</td><td>—</td><td>—</td></tr><tr><td>Đào tạo &amp; hỗ trợ</td><td>1</td><td>—</td><td>—</td></tr></table><h2>4. Lộ trình triển khai</h2><p>Giai đoạn 1 → Giai đoạn 2 → Nghiệm thu &amp; bàn giao.</p>`,
+      };
+      const html = WORD_TEMPLATES[initialTemplate];
+      if (html) {
+        setTimeout(() => {
+          const editor = document.getElementById('canvas-editor-container');
+          if (editor) {
+            editor.innerHTML = html;
+            editor.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }, 400);
+      }
     }
+
+    const onAiAction = (e: Event) => {
+      const action = (e as CustomEvent)?.detail?.action;
+      if (action === 'rewrite') CommandDispatcher.dispatch('WORD.AI.REWRITE');
+      else if (action === 'summarize') CommandDispatcher.dispatch('WORD.AI.SUMMARIZE');
+      else if (action === 'translate') CommandDispatcher.dispatch('WORD.AI.TRANSLATE');
+      else if (action === 'chat') CommandDispatcher.dispatch('WORD.AI.CHAT.OPEN');
+    };
+    const onToggleDictate = () => CommandDispatcher.dispatch('WORD.DICTATE.START');
+    document.addEventListener('officex:ai-action', onAiAction);
+    document.addEventListener('officex:toggle-dictate', onToggleDictate);
 
     return () => {
       uninstallShortcuts();
@@ -393,6 +421,8 @@ function WordEditor() {
       document.removeEventListener('officex:open-goto', onGoTo);
       document.removeEventListener('officex:open-smartart-gallery', onOpenSmartArt);
       document.removeEventListener('officex:open-print-menu', onOpenPrintMenu);
+      document.removeEventListener('officex:ai-action', onAiAction);
+      document.removeEventListener('officex:toggle-dictate', onToggleDictate);
     };
   }, []);
 

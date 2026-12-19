@@ -52,6 +52,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('update-available', sub);
     return () => ipcRenderer.removeListener('update-available', sub);
   },
+  onRequireAuth: (callback: () => void) => {
+    const sub = () => callback();
+    ipcRenderer.on('launcher:require-auth', sub);
+    return () => ipcRenderer.removeListener('launcher:require-auth', sub);
+  },
 
   // Recovery
   getRecoveryItems: () => ipcRenderer.invoke('get-recovery-items'),

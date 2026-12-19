@@ -9,7 +9,19 @@ export class DocumentsService {
   constructor(private prisma: PrismaService) {}
 
   async create(userId: string, dto: CreateDocumentDto) {
-    // Basic creation. Real implementation would check workspace permissions.
+    if (dto.workspaceId) {
+      const member = await this.prisma.workspaceMember.findUnique({
+        where: {
+          workspaceId_userId: {
+            workspaceId: dto.workspaceId,
+            userId,
+          },
+        },
+      });
+      if (!member) {
+        throw new ForbiddenException('You are not a member of this workspace');
+      }
+    }
     const doc = await this.prisma.document.create({
       data: {
         title: dto.title,

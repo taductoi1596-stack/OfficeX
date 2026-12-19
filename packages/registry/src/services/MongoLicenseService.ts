@@ -493,10 +493,16 @@ export class MongoLicenseService {
     const target = await users.findOne({ _id: userId });
     if (!target) return { success: false, message: 'Không tìm thấy người dùng.' };
     const account = this.toAccount(target);
-    const expiresAt = new Date(Math.max(account.expiresAt, Date.now()) + additionalDays * 86400000);
+    const MAX_DATE_MS = 8640000000000000;
+    const isInfinite = account.role === 'admin' && account.expiresAt >= MAX_DATE_MS;
+    const $set: Record<string, any> = { licenseStatus: 'APPROVED', isActive: true, updatedAt: new Date() };
+    if (!isInfinite) {
+      const baseMs = Math.max(Number.isFinite(account.expiresAt) ? account.expiresAt : 0, Date.now());
+      $set.expiresAt = new Date(Math.min(baseMs + additionalDays * 86400000, MAX_DATE_MS));
+    }
     const updated = await users.findOneAndUpdate(
       { _id: userId },
-      { $set: { expiresAt, licenseStatus: 'APPROVED', isActive: true, updatedAt: new Date() } },
+      { $set },
       { returnDocument: 'after' },
     );
     if (!updated) return { success: false, message: 'Không tìm thấy người dùng.' };
@@ -514,9 +520,15 @@ export class MongoLicenseService {
     }
     const plan = SUBSCRIPTION_PLANS[planId];
     if (!plan || plan.id === 'trial_3d') return { success: false, message: 'Gói bản quyền không hợp lệ.' };
-    const expiresAt = new Date(Math.max(current.expiresAt, Date.now()) + plan.durationMs);
+    const MAX_DATE_MS = 8640000000000000;
+    const isInfinite = current.role === 'admin' && current.expiresAt >= MAX_DATE_MS;
+    const $set: Record<string, any> = { planId: plan.id, licenseStatus: 'APPROVED', isActive: true, updatedAt: new Date() };
+    if (!isInfinite) {
+      const baseMs = Math.max(Number.isFinite(current.expiresAt) ? current.expiresAt : 0, Date.now());
+      $set.expiresAt = new Date(Math.min(baseMs + plan.durationMs, MAX_DATE_MS));
+    }
     const users = await getUserCollection();
-    await users.updateOne({ _id: current.id }, { $set: { planId: plan.id, expiresAt, licenseStatus: 'APPROVED', isActive: true, updatedAt: new Date() }, $unset: { lastAutoUninstallAt: '' } });
+    await users.updateOne({ _id: current.id }, { $set, $unset: { lastAutoUninstallAt: '' } });
     return { success: true, message: `Gia hạn thành công gói ${plan.name}.` };
   }
 

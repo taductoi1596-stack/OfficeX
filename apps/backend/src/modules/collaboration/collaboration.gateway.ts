@@ -8,6 +8,8 @@ import {
 import { Server, Socket } from 'socket.io';
 import { CollaborationService } from './collaboration.service';
 import { JwtService } from '@nestjs/jwt';
+import { PrismaService } from '../../database/prisma.service';
+import { Permission } from '@prisma/client';
 
 @WebSocketGateway({
   cors: {
@@ -21,7 +23,8 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
 
   constructor(
     private readonly collaborationService: CollaborationService,
-    private readonly jwtService: JwtService
+    private readonly jwtService: JwtService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -47,7 +50,17 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
   }
 
   @SubscribeMessage('join-document')
-  handleJoinDocument(client: Socket, documentId: string) {
+  async handleJoinDocument(client: Socket, documentId: string) {
+    const userId = this.collaborationService.getUserId(client.id);
+    if (!userId || !documentId || typeof documentId !== 'string') {
+      return { event: 'join-error', data: { message: 'Unauthorized or invalid documentId' } };
+    }
+    const collab = await this.prisma.collaboration.findUnique({
+      where: { documentId_userId: { documentId, userId } },
+    });
+    if (!collab) {
+      return { event: 'join-error', data: { message: 'Forbidden: no access to document' } };
+    }
     client.join(`doc-${documentId}`);
     this.collaborationService.joinDocument(client.id, documentId);
     
@@ -65,6 +78,9 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
 
   @SubscribeMessage('cursor-move')
   handleCursorMove(client: Socket, payload: { documentId: string; position: any }) {
+    if (!payload?.documentId || !this.collaborationService.isInDocument(client.id, payload.documentId)) {
+      return;
+    }
     client.to(`doc-${payload.documentId}`).emit('cursor-update', {
       socketId: client.id,
       position: payload.position,
@@ -72,7 +88,17 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
   }
 
   @SubscribeMessage('document-update')
-  handleDocumentUpdate(client: Socket, payload: { documentId: string; changes: any }) {
+  async handleDocumentUpdate(client: Socket, payload: { documentId: string; changes: any }) {
+    const userId = this.collaborationService.getUserId(client.id);
+    if (!userId || !payload?.documentId || !this.collaborationService.isInDocument(client.id, payload.documentId)) {
+      return { event: 'update-error', data: { message: 'Forbidden' } };
+    }
+    const collab = await this.prisma.collaboration.findUnique({
+      where: { documentId_userId: { documentId: payload.documentId, userId } },
+    });
+    if (!collab || (collab.permission !== Permission.WRITE && collab.permission !== Permission.OWNER)) {
+      return { event: 'update-error', data: { message: 'Read-only access' } };
+    }
     // In a real OT/CRDT implementation, we would validate and transform here
     client.to(`doc-${payload.documentId}`).emit('document-changed', {
       socketId: client.id,

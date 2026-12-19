@@ -18,29 +18,85 @@ export function GoToDialog({ onClose }: { onClose: () => void }) {
     inputRef.current?.focus();
   }, [targetType]);
 
-  const handleGoTo = () => {
-    const val = inputValue.trim();
-    if (!val) return;
-
+  const handleGoTo = (overrideDelta?: number) => {
     const api = EditorAPI.getLegacy();
     if (!api) return;
 
-    const num = parseInt(val, 10);
-    if (isNaN(num)) return; // Phase 1: Only support absolute numeric inputs
+    const val = inputValue.trim();
+    const isRelative = overrideDelta !== undefined || /^[+-]/.test(val);
+    const delta = overrideDelta !== undefined ? overrideDelta : parseInt(val, 10);
+    if (isNaN(delta)) return;
+
+    if (targetType === 'Heading') {
+      const editor = document.getElementById('canvas-editor-container');
+      const headings = editor
+        ? Array.from(editor.querySelectorAll('h1,h2,h3,h4,h5,h6,[data-style^="Heading"]')) as HTMLElement[]
+        : [];
+      if (headings.length === 0) return;
+      const curIdx = Number((editor as any)?.__gotoHeadingIdx ?? -1);
+      const nextIdx = isRelative
+        ? Math.max(0, Math.min(headings.length - 1, (curIdx < 0 ? 0 : curIdx) + delta))
+        : Math.max(0, Math.min(headings.length - 1, delta - 1));
+      if (editor) (editor as any).__gotoHeadingIdx = nextIdx;
+      headings[nextIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(headings[nextIdx]);
+        range.collapse(true);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      } catch {}
+      editor?.focus();
+      return;
+    }
 
     if (targetType === 'Page') {
-      api.goToPage(num);
-      // Optional: focus back on editor
+      const currentPage = Number((document.getElementById('canvas-editor-container') as any)?.__currentPage || 1);
+      const target = isRelative ? Math.max(1, currentPage + delta) : Math.max(1, delta);
+      if (document.getElementById('canvas-editor-container')) {
+        (document.getElementById('canvas-editor-container') as any).__currentPage = target;
+      }
+      api.goToPage(target);
       document.getElementById('canvas-editor-container')?.focus();
-    } else if (targetType === 'Line') {
-      api.goToLine(num);
+      return;
+    }
+
+    if (targetType === 'Line') {
+      const currentLine = Number((document.getElementById('canvas-editor-container') as any)?.__currentLine || 1);
+      const target = isRelative ? Math.max(1, currentLine + delta) : Math.max(1, delta);
+      if (document.getElementById('canvas-editor-container')) {
+        (document.getElementById('canvas-editor-container') as any).__currentLine = target;
+      }
+      api.goToLine(target);
       document.getElementById('canvas-editor-container')?.focus();
-    } else if (targetType === 'Heading') {
-      // Find heading index logic can be done via setSelection in a full engine.
-      // We will route it to FindPane or just notify for now.
-      alert(`Navigating to Heading ${num} is not fully implemented in this phase.`);
-    } else {
-      alert(`Navigation to ${targetType} is not implemented in this phase.`);
+      return;
+    }
+
+    // Fallback for Table/Footnote/etc.: jump to matching DOM node if present
+    const editor = document.getElementById('canvas-editor-container');
+    const selectorMap: Record<string, string> = {
+      Table: 'table',
+      Graphic: 'img, svg',
+      Equation: '.equation, [data-equation]',
+      Footnote: '[data-footnote], sup.footnote',
+      Endnote: '[data-endnote]',
+      Bookmark: '[data-bookmark], a[name]',
+      Comment: '[data-comment]',
+    };
+    const selQuery = selectorMap[targetType];
+    if (editor && selQuery) {
+      const nodes = Array.from(editor.querySelectorAll(selQuery)) as HTMLElement[];
+      if (nodes.length > 0) {
+        const key = `__gotoIdx_${targetType}`;
+        const cur = Number((editor as any)[key] ?? -1);
+        const nextIdx = isRelative
+          ? Math.max(0, Math.min(nodes.length - 1, (cur < 0 ? 0 : cur) + delta))
+          : Math.max(0, Math.min(nodes.length - 1, delta - 1));
+        (editor as any)[key] = nextIdx;
+        nodes[nextIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+        editor.focus();
+      }
     }
   };
 
@@ -110,9 +166,9 @@ export function GoToDialog({ onClose }: { onClose: () => void }) {
 
         {/* Footer */}
         <div className="px-4 py-3 bg-[#F3F2F1] flex justify-end gap-2 border-t border-[#E5E5E5]">
-          <button className="px-4 py-1 min-w-[75px] bg-[#E1DFDD] border border-[#ADADAD] hover:bg-[#C8C6C4]" onClick={() => alert('Not implemented')}>Previous</button>
-          <button className="px-4 py-1 min-w-[75px] bg-[#E1DFDD] border border-[#ADADAD] hover:bg-[#C8C6C4]" onClick={() => alert('Not implemented')}>Next</button>
-          <button className="px-4 py-1 min-w-[75px] bg-[#2B579A] text-white border border-[#2B579A] hover:bg-[#1A365D]" onClick={handleGoTo}>Go To</button>
+          <button className="px-4 py-1 min-w-[75px] bg-[#E1DFDD] border border-[#ADADAD] hover:bg-[#C8C6C4]" onClick={() => handleGoTo(-1)}>Previous</button>
+          <button className="px-4 py-1 min-w-[75px] bg-[#E1DFDD] border border-[#ADADAD] hover:bg-[#C8C6C4]" onClick={() => handleGoTo(1)}>Next</button>
+          <button className="px-4 py-1 min-w-[75px] bg-[#2B579A] text-white border border-[#2B579A] hover:bg-[#1A365D]" onClick={() => handleGoTo()}>Go To</button>
           <button className="px-4 py-1 min-w-[75px] bg-[#E1DFDD] border border-[#ADADAD] hover:bg-[#C8C6C4]" onClick={onClose}>Close</button>
         </div>
       </div>

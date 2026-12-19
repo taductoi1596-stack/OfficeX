@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, Query, UseGuards } from '@nestjs/common';
 import { StorageService } from './storage.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -14,7 +14,12 @@ export class StorageController {
     @CurrentUser('id') userId: string,
     @Query('filename') filename: string,
   ) {
-    const extension = filename.split('.').pop();
+    if (!filename || typeof filename !== 'string' || !filename.trim()) {
+      throw new BadRequestException('filename query parameter is required');
+    }
+    const cleanName = filename.trim();
+    const dotIdx = cleanName.lastIndexOf('.');
+    const extension = dotIdx > 0 ? cleanName.slice(dotIdx + 1).replace(/[^a-zA-Z0-9]/g, '') || 'bin' : 'bin';
     const objectKey = `user-${userId}/${uuidv4()}.${extension}`;
     const url = await this.storageService.getPresignedUploadUrl(objectKey);
     
@@ -23,9 +28,16 @@ export class StorageController {
 
   @Get('download-url')
   async getDownloadUrl(
-    @CurrentUser('id') userId: string, // Could be used to verify access in real app
+    @CurrentUser('id') userId: string,
     @Query('fileKey') fileKey: string,
   ) {
+    if (!fileKey || typeof fileKey !== 'string' || fileKey.includes('..')) {
+      throw new BadRequestException('Invalid fileKey');
+    }
+    const expectedPrefix = `user-${userId}/`;
+    if (!fileKey.startsWith(expectedPrefix)) {
+      throw new ForbiddenException('Access denied to requested file');
+    }
     const url = await this.storageService.getPresignedDownloadUrl(fileKey);
     return { downloadUrl: url };
   }

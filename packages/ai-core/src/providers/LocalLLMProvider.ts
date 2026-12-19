@@ -45,7 +45,15 @@ export class LocalLLMProvider implements LLMProvider {
       }
 
       const data = await response.json();
-      return data.choices[0].message.content;
+      const content =
+        data?.choices?.[0]?.message?.content ??
+        data?.choices?.[0]?.text ??
+        data?.message?.content ??
+        data?.response;
+      if (typeof content !== 'string') {
+        throw new Error('Phản hồi từ Local LLM không hợp lệ (thiếu nội dung).');
+      }
+      return content;
     } catch (error: any) {
       console.error('LLM Fetch Error:', error);
       throw new Error(`Không thể kết nối tới Local LLM: ${error.message}`);

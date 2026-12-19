@@ -121,7 +121,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     data_mgmt: '数据管理', clear_data: '清除本地数据', export_data: '导出数据',
     about_title: '关于 OfficeX', about_desc: '现代离线优先生产力套件。',
     software_updates: '软件更新', check_updates: '检查更新',
-    checking: '检查中...', up_to_date: '✓ 您正在使用最新版本 (1.0.0)',
+    checking: '检查中...', up_to_date: '✓ 您正在使用最新版本',
     minutes: '分钟', copied: '✓ 已复制到剪贴板!',
     min: '分钟', error_fields: '请填写所有必填字段。',
     error_password_match: '两次输入的密码不一致！',
@@ -161,7 +161,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     data_mgmt: 'データ管理', clear_data: 'ローカルデータを削除', export_data: 'データをエクスポート',
     about_title: 'OfficeX について', about_desc: 'モダンなオフラインファーストの生産性スイート。',
     software_updates: 'ソフトウェア更新', check_updates: '更新を確認',
-    checking: '確認中...', up_to_date: '✓ 最新バージョンです (1.0.0)',
+    checking: '確認中...', up_to_date: '✓ 最新バージョンです',
     minutes: '分', copied: '✓ クリップボードにコピーしました!',
     min: '分', error_fields: 'すべての項目を入力してください。',
     error_password_match: 'パスワードが一致しません！',
@@ -201,7 +201,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     data_mgmt: '데이터 관리', clear_data: '로컬 데이터 삭제', export_data: '데이터 내보내기',
     about_title: 'OfficeX 정보', about_desc: '현대적인 오프라인 우선 생산성 제품군.',
     software_updates: '소프트웨어 업데이트', check_updates: '업데이트 확인',
-    checking: '확인 중...', up_to_date: '✓ 최신 버전입니다 (1.0.0)',
+    checking: '확인 중...', up_to_date: '✓ 최신 버전입니다',
     minutes: '분', copied: '✓ 클립보드에 복사됨!',
     min: '분', error_fields: '모든 항목을 입력해 주세요.',
     error_password_match: '비밀번호가 일치하지 않습니다!',
@@ -241,7 +241,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     data_mgmt: 'Gestion des données', clear_data: 'Effacer les données', export_data: 'Exporter',
     about_title: 'À propos d\'OfficeX', about_desc: 'Suite de productivité moderne hors ligne.',
     software_updates: 'Mises à jour', check_updates: 'Vérifier les mises à jour',
-    checking: 'Vérification...', up_to_date: '✓ Vous utilisez la dernière version (1.0.0)',
+    checking: 'Vérification...', up_to_date: '✓ Vous utilisez la dernière version',
     minutes: 'minutes', copied: '✓ Copié dans le presse-papier!',
     min: 'minute', error_fields: 'Veuillez remplir tous les champs.',
     error_password_match: 'Les mots de passe ne correspondent pas !',
@@ -281,7 +281,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     data_mgmt: 'Datenverwaltung', clear_data: 'Lokale Daten löschen', export_data: 'Daten exportieren',
     about_title: 'Über OfficeX', about_desc: 'Modernes offline-first Produktivitätspaket.',
     software_updates: 'Software-Updates', check_updates: 'Updates prüfen',
-    checking: 'Prüfe...', up_to_date: '✓ Sie verwenden die neueste Version (1.0.0)',
+    checking: 'Prüfe...', up_to_date: '✓ Sie verwenden die neueste Version',
     minutes: 'Minuten', copied: '✓ In Zwischenablage kopiert!',
     min: 'Minute', error_fields: 'Bitte alle Felder ausfüllen.',
     error_password_match: 'Passwörter stimmen nicht überein!',
@@ -321,7 +321,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     data_mgmt: 'Gestión de datos', clear_data: 'Borrar datos locales', export_data: 'Exportar datos',
     about_title: 'Acerca de OfficeX', about_desc: 'Suite de productividad moderna sin conexión.',
     software_updates: 'Actualizaciones', check_updates: 'Buscar actualizaciones',
-    checking: 'Comprobando...', up_to_date: '✓ Tienes la última versión (1.0.0)',
+    checking: 'Comprobando...', up_to_date: '✓ Tienes la última versión',
     minutes: 'minutos', copied: '✓ ¡Copiado al portapapeles!',
     min: 'minuto', error_fields: 'Por favor completa todos los campos.',
     error_password_match: '¡Las contraseñas no coinciden!',
@@ -363,10 +363,25 @@ const I18nProvider = ({ children }: { children: React.ReactNode }) => {
 };
 
 // ─── Hooks ───────────────────────────────────────────────────────────────────
+const readStoredSetting = <T,>(key: string, def: T): T => {
+  try {
+    const stored = localStorage.getItem(`officex.${key}`);
+    return stored !== null ? (JSON.parse(stored) as T) : def;
+  } catch {
+    return def;
+  }
+};
+
+const applyThemeClass = (theme: string) => {
+  const root = document.documentElement;
+  const dark = theme === 'dark' || (theme !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  if (dark) root.classList.add('dark');
+  else root.classList.remove('dark');
+};
+
 const useSetting = <T,>(key: string, def: T) => {
-  const stored = localStorage.getItem(`officex.${key}`);
-  const [val, setVal] = useState<T>(() => stored !== null ? JSON.parse(stored) : def);
-  const save = (v: T) => { setVal(v); localStorage.setItem(`officex.${key}`, JSON.stringify(v)); };
+  const [val, setVal] = useState<T>(() => readStoredSetting<T>(key, def));
+  const save = (v: T) => { setVal(v); try { localStorage.setItem(`officex.${key}`, JSON.stringify(v)); } catch {} };
   return [val, save] as const;
 };
 
@@ -567,10 +582,7 @@ const AppearancePanel = () => {
   const [fontSize, setFontSize] = useSetting<string>('fontSize', 'medium');
 
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') root.classList.add('dark');
-    else if (theme === 'light') root.classList.remove('dark');
-    else { window.matchMedia('(prefers-color-scheme: dark)').matches ? root.classList.add('dark') : root.classList.remove('dark'); }
+    applyThemeClass(theme);
   }, [theme]);
 
   const themes = [
@@ -873,6 +885,22 @@ const AccountPanel = () => {
       setEmail(saved.email);
       setPassword(saved.password);
       setRememberPassword(saved.remember);
+      if (!saved.password) {
+        try {
+          const raw = localStorage.getItem(SAVED_CREDENTIALS_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.enc) {
+              const dec: any = await invoke('auth:decryptSecret', { value: parsed.enc });
+              if (dec?.decrypted && typeof dec.value === 'string') {
+                setEmail(parsed.email || '');
+                setPassword(dec.value);
+                setRememberPassword(true);
+              }
+            }
+          }
+        } catch {}
+      }
       setConfirmPassword('');
       setName('');
       setError('');
@@ -1142,9 +1170,9 @@ const AccountPanel = () => {
                   >
                     <option value="trial_3d">Dùng thử 3 Ngày (Miễn phí)</option>
                     <option value="1m">Gói 1 Tháng (99.000đ)</option>
-                    <option value="3m">Gói 3 Tháng (279.000đ)</option>
-                    <option value="6m">Gói 6 Tháng (530.000đ)</option>
-                    <option value="1y">Gói VIP 1 Năm (890.000đ)</option>
+                    <option value="3m">Gói 3 Tháng (269.000đ)</option>
+                    <option value="6m">Gói 6 Tháng (499.000đ)</option>
+                    <option value="1y">Gói VIP 1 Năm (899.000đ)</option>
                   </select>
                 </div>
 
@@ -1294,8 +1322,35 @@ const PrivacyPanel = () => {
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
         <h3 className="font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center gap-2"><Shield size={16} />{t('data_mgmt')}</h3>
         <div className="flex gap-3 flex-wrap">
-          <Btn variant="outline" onClick={() => { localStorage.clear(); alert(t('clear_data') + ' ✓'); }}>{t('clear_data')}</Btn>
-          <Btn variant="outline" onClick={() => alert(t('export_data') + ': coming soon')}>{t('export_data')}</Btn>
+          <Btn variant="outline" onClick={() => {
+            if (!window.confirm(t('clear_data') + '?')) return;
+            try { localStorage.clear(); } catch {}
+            window.location.reload();
+          }}>{t('clear_data')}</Btn>
+          <Btn variant="outline" onClick={async () => {
+            const data: Record<string, unknown> = {};
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (!k || !k.startsWith('officex.')) continue;
+              if (/password|credential|secret|token/i.test(k)) continue;
+              const raw = localStorage.getItem(k);
+              try { data[k] = raw !== null ? JSON.parse(raw) : null; } catch { data[k] = raw; }
+            }
+            const json = JSON.stringify({ exportedAt: new Date().toISOString(), settings: data }, null, 2);
+            const fileName = `talos-office-settings-${new Date().toISOString().slice(0, 10)}.json`;
+            const res: any = await invoke('dialog:showSaveDialog', { title: t('export_data'), defaultPath: fileName, filters: [{ name: 'JSON', extensions: ['json'] }] });
+            if (res && !res.canceled && res.filePath) {
+              const ok = await invoke('fs:writeFile', { path: res.filePath, content: json });
+              alert(ok ? `${t('export_data')} ✓\n${res.filePath}` : `${t('export_data')} ✗`);
+            } else if (res === null) {
+              const blob = new Blob([json], { type: 'application/json' });
+              const a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = fileName;
+              a.click();
+              URL.revokeObjectURL(a.href);
+            }
+          }}>{t('export_data')}</Btn>
         </div>
       </div>
     </div>
@@ -1401,6 +1456,18 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
     });
     const unsubProgress = api?.onUpdateProgress?.((data: any) => {
       if (!data) return;
+      if (data.upToDate) {
+        // No update available: stop the spinner instead of freezing at 99%.
+        setUpdating(false);
+        setReadyToRestart(false);
+        setShowSpotlightModal(false);
+        setProgressPct(0);
+        setProgressText('');
+        setProgressStatus(typeof data.status === 'string' ? data.status : '');
+        setUpdateInfo((prev) => ({ ...prev, hasUpdate: false, error: undefined }));
+        setCheckedOnce(true);
+        return;
+      }
       if (data.error) {
         setUpdating(false);
         setUpdateInfo((prev) => ({ ...prev, error: String(data.error) }));
@@ -1795,6 +1862,10 @@ const AppInner = () => {
   const [appVersion, setAppVersion] = useState('1.0.0');
   const [hasUpdateBadge, setHasUpdateBadge] = useState(false);
 
+  // Apply the saved theme on startup (not only when the Appearance tab is opened).
+  useEffect(() => {
+    applyThemeClass(readStoredSetting<string>('theme', 'system'));
+  }, []);
   useEffect(() => {
     const api = (window as any).electronAPI;
     const syncVer = async () => {

@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.3",
-    "releasedAt":  "2026-12-18T14:53:47Z",
-    "sha256":  "9228e0f3e979a46dc9c6a6421d910e8a20f03bdfdeab3d4a6b69cacb979766ea",
-    "sizeBytes":  1435041,
+    "version":  "1.2.4",
+    "releasedAt":  "2026-12-19T19:19:38Z",
+    "sha256":  "687d2e1b3aacd9923fc51f99e78eb1cf75499108a1ba2f8c3555880c50c60aab",
+    "sizeBytes":  1440985,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.3: Khac phuc toan dien Recovery Center, IPC/OpenExternal, File Association Windows, Khoa tu nang goi khi bi chan, Dong cua so hoi luu (PowerPoint/Exit), Xuat PDF/SVG/vMerge \u0026 In Excel nhieu trang, Sua ROUND am/TODAY()+7/MATCH/Fill Handle 4 huong \u0026 noi toan bo nut/lenh bi thieu"
+    "notes":  "v1.2.4: Sua loi OTA Spotlight 99%, Settings Dark Mode/Export/Gia goi, Launcher Auth/Admin logout/Templates/Batch Install, Recovery reopen, Print cancel, Word GoTo \u0026 command aliases, Excel PivotTable/CF active range, LocalLLM safe parse, bao mat Electron \u0026 Backend, uninstall ShellNew."
 }

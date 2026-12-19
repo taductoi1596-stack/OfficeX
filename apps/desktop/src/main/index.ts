@@ -464,11 +464,15 @@ lifecycle.bootstrap(async () => {
 
           const appId = typeof payload === 'string' ? payload : (payload as any)?.appId;
           const documentPath = typeof payload === 'object' ? (payload as any)?.filePath : undefined;
+          const templateId = typeof payload === 'object' ? (payload as any)?.template : undefined;
           if (documentPath) {
             recordRecentDocument(documentPath, appId);
           }
           const baseUrl = resolveAppUrl(appId as string);
-          const finalUrl = documentPath ? `${baseUrl}?file=${encodeURIComponent(documentPath)}` : baseUrl;
+          const qp: string[] = [];
+          if (documentPath) qp.push(`file=${encodeURIComponent(documentPath)}`);
+          if (templateId && typeof templateId === 'string') qp.push(`template=${encodeURIComponent(templateId)}`);
+          const finalUrl = qp.length > 0 ? `${baseUrl}?${qp.join('&')}` : baseUrl;
           windowFactory.create({ 
             type: 'document', 
             url: finalUrl, 
@@ -981,8 +985,10 @@ lifecycle.bootstrap(async () => {
             console.log('[Electron Print] Sending print job to device:', printOptions.deviceName || 'default');
             win.webContents.print(printOptions, (success: boolean, failureReason: string) => {
               console.log('[Electron Print Result]', success, failureReason);
-              if (!success) {
-                console.log('[Electron Print Fallback] Retrying with non-silent print dialog...');
+              // Do not re-open the dialog when the user simply pressed Cancel.
+              const reason = String(failureReason || '');
+              if (!success && reason && !/cancel/i.test(reason)) {
+                console.log('[Electron Print Fallback] Retrying with default printer dialog...');
                 win.webContents.print({ silent: false, printBackground: true });
               }
             });
@@ -1008,11 +1014,16 @@ lifecycle.bootstrap(async () => {
         });
 
         let updaterReadyResolve: (() => void) | null = null;
+        let lastUpdateProgress: any = null;
+        let lastUpdaterWin: any = null;
         registerBoth('updater:ready', async () => {
           if (updaterReadyResolve) {
             const fn = updaterReadyResolve;
             updaterReadyResolve = null;
             fn();
+          } else if (lastUpdateProgress && lastUpdaterWin && !lastUpdaterWin.isDestroyed()) {
+            // Renderer mounted after the 1.5s fallback: replay the latest progress event.
+            try { lastUpdaterWin.webContents.send('update-progress', lastUpdateProgress); } catch {}
           }
           return true;
         });
@@ -1028,7 +1039,10 @@ lifecycle.bootstrap(async () => {
             }, 1500);
           });
           const win = windowFactory.create({ type: 'updater', url: resolveAppUrl('updater'), width: 520, height: 440, frame: false });
+          lastUpdaterWin = win;
+          lastUpdateProgress = null;
           const sendProgress = (progressData: any) => {
+            lastUpdateProgress = progressData;
             try {
               if (!win.isDestroyed()) win.webContents.send('update-progress', progressData);
               const { BrowserWindow } = require('electron');
@@ -1052,18 +1066,50 @@ lifecycle.bootstrap(async () => {
         // Recovery
         registerBoth('get-recovery-items', async () => recoveryManager.getRecoveryItems());
 
-        registerBoth('resolve-recovery', async (_action: 'recover' | 'discard') => {
+        registerBoth('resolve-recovery', async (payload: any) => {
+          const action: 'recover' | 'discard' = (typeof payload === 'string' ? payload : payload?.action) === 'recover' ? 'recover' : 'discard';
+          const items: any[] = action === 'recover' ? (recoveryManager.getRecoveryItems() || []) : [];
           recoveryManager.clearCrashState();
-          openLauncher();
-          return true;
+          const fsMod = require('fs');
+          const pickApp = (name: string, fp: string): string | null => {
+            const n = name.toLowerCase();
+            if (n.includes('word')) return 'word';
+            if (n.includes('excel')) return 'excel';
+            if (n.includes('power')) return 'powerpoint';
+            const ext = (fp.split('.').pop() || '').toLowerCase();
+            if (['docx', 'doc', 'oxdoc', 'txt', 'rtf'].includes(ext)) return 'word';
+            if (['xlsx', 'xls', 'csv'].includes(ext)) return 'excel';
+            if (['pptx', 'ppt'].includes(ext)) return 'powerpoint';
+            return null;
+          };
+          let reopened = 0;
+          for (const item of items) {
+            const fp = typeof item?.filePath === 'string' ? item.filePath : '';
+            if (!fp || !fsMod.existsSync(fp)) continue;
+            const appId = pickApp(String(item?.appName || ''), fp);
+            if (!appId) continue;
+            try { await openApp(appId, fp); reopened++; } catch (err) { console.error('[Recovery] reopen failed', fp, err); }
+          }
+          if (reopened === 0) openLauncher();
+          return { success: true, action, reopened };
         });
 
         registerBoth('simulate-crash', async () => {
           console.log('[IPC] Simulating crash — saving recovery state and exiting...');
-          recoveryManager.setCrashState([
-            { id: 'sim-1', appName: 'Word',  fileName: 'Draft_Report.docx',  timestamp: Date.now() - 60000  },
-            { id: 'sim-2', appName: 'Excel', fileName: 'Q4_Financials.xlsx', timestamp: Date.now() - 120000 },
-          ]);
+          const recent = readRecentDocuments().slice(0, 3);
+          const appLabel = (a: string) => (a === 'excel' ? 'Excel' : a === 'powerpoint' ? 'PowerPoint' : 'Word');
+          recoveryManager.setCrashState(recent.length > 0
+            ? recent.map((d: any, i: number) => ({
+                id: `sim-${i + 1}`,
+                appName: appLabel(String(d.app || 'word')),
+                fileName: d.title,
+                filePath: d.filePath,
+                timestamp: Number(d.openedAt) || Date.now() - (i + 1) * 60000,
+              }))
+            : [
+                { id: 'sim-1', appName: 'Word',  fileName: 'Draft_Report.docx',  timestamp: Date.now() - 60000  },
+                { id: 'sim-2', appName: 'Excel', fileName: 'Q4_Financials.xlsx', timestamp: Date.now() - 120000 },
+              ]);
           require('electron').app.exit(0); // bypass ShutdownManager (simulate crash)
           return true;
         });
@@ -1146,8 +1192,10 @@ lifecycle.bootstrap(async () => {
             console.log('[Electron Print] Sending print job to device:', printOptions.deviceName || 'default');
             win.webContents.print(printOptions, (success: boolean, failureReason: string) => {
               console.log('[Electron Print Result]', success, failureReason);
-              if (!success) {
-                console.log('[Electron Print Fallback] Retrying with non-silent print dialog...');
+              // Do not re-open the dialog when the user simply pressed Cancel.
+              const reason = String(failureReason || '');
+              if (!success && reason && !/cancel/i.test(reason)) {
+                console.log('[Electron Print Fallback] Retrying with default printer dialog...');
                 win.webContents.print({ silent: false, printBackground: true });
               }
             });
@@ -1298,7 +1346,8 @@ lifecycle.bootstrap(async () => {
             webPreferences: {
               nodeIntegration: false,
               contextIsolation: true,
-              javascript: true,
+              sandbox: true,
+              javascript: false,
             },
           });
           try {

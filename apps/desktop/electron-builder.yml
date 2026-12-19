@@ -39,6 +39,9 @@ extraResources:
     to: "icons"
   - from: "../../resources/icons"
     to: "resources/icons"
+  # Templates (cho Windows Right-Click -> New)
+  - from: "../../resources/templates"
+    to: "resources/templates"
   # Launcher app built files
   - from: "../launcher/dist/renderer"
     to: "launcher/dist"

@@ -18,13 +18,14 @@ import '@officex/theme/dist/index.css';
 
 const getIPC = () => (window as any).ipc || (window as any).electronAPI;
 
-const launchApp = (appId: string, filePath?: string) => {
+const launchApp = (appId: string, filePath?: string, template?: string) => {
   const ipc = getIPC();
   if (ipc) {
+    const payload = (filePath || template) ? { appId, ...(filePath ? { filePath } : {}), ...(template ? { template } : {}) } : appId;
     if (typeof ipc.launchApp === 'function') {
-      ipc.launchApp(filePath ? { appId, filePath } : appId);
+      ipc.launchApp(payload);
     } else {
-      ipc.invoke('launch-app', filePath ? { appId, filePath } : appId);
+      ipc.invoke('launch-app', payload);
     }
   } else {
     console.warn(`Cannot launch ${appId}, IPC not available.`);
@@ -41,37 +42,6 @@ const openSettings = () => {
     }
   } else {
     console.warn('Cannot open settings, IPC not available.');
-  }
-};
-
-const openNativeFileDialog = async () => {
-  const ipc = getIPC();
-  if (!ipc) {
-    alert('IPC không khả dụng.');
-    return;
-  }
-  try {
-    const res = await ipc.invoke('dialog:showOpenDialog', {
-      title: 'Mở tệp tài liệu Talos Office',
-      properties: ['openFile'],
-      filters: [
-        { name: 'Tất cả tài liệu Talos Office', extensions: ['docx', 'xlsx', 'pptx', 'oxdoc', 'txt', 'json'] },
-        { name: 'Tài liệu Word (*.docx)', extensions: ['docx', 'doc'] },
-        { name: 'Bảng tính Excel (*.xlsx)', extensions: ['xlsx', 'xls', 'csv'] },
-        { name: 'Bài thuyết trình PowerPoint (*.pptx)', extensions: ['pptx', 'ppt'] },
-        { name: 'Tất cả tệp (*.*)', extensions: ['*'] }
-      ]
-    });
-    if (res && !res.canceled && res.filePaths && res.filePaths.length > 0) {
-      const filePath = res.filePaths[0];
-      const ext = filePath.split('.').pop()?.toLowerCase();
-      let app = 'word';
-      if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') app = 'excel';
-      else if (ext === 'pptx' || ext === 'ppt') app = 'powerpoint';
-      launchApp(app, filePath);
-    }
-  } catch (err) {
-    console.error('Lỗi khi mở File Dialog:', err);
   }
 };
 
@@ -686,15 +656,26 @@ export const App = () => {
           }
         }
       } catch {}
-      ipc.invoke('license:getStatus').then((res: any) => {
-        if (res && (!res.isLoggedIn || isExplicitRequire)) {
+      const openAuthForStatus = (res: any, explicitRequire: boolean) => {
+        if (!res) return;
+        if (!res.isLoggedIn) {
           setAuthTab('register');
           setShowAuthModal(true);
-        } else if (res && res.isExpired && !res.isAdmin) {
+        } else if (res.isPendingApproval) {
+          showToast('Tài khoản Chờ duyệt', 'Tài khoản đang chờ Quản trị viên phê duyệt.', 'info');
+        } else if (res.isExpired && !res.isAdmin) {
           setAuthTab('upgrade');
           setShowAuthModal(true);
+        } else if (explicitRequire) {
+          setAuthTab('login');
+          setShowAuthModal(true);
         }
+      };
+      ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, isExplicitRequire));
+      const unsubRequireAuth = (window as any).electronAPI?.onRequireAuth?.(() => {
+        ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, true));
       });
+      (window as any).__talosUnsubRequireAuth = unsubRequireAuth;
     }
     // Sync license periodically (every 60s) + reactive events instead of 1s heavy polling
     const liveTimer = setInterval(fetchLicense, 60000);
@@ -724,6 +705,10 @@ export const App = () => {
       if (typeof unsubLicenseChanged === 'function') unsubLicenseChanged();
       if (typeof unsubRecentChanged === 'function') unsubRecentChanged();
       if (typeof unsubUpdateAvail === 'function') unsubUpdateAvail();
+      if (typeof (window as any).__talosUnsubRequireAuth === 'function') {
+        (window as any).__talosUnsubRequireAuth();
+        delete (window as any).__talosUnsubRequireAuth;
+      }
     };
   }, []);
 
@@ -732,7 +717,7 @@ export const App = () => {
     setTimeout(() => setToast(null), 6000);
   };
 
-  const handleLaunchApp = (appId: string, filePath?: string) => {
+  const handleLaunchApp = (appId: string, filePath?: string, template?: string) => {
     if (!licenseStatus?.isLoggedIn) {
       showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập tài khoản để sử dụng ứng dụng!', 'error');
       setAuthTab('register');
@@ -749,10 +734,41 @@ export const App = () => {
       setShowAuthModal(true);
       return;
     }
-    launchApp(appId, filePath);
+    launchApp(appId, filePath, template);
   };
 
-  const handleInstallApp = async (appId: string, e?: React.MouseEvent): Promise<boolean> => {
+  const openNativeFileDialog = async () => {
+    const ipc = getIPC();
+    if (!ipc) {
+      alert('IPC không khả dụng.');
+      return;
+    }
+    try {
+      const res = await ipc.invoke('dialog:showOpenDialog', {
+        title: 'Mở tệp tài liệu Talos Office',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Tất cả tài liệu Talos Office', extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'pptx', 'ppt', 'oxdoc', 'txt', 'json'] },
+          { name: 'Tài liệu Word (*.docx, *.doc)', extensions: ['docx', 'doc'] },
+          { name: 'Bảng tính Excel (*.xlsx, *.xls)', extensions: ['xlsx', 'xls', 'csv'] },
+          { name: 'Bài thuyết trình PowerPoint (*.pptx, *.ppt)', extensions: ['pptx', 'ppt'] },
+          { name: 'Tất cả tệp (*.*)', extensions: ['*'] }
+        ]
+      });
+      if (res && !res.canceled && res.filePaths && res.filePaths.length > 0) {
+        const filePath = res.filePaths[0];
+        const ext = filePath.split('.').pop()?.toLowerCase();
+        let app = 'word';
+        if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') app = 'excel';
+        else if (ext === 'pptx' || ext === 'ppt') app = 'powerpoint';
+        handleLaunchApp(app, filePath);
+      }
+    } catch (err) {
+      console.error('Lỗi khi mở File Dialog:', err);
+    }
+  };
+
+  const handleInstallApp = async (appId: string, e?: React.MouseEvent, opts?: { batch?: boolean }): Promise<boolean> => {
     if (e) e.stopPropagation();
 
     const ipc = getIPC();
@@ -802,7 +818,7 @@ export const App = () => {
     }));
 
     let succeeded = false;
-    setLoadingApp(appId);
+    if (!opts?.batch) setLoadingApp(appId);
     try {
       const res = await ipc.invoke('app-manager:install', appId);
       if (res && res.success) {
@@ -814,7 +830,7 @@ export const App = () => {
     } catch (err: any) {
       showToast('Lỗi cài đặt', err?.message || String(err), 'error');
     } finally {
-      setLoadingApp(null);
+      if (!opts?.batch) setLoadingApp(null);
       await fetchStatus();
     }
     return succeeded;
@@ -879,7 +895,17 @@ export const App = () => {
   };
 
   const handleInstallAll = async () => {
-    if (licenseStatus && licenseStatus.isExpired && licenseStatus.isLoggedIn && !licenseStatus.isAdmin) {
+    if (!licenseStatus?.isLoggedIn) {
+      showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập hoặc đăng ký trước khi cài đặt ứng dụng!', 'error');
+      setAuthTab('register');
+      setShowAuthModal(true);
+      return;
+    }
+    if (licenseStatus?.isPendingApproval) {
+      showToast('Tài khoản Chờ duyệt', 'Tài khoản của bạn đang chờ Quản trị viên duyệt.', 'error');
+      return;
+    }
+    if (licenseStatus.isExpired && !licenseStatus.isAdmin) {
       showToast('Bản quyền đã hết hạn', 'Vui lòng gia hạn gói dịch vụ để cài đặt các ứng dụng.', 'error');
       setAuthTab('upgrade');
       setShowAuthModal(true);
@@ -887,10 +913,13 @@ export const App = () => {
     }
     setLoadingApp('all');
     let okCount = 0;
-    for (const app of APPS_LIST) {
-      if (await handleInstallApp(app.id)) okCount++;
+    try {
+      for (const app of APPS_LIST) {
+        if (await handleInstallApp(app.id, undefined, { batch: true })) okCount++;
+      }
+    } finally {
+      setLoadingApp(null);
     }
-    setLoadingApp(null);
     if (okCount === APPS_LIST.length) {
       showToast('Hoàn tất cài đặt toàn bộ Suite!', 'Tất cả ứng dụng đã được đăng ký vào Windows Control Panel & Desktop', 'success');
     } else if (okCount > 0) {
@@ -1058,6 +1087,20 @@ export const App = () => {
     const ipc = getIPC();
     if (ipc) {
       await ipc.invoke('license:logout');
+      setActiveTab('home');
+      setAdminUsers([]);
+      aiConfigInitializedRef.current = false;
+      aiConfigDirtyRef.current = false;
+      setAiConfig({
+        publicOllamaUrl: '',
+        fallbackOllamaUrl: 'http://127.0.0.1:11434',
+        accessToken: '',
+        models: { word: 'Qwen3:8b', excel: 'Qwen3:8b', ai: 'Gemma4:12b', powerpoint: 'qwen3.5:9b' },
+        temperatures: { word: 0.2, excel: 0.3, ai: 0.7, powerpoint: 0.5 },
+        availableModels: ['Qwen3:8b', 'qwen3.5:9b', 'Gemma4:12b'],
+      });
+      setAiTestResult(null);
+      setAiChatTestResult(null);
       showToast('Đã đăng xuất', 'Tài khoản đã được đăng xuất khỏi máy.', 'info');
       await fetchLicense();
     }
@@ -1834,7 +1877,7 @@ export const App = () => {
                 return (
                   <div
                     key={template.id}
-                    onClick={() => handleLaunchApp(template.app)}
+                    onClick={() => handleLaunchApp(template.app, undefined, template.id.endsWith('_blank') ? undefined : template.id)}
                     className="p-5 rounded-2xl bg-slate-800/50 hover:bg-slate-800 border border-slate-700/60 hover:border-slate-500 transition-all cursor-pointer group flex flex-col justify-between h-52 shadow-lg"
                   >
                     <div>
@@ -1899,7 +1942,7 @@ export const App = () => {
         )}
 
         {/* ── TAB 5: ADMIN MANAGEMENT & APPROVALS ────────────────────────── */}
-        {activeTab === 'admin' && (
+        {activeTab === 'admin' && licenseStatus?.isAdmin && (
           <div className="p-8 max-w-6xl w-full mx-auto space-y-6">
             <div className="flex items-center justify-between flex-wrap gap-4">
               <div>
@@ -2725,7 +2768,7 @@ export const App = () => {
                   </label>
 
                   <p className="text-[11px] text-slate-400 text-center">
-                    Chưa có tài khoản? Nhập email để tự động kích hoạt <strong>3 ngày dùng thử miễn phí</strong>!
+                    Chưa có tài khoản? Chuyển sang tab <strong>Đăng ký</strong> để yêu cầu tài khoản dùng thử 3 ngày.
                   </p>
 
                   <button
@@ -2753,7 +2796,7 @@ export const App = () => {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    {SUBSCRIPTION_PLANS.map((plan) => (
+                    {SUBSCRIPTION_PLANS.filter((p) => p.id !== 'trial_3d').map((plan) => (
                       <div
                         key={plan.id}
                         className={`p-4 rounded-2xl border transition-all flex flex-col justify-between space-y-3 ${

@@ -22,8 +22,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       where: { id: payload.sub },
     });
 
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException('User no longer active or exists');
+    if (!user || !user.isActive || (user.licenseStatus && user.licenseStatus !== 'APPROVED')) {
+      throw new UnauthorizedException('User inactive or awaiting approval');
     }
 
     return {

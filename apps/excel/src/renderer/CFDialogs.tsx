@@ -7,9 +7,10 @@ interface CFDialogProps {
   onClose: () => void;
   onApply: (rule: CFRule) => void;
   mode: 'highlight' | 'topBottom' | 'newRule' | 'manageRules';
+  defaultAppliesTo?: string;
 }
 
-export function CFDialog({ isOpen, onClose, onApply, mode }: CFDialogProps) {
+export function CFDialog({ isOpen, onClose, onApply, mode, defaultAppliesTo = 'A1:Z100' }: CFDialogProps) {
   const [operator, setOperator] = useState<CFOperator>('greaterThan');
   const [val1, setVal1] = useState('');
   const [val2, setVal2] = useState('');
@@ -34,7 +35,7 @@ export function CFDialog({ isOpen, onClose, onApply, mode }: CFDialogProps) {
       type: 'cellIs',
       priority: 1,
       stopIfTrue: false,
-      appliesTo: 'A1:Z100', // TODO: get active range
+      appliesTo: defaultAppliesTo || 'A1:Z100',
       operator: operator,
       formulas: [val1, val2],
       style

@@ -47,6 +47,7 @@ reg({ id: 'WORD.SELECTION.SELECT_ALL', label: 'Select All', shortcut: 'Ctrl+A', 
 reg({ id: 'WORD.SELECTION.SELECT_WORD', label: 'Select Word', group: 'Editing', handler: () => {} });
 reg({ id: 'WORD.SELECTION.SELECT_PARAGRAPH', label: 'Select Paragraph', group: 'Editing', handler: () => {} });
 reg({ id: 'WORD.SELECTION.CLEAR', label: 'Clear Selection', shortcut: 'Esc', group: 'Editing', handler: () => {} });
+reg({ id: 'HOME.LOADED', label: 'Home Loaded', group: 'Editing', handler: () => {} });
 reg({ id: 'WORD.GOTO.OPEN', label: 'Go To', shortcut: 'Ctrl+G', group: 'Editing', handler: () => {} });
 reg({ id: 'WORD.AI.REWRITE', label: 'AI Rewrite', shortcut: 'Ctrl+Alt+R', group: 'AI', handler: () => {} });
 reg({ id: 'WORD.AI.SUMMARIZE', label: 'AI Summarize', shortcut: 'Ctrl+Alt+S', group: 'AI', handler: () => {} });
@@ -348,7 +349,7 @@ reg({ id: 'WORD.HOME.STYLE.HEADING3', label: 'Heading 3', group: 'Styles', handl
 reg({ id: 'WORD.HOME.STYLE.TITLE',    label: 'Title',     group: 'Styles', handler: a => a.getLegacy()!.applyStyle('Title') });
 reg({ id: 'WORD.HOME.STYLE.SUBTITLE', label: 'Subtitle',  group: 'Styles', handler: a => a.getLegacy()!.applyStyle('Subtitle') });
 reg({ id: 'WORD.HOME.STYLE.QUOTE',    label: 'Quote',     group: 'Styles', handler: a => a.getLegacy()!.applyStyle('Quote') });
-reg({ id: 'WORD.HOME.STYLE.MANAGE',   label: 'More Styles', group: 'Styles', handler: a => {} /* TODO: style panel */ });
+reg({ id: 'WORD.HOME.STYLE.MANAGE',   label: 'More Styles', group: 'Styles', handler: () => { document.dispatchEvent(new CustomEvent('officex:open-style-manager')); } });
 
 // ═══════════════════════════════════════════════════
 // EDITING GROUP
@@ -366,7 +367,7 @@ reg({ id: 'WORD.HOME.REDO',        label: 'Redo',       shortcut: 'Ctrl+Y',     
 reg({ id: 'WORD.EDIT.FIND',           label: 'Find',              shortcut: 'Ctrl+F', group: 'Editing', handler: a => a.getLegacy()!.showFind() });
 reg({ id: 'WORD.EDIT.ADVANCED_FIND',  label: 'Advanced Find',     group: 'Editing',   handler: () => {} });
 reg({ id: 'WORD.EDIT.REPLACE',        label: 'Replace',           shortcut: 'Ctrl+H', group: 'Editing', handler: a => a.getLegacy()!.showReplace() });
-reg({ id: 'WORD.EDIT.GOTO',           label: 'Go To',             shortcut: 'Ctrl+G', group: 'Editing', handler: () => {} });
+reg({ id: 'WORD.EDIT.GOTO',           label: 'Go To',             shortcut: 'Ctrl+G', group: 'Editing', handler: () => { document.dispatchEvent(new CustomEvent('officex:open-goto')); } });
 reg({ id: 'WORD.EDIT.SELECT',         label: 'Select',            group: 'Editing',   handler: () => {} });
 reg({ id: 'WORD.EDIT.SELECT_ALL',     label: 'Select All',        shortcut: 'Ctrl+A', group: 'Editing', handler: a => a.getLegacy()!.selectAll() });
 reg({ id: 'WORD.EDIT.SELECT_OBJECT',  label: 'Select Objects',    group: 'Editing',   handler: () => {} });
@@ -376,7 +377,7 @@ reg({ id: 'WORD.EDIT.SELECTION_PANE', label: 'Selection Pane',    group: 'Editin
 // VOICE GROUP
 // ═══════════════════════════════════════════════════
 
-reg({ id: 'WORD.VOICE.DICTATE',     label: 'Dictate',       shortcut: 'Ctrl+Shift+D', group: 'Voice', handler: () => {} });
+reg({ id: 'WORD.VOICE.DICTATE',     label: 'Dictate',       shortcut: 'Ctrl+Shift+D', group: 'Voice', handler: () => { document.dispatchEvent(new CustomEvent('officex:toggle-dictate')); } });
 reg({ id: 'WORD.VOICE.TRANSCRIBE',  label: 'Transcribe',    group: 'Voice',           handler: () => {} });
 reg({ id: 'WORD.VOICE.READ_ALOUD',  label: 'Read Aloud',    group: 'Voice',           handler: () => {} });
 reg({ id: 'WORD.VOICE.SETTINGS',    label: 'Voice Settings',group: 'Voice',           handler: () => {} });
@@ -385,10 +386,10 @@ reg({ id: 'WORD.VOICE.SETTINGS',    label: 'Voice Settings',group: 'Voice',     
 // AI GROUP
 // ═══════════════════════════════════════════════════
 
-reg({ id: 'WORD.HOME.AI.REWRITE',   label: 'Rewrite',   group: 'AI', handler: a => {} /* TODO */ });
-reg({ id: 'WORD.HOME.AI.SUMMARIZE', label: 'Summarize', group: 'AI', handler: a => {} /* TODO */ });
-reg({ id: 'WORD.HOME.AI.TRANSLATE', label: 'Translate', group: 'AI', handler: a => {} /* TODO */ });
-reg({ id: 'WORD.HOME.DICTATE',      label: 'Dictate',   group: 'Voice', handler: a => {} /* TODO */ });
+reg({ id: 'WORD.HOME.AI.REWRITE',   label: 'Rewrite',   group: 'AI', handler: () => { document.dispatchEvent(new CustomEvent('officex:ai-action', { detail: { action: 'rewrite' } })); } });
+reg({ id: 'WORD.HOME.AI.SUMMARIZE', label: 'Summarize', group: 'AI', handler: () => { document.dispatchEvent(new CustomEvent('officex:ai-action', { detail: { action: 'summarize' } })); } });
+reg({ id: 'WORD.HOME.AI.TRANSLATE', label: 'Translate', group: 'AI', handler: () => { document.dispatchEvent(new CustomEvent('officex:ai-action', { detail: { action: 'translate' } })); } });
+reg({ id: 'WORD.HOME.DICTATE',      label: 'Dictate',   group: 'Voice', handler: () => { document.dispatchEvent(new CustomEvent('officex:toggle-dictate')); } });
 
 // Canonical AI IDs (per ribbon_home.md spec)
 reg({ id: 'WORD.AI.EXPLAIN',   label: 'Explain',          group: 'AI', handler: () => {} });
