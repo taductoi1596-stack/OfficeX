@@ -33,6 +33,7 @@ import { FileCommandRegistry } from './file/fileCommands';
 import { FileRibbon } from './file/FileRibbon';
 import { FileStorageEngine } from './file/FileStorageEngine';
 import { FolderSaveDialog } from './file/FolderSaveDialog';
+import { buildWordTemplateDocJson } from './templates';
 import { SmartArtDesignRibbon } from './ribbons/SmartArtDesignRibbon';
 import { SmartArtFormatRibbon } from './ribbons/SmartArtFormatRibbon';
 import { InsertPageCommandRegistry } from './insert/insertPageCommands';
@@ -381,63 +382,12 @@ function WordEditor() {
         FileEngine.openFromPath(initialFile);
       }, 350);
     } else if (initialTemplate) {
-      const makePara = (text: string, opts?: { bold?: boolean; italic?: boolean; size?: number; color?: string; style?: string }) => {
-        const id = `tpl_p_${Math.random().toString(36).slice(2, 9)}`;
-        return {
-          id,
-          runs: [{ id: `tpl_r_${Math.random().toString(36).slice(2, 9)}`, text, fmt: { ...(opts?.bold ? { bold: true } : {}), ...(opts?.italic ? { italic: true } : {}), ...(opts?.size ? { fontSize: opts.size } : {}), ...(opts?.color ? { color: opts.color } : {}) } }],
-          fmt: opts?.style ? { style: opts.style } : {},
-        };
-      };
-      const WORD_TEMPLATES: Record<string, Array<{ text: string; opts?: { bold?: boolean; italic?: boolean; size?: number; color?: string; style?: string } }>> = {
-        w_report: [
-          { text: 'BÁO CÁO DỰ ÁN', opts: { bold: true, size: 22, color: '#1e3a8a', style: 'Heading1' } },
-          { text: `Ngày lập: ${new Date().toLocaleDateString('vi-VN')}`, opts: { italic: true, color: '#64748b' } },
-          { text: '1. Tóm tắt tổng quan', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: 'Mô tả ngắn gọn mục tiêu, phạm vi và kết quả nổi bật của dự án.' },
-          { text: '2. Tiến độ thực hiện', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: '• Khảo sát yêu cầu — Nhóm BA — Hoàn thành' },
-          { text: '• Thiết kế & Triển khai — Nhóm Dev — Đang thực hiện' },
-          { text: '• Kiểm thử — Nhóm QA — Kế hoạch' },
-          { text: '3. Đề xuất & Bước tiếp theo', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: '• Đề xuất 1' },
-          { text: '• Đề xuất 2' },
-        ],
-        w_resume: [
-          { text: 'HỌ VÀ TÊN', opts: { bold: true, size: 22, color: '#0f172a', style: 'Heading1' } },
-          { text: 'Email: email@example.com  |  Điện thoại: 09xx xxx xxx  |  TP. Hồ Chí Minh', opts: { color: '#475569' } },
-          { text: 'Mục tiêu nghề nghiệp', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: 'Trình bày ngắn gọn định hướng phát triển và giá trị mang lại cho doanh nghiệp.' },
-          { text: 'Kinh nghiệm làm việc', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: 'Chức danh — Tên công ty (2024 – Hiện tại)', opts: { bold: true } },
-          { text: '• Mô tả thành tích nổi bật có số liệu cụ thể.' },
-          { text: '• Phối hợp triển khai các dự án trọng điểm.' },
-          { text: 'Học vấn', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: 'Chuyên ngành — Trường Đại học (2020 – 2024)' },
-          { text: 'Kỹ năng', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: '• Kỹ năng chuyên môn' },
-          { text: '• Ngoại ngữ & Tin học văn phòng' },
-        ],
-        w_proposal: [
-          { text: 'ĐỀ XUẤT KINH DOANH', opts: { bold: true, size: 22, color: '#1e3a8a', style: 'Heading1' } },
-          { text: 'Kính gửi: [Tên đối tác / Khách hàng]', opts: { italic: true, color: '#475569' } },
-          { text: '1. Bối cảnh & Vấn đề', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: 'Nêu rõ nhu cầu và thách thức mà khách hàng đang gặp phải.' },
-          { text: '2. Giải pháp đề xuất', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: 'Trình bày phương án, lợi ích chính và điểm khác biệt của giải pháp.' },
-          { text: '3. Dự toán ngân sách', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: '• Gói triển khai — Số lượng: 1 — Đơn giá: —' },
-          { text: '• Đào tạo & hỗ trợ — Số lượng: 1 — Đơn giá: —' },
-          { text: '4. Lộ trình triển khai', opts: { bold: true, size: 15, style: 'Heading2' } },
-          { text: 'Giai đoạn 1 → Giai đoạn 2 → Nghiệm thu & bàn giao.' },
-        ],
-      };
-      const lines = WORD_TEMPLATES[initialTemplate];
-      if (lines) {
+      const docJson = buildWordTemplateDocJson(initialTemplate);
+      if (docJson) {
         setTimeout(() => {
           const api = EditorAPI.getLegacy() as any;
           if (api && typeof api.setContent === 'function') {
-            api.setContent(JSON.stringify({ paras: lines.map((l) => makePara(l.text, l.opts)) }));
+            api.setContent(docJson);
           }
           document.getElementById('canvas-editor')?.focus();
         }, 400);

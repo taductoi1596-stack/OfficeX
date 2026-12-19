@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.10",
-    "releasedAt":  "2026-12-19T21:01:08Z",
-    "sha256":  "f7d5e35a283788fa1051e8c3ccd86916a5ccd07a07f4062994788675d53a2452",
-    "sizeBytes":  1448332,
+    "version":  "1.2.11",
+    "releasedAt":  "2026-12-19T21:19:54Z",
+    "sha256":  "82ac7fda855cbcc229b07b503f9ed369827b67063e8497ea071b9949790bccae",
+    "sizeBytes":  1458408,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.10: An tab Dang nhap/Dang ky khi da dang nhap Google/Email, luon hien thang giao dien Mua Ban Quyen \u0026 Bang Gia VietQR VPBank (co nut Doi tai khoan o goc phai)."
+    "notes":  "v1.2.11: Thu vien 36 mau tai lieu Viet hoa (12 Word, 12 Excel, 12 PowerPoint) co tim kiem, loc chu de, mini preview, popup xem nhanh va phan trang (8/12/16 mau moi trang)."
 }

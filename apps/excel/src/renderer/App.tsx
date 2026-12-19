@@ -28,6 +28,7 @@ import { PivotTableDialog } from './PivotTableDialog';
 import { AutoFilterMenu } from './AutoFilterMenu';
 import { FormulaTooltip } from './FormulaTooltip';
 import { ValuePreviewTooltip } from './ValuePreviewTooltip';
+import { EXCEL_TEMPLATES } from './templates';
 import { ArrowUp, ArrowDown, ArrowRight, Circle, X, ChevronDown } from 'lucide-react';
 import '@officex/theme/dist/index.css';
 
@@ -708,41 +709,6 @@ const ExcelApp = () => {
     if (params.get('file')) return;
     const tpl = params.get('template');
     if (!tpl) return;
-    const EXCEL_TEMPLATES: Record<string, { sheetName: string; rows: (string | number)[][] }> = {
-      e_finance: {
-        sheetName: 'BaoCaoTaiChinh',
-        rows: [
-          ['Hạng mục', 'Tháng 1', 'Tháng 2', 'Tháng 3', 'Tổng cộng'],
-          ['Doanh thu bán hàng', 120000000, 145000000, 160000000, '=SUM(B2:D2)'],
-          ['Doanh thu dịch vụ', 35000000, 40000000, 50000000, '=SUM(B3:D3)'],
-          ['Giá vốn hàng bán', 60000000, 72000000, 78000000, '=SUM(B4:D4)'],
-          ['Chi phí vận hành', 28000000, 30000000, 32000000, '=SUM(B5:D5)'],
-          ['Lợi nhuận ròng', '=B2+B3-B4-B5', '=C2+C3-C4-C5', '=D2+D3-D4-D5', '=SUM(B6:D6)'],
-        ],
-      },
-      e_budget: {
-        sheetName: 'NganSach',
-        rows: [
-          ['Khoản mục', 'Ngân sách dự kiến', 'Chi thực tế', 'Chênh lệch'],
-          ['Nhân sự', 50000000, 48000000, '=B2-C2'],
-          ['Marketing', 20000000, 22500000, '=B3-C3'],
-          ['Văn phòng & Hạ tầng', 15000000, 14200000, '=B4-C4'],
-          ['Dự phòng', 10000000, 3000000, '=B5-C5'],
-          ['Tổng cộng', '=SUM(B2:B5)', '=SUM(C2:C5)', '=SUM(D2:D5)'],
-        ],
-      },
-      e_inventory: {
-        sheetName: 'KhoHang',
-        rows: [
-          ['Mã SP', 'Tên sản phẩm', 'Nhóm', 'Số lượng', 'Đơn giá', 'Giá trị tồn'],
-          ['SP001', 'Bàn làm việc gỗ', 'Nội thất', 24, 1500000, '=D2*E2'],
-          ['SP002', 'Ghế xoay văn phòng', 'Nội thất', 35, 1200000, '=D3*E3'],
-          ['SP003', 'Màn hình 27 inch', 'Thiết bị', 12, 4800000, '=D4*E4'],
-          ['SP004', 'Bàn phím cơ', 'Phụ kiện', 40, 850000, '=D5*E5'],
-          ['Tổng', '', '', '=SUM(D2:D5)', '', '=SUM(F2:F5)'],
-        ],
-      },
-    };
     const data = EXCEL_TEMPLATES[tpl];
     if (!data) return;
     templateAppliedRef.current = true;

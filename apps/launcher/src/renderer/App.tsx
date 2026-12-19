@@ -12,7 +12,7 @@ import {
   User, Lock, Mail, Key, LogOut, Crown, Timer, AlertTriangle,
   Calendar, Zap, CreditCard, ShieldAlert, Check, X,
   UserCheck, UserX, UserMinus, Users, PlusCircle, Ban,
-  Award, Printer, Copy, FileCheck, QrCode, Globe, Save, Cpu
+  Award, Printer, Copy, FileCheck, QrCode, Globe, Save, Cpu, ChevronLeft
 } from 'lucide-react';
 import '@officex/theme/dist/index.css';
 
@@ -47,36 +47,64 @@ const openSettings = () => {
 
 type NavTab = 'home' | 'apps' | 'new' | 'open';
 
-// ─── Templates Definition ─────────────────────────────────────────────────────
+// ─── Templates Definition (36 Templates — Paginated Gallery) ──────────────────
 interface TemplateItem {
   id: string;
   title: string;
   app: 'word' | 'excel' | 'powerpoint';
   category: string;
+  topic: string;
   desc: string;
   badge?: string;
+  sections: string[];
   color: string;
   icon: any;
 }
 
+const TEMPLATE_TOPICS = ['Tất cả', 'Cơ bản', 'Kinh doanh', 'Tài chính', 'Nhân sự', 'Marketing', 'Học tập', 'Pháp lý'] as const;
+
 const TEMPLATES: TemplateItem[] = [
-  // Word Templates
-  { id: 'w_blank', title: 'Tài liệu trống', app: 'word', category: 'word', desc: 'Bắt đầu với một trang tài liệu trắng', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
-  { id: 'w_report', title: 'Báo cáo dự án', app: 'word', category: 'word', desc: 'Mẫu báo cáo chuyên nghiệp với mục lục & bảng biểu', badge: 'Phổ biến', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
-  { id: 'w_resume', title: 'Sơ yếu lý lịch (CV)', app: 'word', category: 'word', desc: 'Thiết kế hiện đại, ấn tượng cho hồ sơ xin việc', badge: 'Mới', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
-  { id: 'w_proposal', title: 'Đề xuất kinh doanh', app: 'word', category: 'word', desc: 'Bản kế hoạch tài chính và chiến lược kinh doanh', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
-  
-  // Excel Templates
-  { id: 'e_blank', title: 'Sổ làm việc trống', app: 'excel', category: 'excel', desc: 'Bắt đầu với một bảng tính dữ liệu mới', color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
-  { id: 'e_finance', title: 'Báo cáo tài chính', app: 'excel', category: 'excel', desc: 'Bảng theo dõi thu chi, doanh thu và lợi nhuận', badge: 'Hot', color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
-  { id: 'e_budget', title: 'Quản lý ngân sách', app: 'excel', category: 'excel', desc: 'Biểu đồ phân bổ chi phí và hạn mức chi tiêu', color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
-  { id: 'e_inventory', title: 'Quản lý kho hàng', app: 'excel', category: 'excel', desc: 'Kiểm kê số lượng hàng hoá, giá vốn và tồn kho', color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
-  
-  // PowerPoint Templates
-  { id: 'p_blank', title: 'Bản trình bày trống', app: 'powerpoint', category: 'powerpoint', desc: 'Bắt đầu với một slide thuyết trình trắng', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
-  { id: 'p_pitch', title: 'Startup Pitch Deck', app: 'powerpoint', category: 'powerpoint', desc: 'Bộ slide gọi vốn nhà đầu tư chuẩn quốc tế', badge: 'AI Ready', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
-  { id: 'p_marketing', title: 'Chiến dịch Marketing', app: 'powerpoint', category: 'powerpoint', desc: 'Kế hoạch truyền thông, phân tích kênh & KPI', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
-  { id: 'p_portfolio', title: 'Portfolio cá nhân', app: 'powerpoint', category: 'powerpoint', desc: 'Trình chiếu dự án nổi bật và kỹ năng chuyên môn', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  // Word Templates (12)
+  { id: 'w_blank', title: 'Tài liệu trống', app: 'word', category: 'word', topic: 'Cơ bản', desc: 'Bắt đầu với một trang tài liệu trắng chuẩn khổ A4.', sections: ['Trang trắng A4', 'Lề chuẩn 2.54cm'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_report', title: 'Báo cáo dự án', app: 'word', category: 'word', topic: 'Kinh doanh', desc: 'Cấu trúc mục lục, tóm tắt điều hành, tiến độ & bảng đề xuất.', badge: 'Phổ biến', sections: ['Tóm tắt tổng quan', 'Tiến độ hạng mục', 'Rủi ro & đề xuất'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_resume', title: 'Sơ yếu lý lịch (CV)', app: 'word', category: 'word', topic: 'Nhân sự', desc: 'Bố cục hiện đại, rõ ràng giúp nổi bật kinh nghiệm & kỹ năng.', badge: 'Mới', sections: ['Thông tin liên hệ', 'Kinh nghiệm làm việc', 'Học vấn & Kỹ năng'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_proposal', title: 'Đề xuất kinh doanh', app: 'word', category: 'word', topic: 'Kinh doanh', desc: 'Trình bày giải pháp, dự toán ngân sách và lộ trình triển khai.', sections: ['Bối cảnh & vấn đề', 'Giải pháp đề xuất', 'Dự toán & lộ trình'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_contract', title: 'Hợp đồng dịch vụ', app: 'word', category: 'word', topic: 'Pháp lý', desc: 'Mẫu hợp đồng song phương với điều khoản thanh toán & bảo mật.', badge: 'Hot', sections: ['Thông tin Bên A / Bên B', 'Phạm vi & Giá trị', 'Điều khoản chung'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_minutes', title: 'Biên bản cuộc họp', app: 'word', category: 'word', topic: 'Kinh doanh', desc: 'Ghi nhận nội dung thảo luận, kết luận & danh sách đầu việc.', sections: ['Thời gian & thành phần', 'Nội dung chính', 'Action items & deadline'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_offer', title: 'Thư mời nhận việc', app: 'word', category: 'word', topic: 'Nhân sự', desc: 'Thư Offer chuyên nghiệp kèm mức lương, phúc lợi và ngày bắt đầu.', sections: ['Chức danh & phòng ban', 'Chế độ lương thưởng', 'Phúc lợi đi kèm'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_nda', title: 'Thỏa thuận bảo mật (NDA)', app: 'word', category: 'word', topic: 'Pháp lý', desc: 'Cam kết bảo mật thông tin kinh doanh và dữ liệu dự án.', sections: ['Định nghĩa thông tin mật', 'Nghĩa vụ bảo mật', 'Thời hạn & xử lý vi phạm'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_cover', title: 'Thư xin việc (Cover Letter)', app: 'word', category: 'word', topic: 'Nhân sự', desc: 'Mẫu thư ứng tuyển súc tích, gây ấn tượng với nhà tuyển dụng.', badge: 'Mới', sections: ['Lời chào & vị trí', 'Thành tích nổi bật', 'Lời kết & liên hệ'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_lesson', title: 'Giáo án / Bài giảng', app: 'word', category: 'word', topic: 'Học tập', desc: 'Khung bài dạy theo mục tiêu, hoạt động lớp & bài tập về nhà.', sections: ['Mục tiêu bài học', 'Tiến trình dạy học', 'Bài tập & đánh giá'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_thesis', title: 'Báo cáo khóa luận', app: 'word', category: 'word', topic: 'Học tập', desc: 'Đề cương chuẩn chương mục, tài liệu tham khảo & bảng biểu.', sections: ['Mở đầu & Đặt vấn đề', 'Cơ sở lý thuyết', 'Kết quả & tài liệu TK'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+  { id: 'w_press', title: 'Thông cáo báo chí', app: 'word', category: 'word', topic: 'Marketing', desc: 'Mẫu phát hành tin tức sự kiện, ra mắt sản phẩm chuẩn PR.', sections: ['Tiêu đề & Sapo', 'Chi tiết & trích dẫn', 'Liên hệ báo chí'], color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: IconWord },
+
+  // Excel Templates (12)
+  { id: 'e_blank', title: 'Sổ làm việc trống', app: 'excel', category: 'excel', topic: 'Cơ bản', desc: 'Bảng tính trắng sẵn sàng nhập dữ liệu và công thức.', sections: ['Trang tính trống Sheet1'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_finance', title: 'Báo cáo tài chính', app: 'excel', category: 'excel', topic: 'Tài chính', desc: 'Theo dõi doanh thu, giá vốn, chi phí vận hành & lợi nhuận ròng.', badge: 'Hot', sections: ['Doanh thu 3 tháng', 'Chi phí & giá vốn', 'Công thức SUM / lợi nhuận'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_budget', title: 'Quản lý ngân sách', app: 'excel', category: 'excel', topic: 'Tài chính', desc: 'So sánh dự kiến vs thực tế, tự động tính chênh lệch từng khoản.', badge: 'Phổ biến', sections: ['Ngân sách dự kiến', 'Chi thực tế', 'Chênh lệch tự động'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_inventory', title: 'Quản lý kho hàng', app: 'excel', category: 'excel', topic: 'Kinh doanh', desc: 'Kiểm kê tồn kho, đơn giá nhập và tự tính tổng giá trị kho.', sections: ['Mã SP & nhóm hàng', 'Số lượng & đơn giá', 'Tổng giá trị tồn'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_payroll', title: 'Bảng tính lương tháng', app: 'excel', category: 'excel', topic: 'Nhân sự', desc: 'Lương cơ bản, phụ cấp, ngày công, khấu trừ & thực lĩnh tự động.', badge: 'Mới', sections: ['Danh sách nhân viên', 'Ngày công & phụ cấp', 'Công thức thực lĩnh'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_attendance', title: 'Bảng chấm công', app: 'excel', category: 'excel', topic: 'Nhân sự', desc: 'Theo dõi ngày đi làm, nghỉ phép, không phép và tăng ca.', sections: ['Số ngày công & phép', 'Giờ tăng ca', 'Tổng tính công tự động'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_invoice', title: 'Hóa đơn bán hàng', app: 'excel', category: 'excel', topic: 'Tài chính', desc: 'Mẫu báo giá & hóa đơn tự tính thành tiền, thuế VAT 10%.', badge: 'Phổ biến', sections: ['Bảng hàng hóa / dịch vụ', 'Tạm tính & VAT 10%', 'Tổng thanh toán'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_crm', title: 'Theo dõi khách hàng (CRM)', app: 'excel', category: 'excel', topic: 'Kinh doanh', desc: 'Quản lý phễu bán hàng, nguồn lead, giá trị đơn & trạng thái.', sections: ['Nguồn Lead & phụ trách', 'Trạng thái chăm sóc', 'Tổng giá trị phễu'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_kpi', title: 'Theo dõi KPI & Ads', app: 'excel', category: 'excel', topic: 'Marketing', desc: 'Đo lường ngân sách, hiển thị, click, chuyển đổi & ROAS theo kênh.', badge: 'Hot', sections: ['Google / FB / TikTok Ads', 'Chuyển đổi & doanh thu', 'ROAS tự động'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_gantt', title: 'Tiến độ dự án (Gantt)', app: 'excel', category: 'excel', topic: 'Kinh doanh', desc: 'Quản lý mốc thời gian, người phụ trách và % hoàn thành.', sections: ['Đầu việc & phụ trách', 'Ngày bắt đầu / kết thúc', 'Trung bình % tiến độ'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_expense', title: 'Chi tiêu cá nhân', app: 'excel', category: 'excel', topic: 'Tài chính', desc: 'Sổ thu chi theo danh mục ăn uống, nhà ở, đi lại & tiết kiệm.', sections: ['Dự kiến tháng', 'Thực chi từng mục', 'Số tiền còn lại'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+  { id: 'e_gradebook', title: 'Bảng điểm lớp học', app: 'excel', category: 'excel', topic: 'Học tập', desc: 'Tổng hợp điểm kiểm tra, giữa kỳ, cuối kỳ và tự tính trung bình.', sections: ['Cột điểm hệ số 20/30/50%', 'Điểm trung bình tự động', 'Trung bình lớp'], color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: IconExcel },
+
+  // PowerPoint Templates (12)
+  { id: 'p_blank', title: 'Bản trình bày trống', app: 'powerpoint', category: 'powerpoint', topic: 'Cơ bản', desc: 'Bắt đầu với slide tiêu đề trắng tỷ lệ 16:9.', sections: ['1 slide tiêu đề trắng'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_pitch', title: 'Startup Pitch Deck', app: 'powerpoint', category: 'powerpoint', topic: 'Kinh doanh', desc: 'Bộ slide gọi vốn nhà đầu tư: Vấn đề, Giải pháp, Thị trường.', badge: 'AI Ready', sections: ['Vấn đề & Giải pháp', 'Thị trường & Mô hình', 'Kêu gọi vốn'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_marketing', title: 'Chiến dịch Marketing', app: 'powerpoint', category: 'powerpoint', topic: 'Marketing', desc: 'Trình bày chân dung khách hàng, kênh truyền thông & KPI.', badge: 'Phổ biến', sections: ['Mục tiêu & đối tượng', 'Kênh triển khai', 'KPI & ngân sách'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_portfolio', title: 'Portfolio cá nhân', app: 'powerpoint', category: 'powerpoint', topic: 'Nhân sự', desc: 'Giới thiệu bản thân, dự án nổi bật và thông tin liên hệ.', sections: ['Giới thiệu bản thân', 'Dự án tiêu biểu', 'Thông tin liên hệ'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_quarterly', title: 'Báo cáo quý / năm', app: 'powerpoint', category: 'powerpoint', topic: 'Tài chính', desc: 'Tổng kết doanh thu, thành tựu nổi bật và mục tiêu quý tới.', badge: 'Hot', sections: ['Tổng quan chỉ số', 'So sánh tăng trưởng', 'Kế hoạch quý tới'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_launch', title: 'Ra mắt sản phẩm mới', app: 'powerpoint', category: 'powerpoint', topic: 'Marketing', desc: 'Giới thiệu tính năng nổi bật, bảng giá và lịch mở bán.', badge: 'Mới', sections: ['Điểm nhấn sản phẩm', 'Bảng giá & gói', 'Lịch mở bán & ưu đãi'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_training', title: 'Slide đào tạo nội bộ', app: 'powerpoint', category: 'powerpoint', topic: 'Học tập', desc: 'Mẫu bài huấn luyện nhân sự mới, quy trình và câu hỏi Q&A.', sections: ['Mục tiêu khóa học', 'Quy trình từng bước', 'Tóm tắt & Q&A'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_company', title: 'Hồ sơ năng lực công ty', app: 'powerpoint', category: 'powerpoint', topic: 'Kinh doanh', desc: 'Company Profile chuyên nghiệp giới thiệu tầm nhìn & đối tác.', badge: 'Phổ biến', sections: ['Tầm nhìn & sứ mệnh', 'Sản phẩm & dịch vụ', 'Khách hàng tiêu biểu'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_project', title: 'Tổng kết dự án', app: 'powerpoint', category: 'powerpoint', topic: 'Kinh doanh', desc: 'Báo cáo kết quả đạt được, bài học kinh nghiệm & bàn giao.', sections: ['Phạm vi & kết quả', 'Bài học kinh nghiệm', 'Bàn giao & hỗ trợ'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_lecture', title: 'Thuyết trình môn học', app: 'powerpoint', category: 'powerpoint', topic: 'Học tập', desc: 'Bố cục rõ ràng cho bài thuyết trình nhóm / bảo vệ.', sections: ['Đặt vấn đề', 'Nội dung nghiên cứu', 'Kết luận & Q&A'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_sales', title: 'Đề xuất bán hàng (Sales)', app: 'powerpoint', category: 'powerpoint', topic: 'Kinh doanh', desc: 'Slide thuyết phục khách hàng B2B kèm case study & báo giá.', sections: ['Thách thức khách hàng', 'Case study thực tế', 'Báo giá & ưu đãi'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
+  { id: 'p_event', title: 'Kế hoạch sự kiện', app: 'powerpoint', category: 'powerpoint', topic: 'Marketing', desc: 'Timeline chương trình, ngân sách tài trợ và danh sách diễn giả.', sections: ['Tổng quan sự kiện', 'Timeline chương trình', 'Ngân sách & tài trợ'], color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: IconPowerpoint },
 ];
 
 interface RecentDocumentItem {
@@ -240,6 +268,11 @@ const SUBSCRIPTION_PLANS = [
 export const App = () => {
   const [activeTab, setActiveTab] = useState<'home' | 'apps' | 'new' | 'open' | 'admin'>('home');
   const [newFilter, setNewFilter] = useState<'all' | 'word' | 'excel' | 'powerpoint'>('all');
+  const [tplTopic, setTplTopic] = useState<string>('Tất cả');
+  const [tplSearch, setTplSearch] = useState<string>('');
+  const [tplPage, setTplPage] = useState<number>(1);
+  const [tplPageSize, setTplPageSize] = useState<number>(8);
+  const [previewTemplate, setPreviewTemplate] = useState<TemplateItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   
   // App installation state
@@ -1304,10 +1337,70 @@ export const App = () => {
   };
 
   const filteredTemplates = TEMPLATES.filter(t => {
-    const matchCat = newFilter === 'all' || t.category === newFilter;
-    const matchSearch = t.title.toLowerCase().includes(searchQuery.toLowerCase()) || t.desc.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchCat && matchSearch;
+    const matchApp = newFilter === 'all' || t.category === newFilter;
+    const matchTopic = tplTopic === 'Tất cả' || t.topic === tplTopic;
+    const q = (tplSearch || searchQuery).trim().toLowerCase();
+    const matchSearch = !q || t.title.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q) || t.topic.toLowerCase().includes(q);
+    return matchApp && matchTopic && matchSearch;
   });
+  const tplTotalPages = Math.max(1, Math.ceil(filteredTemplates.length / tplPageSize));
+  const safeTplPage = Math.min(tplPage, tplTotalPages);
+  const tplStartIdx = (safeTplPage - 1) * tplPageSize;
+  const pagedTemplates = filteredTemplates.slice(tplStartIdx, tplStartIdx + tplPageSize);
+
+  const renderTemplateMiniPreview = (tpl: TemplateItem) => {
+    const color = tpl.app === 'word' ? '#3b82f6' : tpl.app === 'excel' ? '#10b981' : '#f97316';
+    const soft = tpl.app === 'word' ? 'rgba(59,130,246,0.14)' : tpl.app === 'excel' ? 'rgba(16,185,129,0.14)' : 'rgba(249,115,22,0.14)';
+    const badgeLabel = tpl.app === 'word' ? 'W' : tpl.app === 'excel' ? 'X' : 'P';
+    return (
+      <div className="w-full h-24 rounded-xl p-2.5 flex items-center justify-center relative overflow-hidden" style={{ background: soft }}>
+        {tpl.app === 'word' && (
+          <div className="w-20 h-20 bg-white rounded-md shadow-sm border border-black/10 p-2 flex flex-col gap-1">
+            <div className="h-1.5 w-11 rounded-full" style={{ background: color }} />
+            <div className="h-1 w-14 rounded-full bg-slate-200" />
+            <div className="h-1 w-12 rounded-full bg-slate-200" />
+            <div className="h-4 w-full rounded bg-slate-100 border border-slate-200 mt-0.5" />
+            <div className="h-1 w-10 rounded-full bg-slate-200" />
+          </div>
+        )}
+        {tpl.app === 'excel' && (
+          <div className="w-28 h-16 bg-white rounded-md shadow-sm border border-black/10 overflow-hidden grid grid-cols-4 grid-rows-4 gap-px bg-slate-200">
+            <div style={{ background: color }} className="opacity-85" />
+            <div style={{ background: color }} className="opacity-85" />
+            <div style={{ background: color }} className="opacity-85" />
+            <div style={{ background: color }} className="opacity-85" />
+            <div className="bg-white" /><div className="bg-emerald-50" /><div className="bg-white" /><div className="bg-emerald-50" />
+            <div className="bg-white" /><div className="bg-white" /><div className="bg-emerald-50" /><div className="bg-white" />
+            <div className="bg-slate-50" /><div className="bg-slate-50" /><div className="bg-slate-50" /><div style={{ background: color }} className="opacity-35" />
+          </div>
+        )}
+        {tpl.app === 'powerpoint' && (
+          <div className="w-28 h-16 bg-white rounded-md shadow-sm border border-black/10 p-2 flex flex-col justify-between">
+            <div className="flex items-center gap-1.5">
+              <div className="w-6 h-6 rounded" style={{ background: color, opacity: 0.85 }} />
+              <div className="flex-1 space-y-1">
+                <div className="h-1.5 w-14 rounded-full" style={{ background: color, opacity: 0.7 }} />
+                <div className="h-1 w-10 rounded-full bg-slate-200" />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              <div className="h-2.5 rounded bg-orange-100" />
+              <div className="h-2.5 rounded bg-orange-100" />
+              <div className="h-2.5 rounded bg-orange-200" />
+            </div>
+          </div>
+        )}
+        {tpl.badge && (
+          <span className="absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/95 shadow-sm" style={{ color }}>
+            {tpl.badge}
+          </span>
+        )}
+        <span className="absolute bottom-2 left-2 text-[10px] font-bold px-1.5 py-0.5 rounded text-white" style={{ background: color }}>
+          {badgeLabel}
+        </span>
+      </div>
+    );
+  };
 
   const filteredRecent = recentDocs.filter(d =>
     d.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -2063,71 +2156,232 @@ export const App = () => {
           </div>
         )}
 
-        {/* ── TAB 3: NEW TEMPLATES ────────────────────────────────────────── */}
+        {/* ── TAB 3: NEW TEMPLATES (36 Mẫu + Lọc + Phân Trang) ────────────── */}
         {activeTab === 'new' && (
-          <div className="p-8 max-w-6xl w-full mx-auto space-y-8">
-            <div>
-              <h2 className="text-2xl font-bold text-white">Tạo tài liệu mới</h2>
-              <p className="text-slate-400 text-sm mt-1">Chọn từ các mẫu tài liệu được thiết kế sẵn hoặc bắt đầu với trang trắng.</p>
+          <div className="p-8 max-w-6xl w-full mx-auto space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-bold text-white">Tạo tài liệu mới</h2>
+                <p className="text-slate-400 text-sm mt-1">
+                  Chọn từ {TEMPLATES.length} mẫu tài liệu Việt hóa được thiết kế sẵn hoặc bắt đầu với trang trắng.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={tplSearch}
+                  onChange={(e) => { setTplSearch(e.target.value); setTplPage(1); }}
+                  placeholder="Tìm mẫu (CV, hợp đồng, KPI...)"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
             </div>
 
-            {/* Filter Pills */}
-            <div className="flex gap-2 border-b border-slate-800 pb-4">
-              {(['all', 'word', 'excel', 'powerpoint'] as const).map(tab => (
+            {/* App Filter Pills + Page Size */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div className="flex gap-2 flex-wrap">
+                {(['all', 'word', 'excel', 'powerpoint'] as const).map(tab => {
+                  const count = tab === 'all' ? TEMPLATES.length : TEMPLATES.filter(t => t.app === tab).length;
+                  return (
+                    <button
+                      key={tab}
+                      onClick={() => { setNewFilter(tab); setTplPage(1); }}
+                      className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                        newFilter === tab
+                          ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+                          : 'bg-slate-800/80 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {tab === 'all' && `Tất cả mẫu (${count})`}
+                      {tab === 'word' && `Tài liệu Word (${count})`}
+                      {tab === 'excel' && `Bảng tính Excel (${count})`}
+                      {tab === 'powerpoint' && `Bài thuyết trình PPT (${count})`}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <span>Mỗi trang:</span>
+                <select
+                  value={tplPageSize}
+                  onChange={(e) => { setTplPageSize(Number(e.target.value)); setTplPage(1); }}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value={8}>8 mẫu</option>
+                  <option value={12}>12 mẫu</option>
+                  <option value={16}>16 mẫu</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Topic Chips */}
+            <div className="flex flex-wrap gap-2">
+              {TEMPLATE_TOPICS.map(topic => (
                 <button
-                  key={tab}
-                  onClick={() => setNewFilter(tab)}
-                  className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                    newFilter === tab
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
-                      : 'bg-slate-800/80 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                  key={topic}
+                  onClick={() => { setTplTopic(topic); setTplPage(1); }}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border transition-all ${
+                    tplTopic === topic
+                      ? 'bg-blue-500/20 text-blue-300 border-blue-500/50'
+                      : 'bg-transparent text-slate-400 border-slate-700/80 hover:text-slate-200 hover:border-slate-500'
                   }`}
                 >
-                  {tab === 'all' && 'Tất cả mẫu'}
-                  {tab === 'word' && 'Tài liệu Word'}
-                  {tab === 'excel' && 'Bảng tính Excel'}
-                  {tab === 'powerpoint' && 'Bài thuyết trình PPT'}
+                  {topic}
                 </button>
               ))}
             </div>
 
             {/* Templates Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-              {filteredTemplates.map(template => {
-                const Icon = template.icon;
-                return (
-                  <div
-                    key={template.id}
-                    onClick={() => handleLaunchApp(template.app, undefined, template.id.endsWith('_blank') ? undefined : template.id)}
-                    className="p-5 rounded-2xl bg-slate-800/50 hover:bg-slate-800 border border-slate-700/60 hover:border-slate-500 transition-all cursor-pointer group flex flex-col justify-between h-52 shadow-lg"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-4">
-                        <div className={`p-3 rounded-xl ${template.color} border group-hover:scale-105 transition-transform`}>
-                          <Icon size={24} />
+            {pagedTemplates.length === 0 ? (
+              <div className="p-12 rounded-2xl border border-dashed border-slate-700 bg-slate-800/30 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-200">Không tìm thấy mẫu phù hợp</p>
+                <p className="text-xs text-slate-400">Thử từ khóa khác hoặc bấm xóa bộ lọc.</p>
+                <button
+                  onClick={() => { setNewFilter('all'); setTplTopic('Tất cả'); setTplSearch(''); setTplPage(1); }}
+                  className="mt-2 px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
+                >
+                  Xóa bộ lọc
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {pagedTemplates.map(template => {
+                  const appColor = template.app === 'word' ? 'text-blue-400' : template.app === 'excel' ? 'text-emerald-400' : 'text-orange-400';
+                  const appShort = template.app === 'word' ? 'Word' : template.app === 'excel' ? 'Excel' : 'PPT';
+                  return (
+                    <div
+                      key={template.id}
+                      onClick={() => setPreviewTemplate(template)}
+                      className="p-3.5 rounded-2xl bg-slate-800/55 hover:bg-slate-800 border border-slate-700/60 hover:border-blue-500/60 transition-all cursor-pointer group flex flex-col gap-3 shadow-lg"
+                    >
+                      {renderTemplateMiniPreview(template)}
+                      <div className="flex-1 flex flex-col gap-1.5 min-w-0">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-400 font-medium">{template.topic}</span>
+                          <span className={`font-bold ${appColor}`}>{appShort}</span>
                         </div>
-                        {template.badge && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                            {template.badge}
-                          </span>
-                        )}
+                        <h4 className="font-bold text-sm text-slate-100 group-hover:text-blue-400 transition-colors leading-snug">
+                          {template.title}
+                        </h4>
+                        <p className="text-slate-400 text-xs leading-relaxed">
+                          {template.desc}
+                        </p>
                       </div>
-                      <h4 className="font-bold text-sm text-slate-100 group-hover:text-blue-400 transition-colors">
-                        {template.title}
-                      </h4>
-                      <p className="text-slate-400 text-xs mt-1 leading-relaxed">
-                        {template.desc}
-                      </p>
-                    </div>
 
-                    <div className="flex items-center text-xs font-semibold text-blue-400 group-hover:text-blue-300 gap-1 pt-2 border-t border-slate-700/40">
-                      <span>Sử dụng mẫu này</span>
-                      <ArrowRight size={13} className="transition-transform group-hover:translate-x-1" />
+                      <div className="flex items-center justify-between text-xs font-semibold text-blue-400 group-hover:text-blue-300 pt-2 border-t border-slate-700/40">
+                        <span>Xem &amp; sử dụng</span>
+                        <ArrowRight size={13} className="transition-transform group-hover:translate-x-1" />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Pagination Footer */}
+            {filteredTemplates.length > 0 && (
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-800">
+                <div className="text-xs text-slate-400">
+                  Hiển thị <strong className="text-slate-200">{tplStartIdx + 1}–{Math.min(filteredTemplates.length, tplStartIdx + pagedTemplates.length)}</strong> trong tổng <strong className="text-slate-200">{filteredTemplates.length}</strong> mẫu (Trang {safeTplPage}/{tplTotalPages})
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap justify-center">
+                  <button
+                    disabled={safeTplPage <= 1}
+                    onClick={() => setTplPage(p => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1"
+                  >
+                    <ChevronLeft size={13} />
+                    <span>Trước</span>
+                  </button>
+                  {Array.from({ length: tplTotalPages }, (_, i) => i + 1).map(p => (
+                    <button
+                      key={p}
+                      onClick={() => setTplPage(p)}
+                      className={`w-8 h-8 rounded-lg text-xs font-bold border transition-all ${
+                        p === safeTplPage
+                          ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
+                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                  <button
+                    disabled={safeTplPage >= tplTotalPages}
+                    onClick={() => setTplPage(p => Math.min(tplTotalPages, p + 1))}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1"
+                  >
+                    <span>Sau</span>
+                    <ChevronRight size={13} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Quick Preview Modal */}
+            {previewTemplate && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+                onClick={() => setPreviewTemplate(null)}
+              >
+                <div
+                  className="w-full max-w-lg rounded-2xl bg-[#1e293b] border border-slate-700 shadow-2xl overflow-hidden"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="p-5 bg-slate-900/60 border-b border-slate-700/80">
+                    {renderTemplateMiniPreview(previewTemplate)}
+                  </div>
+                  <div className="p-5 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2 mb-1.5">
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                            {previewTemplate.app === 'word' ? 'Tài liệu Word' : previewTemplate.app === 'excel' ? 'Bảng tính Excel' : 'Bài thuyết trình PPT'}
+                          </span>
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full border border-slate-600 text-slate-300">
+                            {previewTemplate.topic}
+                          </span>
+                        </div>
+                        <h3 className="text-lg font-bold text-white">{previewTemplate.title}</h3>
+                      </div>
+                      <button
+                        onClick={() => setPreviewTemplate(null)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">{previewTemplate.desc}</p>
+                    <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-700/70 space-y-1 text-xs">
+                      <div className="font-semibold text-slate-200 mb-1">Nội dung có sẵn trong mẫu:</div>
+                      {previewTemplate.sections.map((s, idx) => (
+                        <div key={idx} className="text-slate-400">• {s}</div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-2">
+                      <button
+                        onClick={() => setPreviewTemplate(null)}
+                        className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-600 text-slate-300 hover:bg-slate-800"
+                      >
+                        Đóng
+                      </button>
+                      <button
+                        onClick={() => {
+                          const tpl = previewTemplate;
+                          setPreviewTemplate(null);
+                          handleLaunchApp(tpl.app, undefined, tpl.id.endsWith('_blank') ? undefined : tpl.id);
+                        }}
+                        className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white flex items-center gap-1.5 shadow-md"
+                      >
+                        <span>Sử dụng mẫu này</span>
+                        <ArrowRight size={13} />
+                      </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
