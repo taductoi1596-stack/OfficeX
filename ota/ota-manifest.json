@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.6",
-    "releasedAt":  "2026-12-19T19:45:54Z",
-    "sha256":  "de4f0543386906e043fa4680995bedf6dd5d9c8b5d28de9a3676c4bfe08434e3",
-    "sizeBytes":  1443341,
+    "version":  "1.2.7",
+    "releasedAt":  "2026-12-19T19:52:33Z",
+    "sha256":  "f4d5dca1d99cec3d09941b0bffc8abffda4ee65f9f65cb9c7fe69dae84179b59",
+    "sizeBytes":  1444392,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.6: Ap dung truc tiep accent/compact/animations/fontSize/notif/privacy trong Settings, quy trinh Quen mat khau 2 buoc bang ma xac nhan 6 so (SHA-256 + bcrypt), va bo unit test Jest 6 suite (21 test) cho Backend."
+    "notes":  "v1.2.7: Reset forgotStep khi chuyen tab trong Settings va bo sung quy trinh Quen mat khau 2 buoc bang ma xac nhan 6 so trong Launcher."
 }

@@ -1202,14 +1202,14 @@ const AccountPanel = () => {
             <div className="flex bg-gray-100 dark:bg-gray-700/60 p-1 rounded-xl mb-6">
               <button
                 type="button"
-                onClick={() => { setAuthMode('login'); setError(''); setSuccess(''); }}
+                onClick={() => { setAuthMode('login'); setForgotStep('request'); setError(''); setSuccess(''); }}
                 className={`flex-1 py-2 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 ${authMode === 'login' ? 'bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 shadow-sm' : 'text-gray-600 dark:text-gray-400 hover:text-gray-900'}`}
               >
                 <LogIn size={15} /> {t('login')}
               </button>
               <button
                 type="button"
-                onClick={() => { setAuthMode('register'); setError(''); setSuccess(''); }}
+                onClick={() => { setAuthMode('register'); setForgotStep('request'); setError(''); setSuccess(''); }}
                 className={`flex-1 py-2 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 ${authMode === 'register' ? 'bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 shadow-sm' : 'text-gray-600 dark:text-gray-400 hover:text-gray-900'}`}
               >
                 <UserPlus size={15} /> {t('register')}
@@ -1330,7 +1330,7 @@ const AccountPanel = () => {
 
                 <p className="text-center text-xs text-gray-500 dark:text-gray-400 mt-4">
                   {t('have_account')}{' '}
-                  <button type="button" onClick={() => { setAuthMode('login'); setError(''); }} className="text-blue-500 font-semibold hover:underline">
+                  <button type="button" onClick={() => { setAuthMode('login'); setForgotStep('request'); setError(''); }} className="text-blue-500 font-semibold hover:underline">
                     {t('login')}
                   </button>
                 </p>
@@ -1359,7 +1359,7 @@ const AccountPanel = () => {
                     <label className="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wider">{t('password')}</label>
                     <button 
                       type="button" 
-                      onClick={() => { setAuthMode('forgot'); setError(''); }} 
+                      onClick={() => { setAuthMode('forgot'); setForgotStep('request'); setError(''); setSuccess(''); }} 
                       className="text-xs text-blue-500 hover:underline font-medium"
                     >
                       {t('forgot_password')}

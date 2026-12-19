@@ -252,7 +252,10 @@ export const App = () => {
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
   const [showCertificateModal, setShowCertificateModal] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<boolean>(false);
-  const [authTab, setAuthTab] = useState<'register' | 'login' | 'upgrade'>('register');
+  const [authTab, setAuthTab] = useState<'register' | 'login' | 'upgrade' | 'forgot'>('register');
+  const [authSuccess, setAuthSuccess] = useState<string | null>(null);
+  const [forgotStep, setForgotStep] = useState<'request' | 'verify'>('request');
+  const [forgotForm, setForgotForm] = useState({ email: '', code: '', newPassword: '', confirmPassword: '' });
   const [authForm, setAuthForm] = useState({
     fullName: '',
     email: '',
@@ -959,6 +962,65 @@ export const App = () => {
         }
       } else {
         setAuthError(res?.message || 'Đăng ký thất bại.');
+      }
+    } catch (err: any) {
+      setAuthError(err?.message || String(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthSuccess(null);
+    const email = forgotForm.email.trim();
+    if (!email) {
+      setAuthError('Vui lòng nhập Email tài khoản!');
+      return;
+    }
+    const ipc = getIPC();
+    if (!ipc) {
+      setAuthError('Không thể kết nối tiến trình hệ thống.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      if (forgotStep === 'request') {
+        const res = await ipc.invoke('license:requestPasswordReset', { email });
+        if (res && res.success) {
+          setForgotStep('verify');
+          setAuthSuccess(res.message || 'Mã xác nhận 6 số đã được tạo (hiệu lực 15 phút).');
+        } else {
+          setAuthError(res?.message || 'Chưa hỗ trợ đặt lại mật khẩu trên phiên bản này — vui lòng liên hệ Admin.');
+        }
+      } else {
+        if (!/^\d{6}$/.test(forgotForm.code.trim())) {
+          setAuthError('Vui lòng nhập mã xác nhận gồm 6 chữ số.');
+          return;
+        }
+        if (forgotForm.newPassword.length < 6) {
+          setAuthError('Mật khẩu mới phải có ít nhất 6 ký tự.');
+          return;
+        }
+        if (forgotForm.newPassword !== forgotForm.confirmPassword) {
+          setAuthError('Mật khẩu xác nhận không khớp.');
+          return;
+        }
+        const res = await ipc.invoke('license:resetPassword', {
+          email,
+          code: forgotForm.code.trim(),
+          newPassword: forgotForm.newPassword,
+        });
+        if (res && res.success) {
+          setLoginForm({ email, password: forgotForm.newPassword });
+          setForgotForm({ email: '', code: '', newPassword: '', confirmPassword: '' });
+          setForgotStep('request');
+          setAuthTab('login');
+          setAuthSuccess(res.message || 'Đặt lại mật khẩu thành công! Bạn có thể đăng nhập ngay.');
+        } else {
+          setAuthError(res?.message || 'Mã xác nhận không đúng hoặc đã hết hạn.');
+        }
       }
     } catch (err: any) {
       setAuthError(err?.message || String(err));
@@ -2527,6 +2589,7 @@ export const App = () => {
                     {authTab === 'register' && 'Đăng ký & Chọn gói Bản quyền'}
                     {authTab === 'login' && 'Đăng nhập Tài khoản'}
                     {authTab === 'upgrade' && 'Nâng cấp & Gia hạn Bản quyền'}
+                    {authTab === 'forgot' && 'Đặt lại Mật khẩu'}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
                     Trải nghiệm Talos Office đầy đủ trên PC với các gói thời hạn linh hoạt
@@ -2545,7 +2608,7 @@ export const App = () => {
             {/* Tab selector */}
             <div className="flex border-b border-slate-800 px-6 pt-2 bg-slate-900/40">
               <button
-                onClick={() => { setAuthTab('register'); setAuthError(null); }}
+                onClick={() => { setAuthTab('register'); setForgotStep('request'); setAuthError(null); setAuthSuccess(null); }}
                 className={`px-4 py-2.5 font-bold text-xs border-b-2 transition-all ${
                   authTab === 'register' 
                     ? 'border-blue-500 text-blue-400' 
@@ -2556,7 +2619,7 @@ export const App = () => {
               </button>
 
               <button
-                onClick={() => { setAuthTab('login'); setAuthError(null); }}
+                onClick={() => { setAuthTab('login'); setForgotStep('request'); setAuthError(null); setAuthSuccess(null); }}
                 className={`px-4 py-2.5 font-bold text-xs border-b-2 transition-all ${
                   authTab === 'login' 
                     ? 'border-blue-500 text-blue-400' 
@@ -2567,7 +2630,7 @@ export const App = () => {
               </button>
 
               <button
-                onClick={() => { setAuthTab('upgrade'); setAuthError(null); }}
+                onClick={() => { setAuthTab('upgrade'); setForgotStep('request'); setAuthError(null); setAuthSuccess(null); }}
                 className={`px-4 py-2.5 font-bold text-xs border-b-2 transition-all ${
                   authTab === 'upgrade' 
                     ? 'border-blue-500 text-blue-400' 
@@ -2584,6 +2647,13 @@ export const App = () => {
                 <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 text-xs flex items-center gap-2">
                   <AlertTriangle size={15} className="flex-shrink-0" />
                   <span>{authError}</span>
+                </div>
+              )}
+
+              {authSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-2">
+                  <Check size={15} className="flex-shrink-0" />
+                  <span>{authSuccess}</span>
                 </div>
               )}
 
@@ -2623,10 +2693,25 @@ export const App = () => {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                      <Key size={13} className="text-blue-400" />
-                      <span>Mật khẩu</span>
-                    </label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                        <Key size={13} className="text-blue-400" />
+                        <span>Mật khẩu</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForgotForm({ email: loginForm.email, code: '', newPassword: '', confirmPassword: '' });
+                          setForgotStep('request');
+                          setAuthError(null);
+                          setAuthSuccess(null);
+                          setAuthTab('forgot');
+                        }}
+                        className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline"
+                      >
+                        Quên mật khẩu?
+                      </button>
+                    </div>
                     <input
                       type="password"
                       placeholder="••••••••"
@@ -2744,10 +2829,25 @@ export const App = () => {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                      <Key size={13} className="text-blue-400" />
-                      <span>Mật khẩu</span>
-                    </label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                        <Key size={13} className="text-blue-400" />
+                        <span>Mật khẩu</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForgotForm({ email: loginForm.email, code: '', newPassword: '', confirmPassword: '' });
+                          setForgotStep('request');
+                          setAuthError(null);
+                          setAuthSuccess(null);
+                          setAuthTab('forgot');
+                        }}
+                        className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline"
+                      >
+                        Quên mật khẩu?
+                      </button>
+                    </div>
                     <input
                       type="password"
                       placeholder="••••••••"
@@ -2779,6 +2879,98 @@ export const App = () => {
                     {authLoading ? <RefreshCw size={14} className="animate-spin" /> : <User size={14} />}
                     <span>Đăng nhập vào Talos Office</span>
                   </button>
+                </form>
+              )}
+
+              {/* ── TAB: FORGOT PASSWORD (2-Step Reset Code) ── */}
+              {authTab === 'forgot' && (
+                <form onSubmit={handleForgotSubmit} className="space-y-4 max-w-md mx-auto py-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                      <Mail size={13} className="text-blue-400" />
+                      <span>Email tài khoản</span>
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      disabled={forgotStep === 'verify'}
+                      placeholder="email@example.com"
+                      value={forgotForm.email}
+                      onChange={(e) => setForgotForm({ ...forgotForm, email: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                    />
+                  </div>
+
+                  {forgotStep === 'verify' && (
+                    <>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-300">Mã xác nhận (6 chữ số)</label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          required
+                          placeholder="123456"
+                          value={forgotForm.code}
+                          onChange={(e) => setForgotForm({ ...forgotForm, code: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-sm text-white text-center tracking-[0.35em] font-mono placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                        <p className="text-[11px] text-slate-400">
+                          Mã 6 số có hiệu lực 15 phút (lấy từ Admin hoặc nhật ký hệ thống).
+                        </p>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-300">Mật khẩu mới</label>
+                        <input
+                          type="password"
+                          required
+                          placeholder="Tối thiểu 6 ký tự"
+                          value={forgotForm.newPassword}
+                          onChange={(e) => setForgotForm({ ...forgotForm, newPassword: e.target.value })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-300">Xác nhận mật khẩu mới</label>
+                        <input
+                          type="password"
+                          required
+                          placeholder="Nhập lại mật khẩu mới"
+                          value={forgotForm.confirmPassword}
+                          onChange={(e) => setForgotForm({ ...forgotForm, confirmPassword: e.target.value })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all shadow-md shadow-blue-500/20 flex items-center justify-center gap-2"
+                  >
+                    {authLoading ? <RefreshCw size={14} className="animate-spin" /> : <Key size={14} />}
+                    <span>{forgotStep === 'request' ? 'Gửi mã xác nhận đặt lại' : 'Đặt lại mật khẩu'}</span>
+                  </button>
+
+                  <div className="flex items-center justify-center gap-4 text-[11px] text-slate-400">
+                    {forgotStep === 'verify' && (
+                      <button
+                        type="button"
+                        onClick={() => { setForgotStep('request'); setForgotForm({ ...forgotForm, code: '' }); setAuthError(null); setAuthSuccess(null); }}
+                        className="hover:text-slate-200 hover:underline"
+                      >
+                        Gửi lại mã khác
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setAuthTab('login'); setForgotStep('request'); setAuthError(null); setAuthSuccess(null); }}
+                      className="text-blue-400 font-semibold hover:underline"
+                    >
+                      Quay lại Đăng nhập
+                    </button>
+                  </div>
                 </form>
               )}
 
