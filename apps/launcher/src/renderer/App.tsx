@@ -286,7 +286,11 @@ export const App = () => {
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
   const [adminLoading, setAdminLoading] = useState<boolean>(false);
   const [adminFilter, setAdminFilter] = useState<'all' | 'pending' | 'approved' | 'blocked'>('all');
-  const [adminSubTab, setAdminSubTab] = useState<'users' | 'ai'>('users');
+  const [adminSubTab, setAdminSubTab] = useState<'users' | 'payments' | 'ai'>('users');
+  const [paymentRequests, setPaymentRequests] = useState<any[]>([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
+  const [activePaymentOrder, setActivePaymentOrder] = useState<any | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [aiConfig, setAiConfig] = useState<{
     publicOllamaUrl: string;
     fallbackOllamaUrl: string;
@@ -644,6 +648,7 @@ export const App = () => {
     // Check initial auth condition & decrypt DPAPI saved credentials
     const params = new URLSearchParams(window.location.search);
     const isExplicitRequire = params.get('requireAuth') === 'true';
+    const isRequirePurchase = params.get('requirePurchase') === 'true';
     const ipc = getIPC();
     if (ipc) {
       try {
@@ -659,14 +664,12 @@ export const App = () => {
           }
         }
       } catch {}
-      const openAuthForStatus = (res: any, explicitRequire: boolean) => {
+      const openAuthForStatus = (res: any, explicitRequire: boolean, forcePurchase = false) => {
         if (!res) return;
         if (!res.isLoggedIn) {
-          setAuthTab('register');
+          setAuthTab('login');
           setShowAuthModal(true);
-        } else if (res.isPendingApproval) {
-          showToast('Tài khoản Chờ duyệt', 'Tài khoản đang chờ Quản trị viên phê duyệt.', 'info');
-        } else if (res.isExpired && !res.isAdmin) {
+        } else if (forcePurchase || (res.requiresPurchase || !res.canAccessApps) && !res.isAdmin) {
           setAuthTab('upgrade');
           setShowAuthModal(true);
         } else if (explicitRequire) {
@@ -674,11 +677,21 @@ export const App = () => {
           setShowAuthModal(true);
         }
       };
-      ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, isExplicitRequire));
+      ipc.invoke('license:getStatus').then((res: any) => {
+        if (isRequirePurchase) {
+          openAuthForStatus(res, true, true);
+        } else if (isExplicitRequire || !res?.isLoggedIn) {
+          openAuthForStatus(res, isExplicitRequire, false);
+        }
+      });
       const unsubRequireAuth = (window as any).electronAPI?.onRequireAuth?.(() => {
-        ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, true));
+        ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, true, false));
+      });
+      const unsubRequirePurchase = (window as any).electronAPI?.onRequirePurchase?.(() => {
+        ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, true, true));
       });
       (window as any).__talosUnsubRequireAuth = unsubRequireAuth;
+      (window as any).__talosUnsubRequirePurchase = unsubRequirePurchase;
     }
     // Sync license periodically (every 60s) + reactive events instead of 1s heavy polling
     const liveTimer = setInterval(fetchLicense, 60000);
@@ -712,6 +725,10 @@ export const App = () => {
         (window as any).__talosUnsubRequireAuth();
         delete (window as any).__talosUnsubRequireAuth;
       }
+      if (typeof (window as any).__talosUnsubRequirePurchase === 'function') {
+        (window as any).__talosUnsubRequirePurchase();
+        delete (window as any).__talosUnsubRequirePurchase;
+      }
     };
   }, []);
 
@@ -722,19 +739,22 @@ export const App = () => {
 
   const handleLaunchApp = (appId: string, filePath?: string, template?: string) => {
     if (!licenseStatus?.isLoggedIn) {
-      showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập tài khoản để sử dụng ứng dụng!', 'error');
-      setAuthTab('register');
+      showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập tài khoản (hoặc Google) để sử dụng ứng dụng!', 'error');
+      setAuthTab('login');
       setShowAuthModal(true);
       return;
     }
-    if (licenseStatus?.isPendingApproval) {
-      showToast('Tài khoản Chờ duyệt', 'Tài khoản của bạn đang chờ Quản trị viên duyệt. Vui lòng liên hệ Admin!', 'error');
-      return;
-    }
-    if (licenseStatus?.isExpired && !licenseStatus?.isAdmin) {
-      showToast('Bản quyền đã hết hạn', 'Gói dịch vụ đã hết hạn. Vui lòng gia hạn để tiếp tục sử dụng ứng dụng!', 'error');
+    if (!licenseStatus?.canAccessApps && !licenseStatus?.isAdmin) {
+      setActivePaymentOrder(null);
+      setAuthError(null);
+      setAuthSuccess(null);
       setAuthTab('upgrade');
       setShowAuthModal(true);
+      showToast(
+        'Yêu cầu Mua Bản Quyền',
+        'Tài khoản chưa có bản quyền hoạt động. Vui lòng chọn gói bản quyền bên dưới để mở khóa ứng dụng!',
+        'info',
+      );
       return;
     }
     launchApp(appId, filePath, template);
@@ -790,19 +810,15 @@ export const App = () => {
 
     // Check login & license before installing
     if (status && !status.isLoggedIn) {
-      showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập hoặc đăng ký trước khi cài đặt ứng dụng vào máy tính!', 'error');
-      setAuthTab('register');
+      showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập hoặc tiếp tục với Google trước khi cài đặt ứng dụng!', 'error');
+      setAuthTab('login');
       setShowAuthModal(true);
       return false;
     }
 
-    if (status && status.isPendingApproval) {
-      showToast('Tài khoản Chờ duyệt', 'Tài khoản của bạn đang chờ Quản trị viên duyệt. Vui lòng liên hệ Admin để được phê duyệt!', 'error');
-      return false;
-    }
-
-    if (status && status.isExpired && !status.isAdmin) {
-      showToast('Bản quyền đã hết hạn', 'Vui lòng gia hạn gói dịch vụ để cài đặt và sử dụng ứng dụng trên PC.', 'error');
+    if (status && !status.canAccessApps && !status.isAdmin) {
+      showToast('Yêu cầu Mua Bản Quyền', 'Tài khoản chưa có bản quyền hoạt động. Vui lòng chọn gói để cài đặt và sử dụng ứng dụng!', 'info');
+      setActivePaymentOrder(null);
       setAuthTab('upgrade');
       setShowAuthModal(true);
       return false;
@@ -899,17 +915,14 @@ export const App = () => {
 
   const handleInstallAll = async () => {
     if (!licenseStatus?.isLoggedIn) {
-      showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập hoặc đăng ký trước khi cài đặt ứng dụng!', 'error');
-      setAuthTab('register');
+      showToast('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập hoặc tiếp tục với Google trước khi cài đặt ứng dụng!', 'error');
+      setAuthTab('login');
       setShowAuthModal(true);
       return;
     }
-    if (licenseStatus?.isPendingApproval) {
-      showToast('Tài khoản Chờ duyệt', 'Tài khoản của bạn đang chờ Quản trị viên duyệt.', 'error');
-      return;
-    }
-    if (licenseStatus.isExpired && !licenseStatus.isAdmin) {
-      showToast('Bản quyền đã hết hạn', 'Vui lòng gia hạn gói dịch vụ để cài đặt các ứng dụng.', 'error');
+    if (!licenseStatus?.canAccessApps && !licenseStatus?.isAdmin) {
+      showToast('Yêu cầu Mua Bản Quyền', 'Tài khoản chưa có bản quyền hoạt động. Vui lòng chọn gói để cài đặt ứng dụng!', 'info');
+      setActivePaymentOrder(null);
       setAuthTab('upgrade');
       setShowAuthModal(true);
       return;
@@ -1078,8 +1091,114 @@ export const App = () => {
     }
   };
 
+  const handleGoogleLogin = async () => {
+    setAuthError(null);
+    setAuthSuccess(null);
+    const ipc = getIPC();
+    if (!ipc) {
+      setAuthError('Không thể kết nối tiến trình hệ thống.');
+      return;
+    }
+    setGoogleLoading(true);
+    try {
+      const res = await ipc.invoke('license:loginWithGoogle');
+      if (res && res.success) {
+        showToast(
+          'Đăng nhập Google thành công!',
+          res.requiresPurchase
+            ? 'Tài khoản chưa có bản quyền — bấm vào bất kỳ ứng dụng nào để xem bảng giá.'
+            : res.message,
+          res.requiresPurchase ? 'info' : 'success',
+        );
+        await fetchLicense();
+        setShowAuthModal(false);
+      } else {
+        setAuthError(res?.message || 'Đăng nhập Google thất bại.');
+      }
+    } catch (err: any) {
+      setAuthError(err?.message || String(err));
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const fetchPaymentRequests = async () => {
+    const ipc = getIPC();
+    if (!ipc) return;
+    setPaymentsLoading(true);
+    try {
+      const list = await ipc.invoke('license:admin:getPaymentRequests');
+      if (Array.isArray(list)) setPaymentRequests(list);
+    } catch (err) {
+      console.error('fetchPaymentRequests error:', err);
+    } finally {
+      setPaymentsLoading(false);
+    }
+  };
+
+  const handleApprovePayment = async (requestId: string) => {
+    const ipc = getIPC();
+    if (!ipc) return;
+    const res = await ipc.invoke('license:admin:approvePaymentRequest', { requestId });
+    if (res?.success) {
+      showToast('Đã duyệt thanh toán!', res.message, 'success');
+      await fetchPaymentRequests();
+      await fetchAdminUsers();
+      await fetchLicense();
+    } else {
+      showToast('Duyệt thất bại', res?.message || 'Có lỗi xảy ra', 'error');
+    }
+  };
+
+  const handleRejectPayment = async (requestId: string) => {
+    const ipc = getIPC();
+    if (!ipc) return;
+    const res = await ipc.invoke('license:admin:rejectPaymentRequest', { requestId });
+    if (res?.success) {
+      showToast('Đã từ chối đơn', res.message, 'info');
+      await fetchPaymentRequests();
+    } else {
+      showToast('Từ chối thất bại', res?.message || 'Có lỗi xảy ra', 'error');
+    }
+  };
+
+  const handleConfirmPaymentSent = async () => {
+    if (!activePaymentOrder?.id) return;
+    const ipc = getIPC();
+    if (!ipc) return;
+    setAuthLoading(true);
+    setAuthError(null);
+    setAuthSuccess(null);
+    try {
+      const res = await ipc.invoke('license:confirmPaymentSent', { requestId: activePaymentOrder.id });
+      if (res?.success) {
+        setActivePaymentOrder(res.request || { ...activePaymentOrder, status: 'awaiting_approval' });
+        setAuthSuccess(res.message);
+        showToast('Đã gửi yêu cầu duyệt!', res.message, 'success');
+      } else {
+        setAuthError(res?.message || 'Không thể gửi xác nhận thanh toán.');
+      }
+    } catch (err: any) {
+      setAuthError(err?.message || String(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    const ipc = getIPC();
+    try {
+      if (ipc?.copyToClipboard) await ipc.copyToClipboard(text);
+      else if (ipc) await ipc.invoke('copy-clipboard', text);
+      else await navigator.clipboard.writeText(text);
+      showToast('Đã sao chép', `${label}: ${text}`, 'info');
+    } catch {}
+  };
+
   const handleUpgradeSubmit = async (planId: string) => {
     setAuthLoading(true);
+    setAuthError(null);
+    setAuthSuccess(null);
     const ipc = getIPC();
     if (!ipc) {
       setAuthLoading(false);
@@ -1087,18 +1206,23 @@ export const App = () => {
       return;
     }
     try {
-      const res = await ipc.invoke('license:upgrade', { planId });
-      if (res && res.success) {
-        showToast('Gia hạn thành công!', res.message, 'success');
-        // Reset install block so user can reinstall apps immediately after upgrade
-        try {
-          await ipc.invoke('license:resetInstallBlock');
-        } catch {}
-        await fetchLicense();
-        await fetchStatus();
-        setShowAuthModal(false);
+      if (licenseStatus?.isAdmin) {
+        const res = await ipc.invoke('license:upgrade', { planId });
+        if (res && res.success) {
+          showToast('Gia hạn thành công!', res.message, 'success');
+          await fetchLicense();
+          setShowAuthModal(false);
+        } else {
+          setAuthError(res?.message || 'Gia hạn thất bại.');
+        }
+        return;
+      }
+      const res = await ipc.invoke('license:createPaymentRequest', { planId });
+      if (res && res.success && res.request) {
+        setActivePaymentOrder(res.request);
+        setAuthSuccess(res.message);
       } else {
-        setAuthError(res?.message || 'Gia hạn thất bại.');
+        setAuthError(res?.message || 'Không thể tạo mã QR thanh toán.');
       }
     } catch (err: any) {
       setAuthError(err?.message || String(err));
@@ -1163,6 +1287,8 @@ export const App = () => {
       });
       setAiTestResult(null);
       setAiChatTestResult(null);
+      setPaymentRequests([]);
+      setActivePaymentOrder(null);
       showToast('Đã đăng xuất', 'Tài khoản đã được đăng xuất khỏi máy.', 'info');
       await fetchLicense();
     }
@@ -1210,9 +1336,17 @@ export const App = () => {
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-500 to-indigo-500 flex items-center justify-center text-xs font-bold text-white shadow-sm">
-                    {licenseStatus.user?.fullName?.charAt(0)?.toUpperCase() || 'U'}
-                  </div>
+                  {licenseStatus.user?.avatarUrl ? (
+                    <img
+                      src={licenseStatus.user.avatarUrl}
+                      alt={licenseStatus.user.fullName}
+                      className="w-7 h-7 rounded-full object-cover border border-blue-400/50 shadow-sm"
+                    />
+                  ) : (
+                    <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-500 to-indigo-500 flex items-center justify-center text-xs font-bold text-white shadow-sm">
+                      {licenseStatus.user?.fullName?.charAt(0)?.toUpperCase() || 'U'}
+                    </div>
+                  )}
                   <div className="overflow-hidden">
                     <div className="text-xs font-bold text-white truncate max-w-[100px]" title={licenseStatus.user?.fullName}>
                       {licenseStatus.user?.fullName}
@@ -1276,11 +1410,11 @@ export const App = () => {
                   </button>
 
                   <button
-                    onClick={() => { setAuthTab('upgrade'); setShowAuthModal(true); }}
+                    onClick={() => { setActivePaymentOrder(null); setAuthError(null); setAuthSuccess(null); setAuthTab('upgrade'); setShowAuthModal(true); }}
                     className="py-1 px-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white text-[10px] font-bold flex items-center justify-center gap-1 transition-all shadow-sm"
                   >
                     <Zap size={11} />
-                    <span>{licenseStatus.isExpired ? 'Gia hạn' : 'Nâng cấp'}</span>
+                    <span>{!licenseStatus.canAccessApps ? 'Mua gói' : licenseStatus.isExpired ? 'Gia hạn' : 'Nâng cấp'}</span>
                   </button>
                 </div>
               </div>
@@ -1365,7 +1499,7 @@ export const App = () => {
           {/* Admin Management Navigation Button */}
           {licenseStatus?.isAdmin && (
             <button
-              onClick={() => { setActiveTab('admin'); fetchAdminUsers(); }}
+              onClick={() => { setActiveTab('admin'); void fetchAdminUsers(); void fetchPaymentRequests(); }}
               className={`w-full flex items-center justify-between px-4 py-2.5 rounded-xl font-medium text-sm transition-all ${
                 activeTab === 'admin' 
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow-sm' 
@@ -1528,6 +1662,30 @@ export const App = () => {
         {/* ── TAB 1: HOME ────────────────────────────────────────────────── */}
         {activeTab === 'home' && (
           <div className="p-8 max-w-6xl w-full mx-auto space-y-10">
+            {licenseStatus?.isLoggedIn && !licenseStatus?.canAccessApps && !licenseStatus?.isAdmin && (
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-yellow-500/15 border border-amber-500/40 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    <Crown size={20} />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-amber-200">
+                      Tài khoản của bạn chưa có bản quyền hoạt động
+                    </div>
+                    <div className="text-xs text-slate-300">
+                      Chọn gói bản quyền (chỉ từ 99.000 VNĐ) để mở khóa Word, Excel, PowerPoint &amp; AI.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => { setActivePaymentOrder(null); setAuthError(null); setAuthSuccess(null); setAuthTab('upgrade'); setShowAuthModal(true); }}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-xs font-extrabold shadow-md flex items-center gap-1.5"
+                >
+                  <Zap size={14} />
+                  <span>Xem bảng giá &amp; Mua gói</span>
+                </button>
+              </div>
+            )}
             {/* Hero Welcome */}
             <div className="flex items-end justify-between">
               <div>
@@ -2057,6 +2215,20 @@ export const App = () => {
               </button>
               <button
                 onClick={() => {
+                  setAdminSubTab('payments');
+                  void fetchPaymentRequests();
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                  adminSubTab === 'payments'
+                    ? 'bg-emerald-500 text-slate-950 shadow-md'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <QrCode size={14} />
+                <span>Đơn thanh toán ({paymentRequests.filter((p) => p.status === 'awaiting_approval').length})</span>
+              </button>
+              <button
+                onClick={() => {
                   setAdminSubTab('ai');
                   if (!aiConfigDirtyRef.current) {
                     void fetchAiConfig();
@@ -2310,6 +2482,88 @@ export const App = () => {
                     <Save size={15} />
                     <span>{aiSaving ? 'Đang lưu...' : 'Lưu cấu hình'}</span>
                   </button>
+                </div>
+              </div>
+            )}
+
+            {adminSubTab === 'payments' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-base font-bold text-white">Danh sách đơn thanh toán VietQR (VPBank 0869041596)</h3>
+                    <p className="text-xs text-slate-400">Đối chiếu nội dung chuyển khoản (mã TLxxxxxx) rồi bấm Duyệt để kích hoạt bản quyền ngay.</p>
+                  </div>
+                  <button
+                    onClick={() => void fetchPaymentRequests()}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 flex items-center gap-1.5"
+                  >
+                    <RefreshCw size={13} className={paymentsLoading ? 'animate-spin' : ''} />
+                    <span>Làm mới</span>
+                  </button>
+                </div>
+                <div className="bg-slate-800/50 rounded-2xl border border-slate-700/60 overflow-hidden">
+                  {paymentRequests.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-400">Chưa có yêu cầu thanh toán nào.</div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-900/60 text-slate-400 uppercase text-[10px]">
+                          <tr>
+                            <th className="px-4 py-3">Mã đơn</th>
+                            <th className="px-4 py-3">Tài khoản</th>
+                            <th className="px-4 py-3">Gói</th>
+                            <th className="px-4 py-3">Số tiền</th>
+                            <th className="px-4 py-3">Trạng thái</th>
+                            <th className="px-4 py-3 text-right">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-700/40">
+                          {paymentRequests.map((req: any) => (
+                            <tr key={req.id} className="hover:bg-slate-800/60">
+                              <td className="px-4 py-3 font-mono font-bold text-blue-300">{req.transferContent}</td>
+                              <td className="px-4 py-3">
+                                <div className="font-semibold text-white">{req.fullName}</div>
+                                <div className="text-[11px] text-slate-400">{req.email}</div>
+                              </td>
+                              <td className="px-4 py-3 text-slate-200">{req.planName}</td>
+                              <td className="px-4 py-3 font-bold text-emerald-400">{Number(req.amountVnd || 0).toLocaleString('vi-VN')}đ</td>
+                              <td className="px-4 py-3">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  req.status === 'approved'
+                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                    : req.status === 'awaiting_approval'
+                                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30 animate-pulse'
+                                      : req.status === 'rejected'
+                                        ? 'bg-red-500/20 text-red-300 border-red-500/30'
+                                        : 'bg-slate-700/50 text-slate-300 border-slate-600'
+                                }`}>
+                                  {req.status === 'approved' ? 'Đã duyệt' : req.status === 'awaiting_approval' ? 'Chờ duyệt CK' : req.status === 'rejected' ? 'Đã từ chối' : 'Chưa báo CK'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right space-x-2">
+                                {req.status !== 'approved' && req.status !== 'rejected' && (
+                                  <>
+                                    <button
+                                      onClick={() => void handleApprovePayment(req.id)}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+                                    >
+                                      Duyệt kích hoạt
+                                    </button>
+                                    <button
+                                      onClick={() => void handleRejectPayment(req.id)}
+                                      className="px-2.5 py-1 rounded-lg bg-red-600/80 hover:bg-red-500 text-white font-bold"
+                                    >
+                                      Từ chối
+                                    </button>
+                                  </>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2660,6 +2914,28 @@ export const App = () => {
               {/* ── TAB: REGISTER ── */}
               {authTab === 'register' && (
                 <form onSubmit={handleRegisterSubmit} className="space-y-5">
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleLogin()}
+                    disabled={googleLoading || authLoading}
+                    className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2.5 disabled:opacity-60"
+                  >
+                    {googleLoading ? (
+                      <RefreshCw size={15} className="animate-spin text-blue-600" />
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z"/>
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.88-3c-1.07.72-2.44 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.94H1.29v3.1A12 12 0 0 0 12 24z"/>
+                        <path fill="#FBBC05" d="M5.3 14.31A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.58.38-2.31v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.41l4.01-3.1z"/>
+                        <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.59l4.01 3.1C6.24 6.86 8.88 4.75 12 4.75z"/>
+                      </svg>
+                    )}
+                    <span>{googleLoading ? 'Đang mở trình duyệt Google...' : 'Tiếp tục nhanh với Google'}</span>
+                  </button>
+                  <div className="relative flex items-center justify-center">
+                    <div className="w-full border-t border-slate-700/80" />
+                    <span className="absolute bg-[#0f172a] px-3 text-[10px] uppercase tracking-wider text-slate-400">hoặc đăng ký bằng email</span>
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
@@ -2693,25 +2969,10 @@ export const App = () => {
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                        <Key size={13} className="text-blue-400" />
-                        <span>Mật khẩu</span>
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setForgotForm({ email: loginForm.email, code: '', newPassword: '', confirmPassword: '' });
-                          setForgotStep('request');
-                          setAuthError(null);
-                          setAuthSuccess(null);
-                          setAuthTab('forgot');
-                        }}
-                        className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline"
-                      >
-                        Quên mật khẩu?
-                      </button>
-                    </div>
+                    <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                      <Key size={13} className="text-blue-400" />
+                      <span>Mật khẩu</span>
+                    </label>
                     <input
                       type="password"
                       placeholder="••••••••"
@@ -2879,6 +3140,30 @@ export const App = () => {
                     {authLoading ? <RefreshCw size={14} className="animate-spin" /> : <User size={14} />}
                     <span>Đăng nhập vào Talos Office</span>
                   </button>
+
+                  <div className="relative flex items-center justify-center py-1">
+                    <div className="w-full border-t border-slate-700/80" />
+                    <span className="absolute bg-[#0f172a] px-3 text-[10px] uppercase tracking-wider text-slate-400">hoặc</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleLogin()}
+                    disabled={googleLoading || authLoading}
+                    className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2.5 disabled:opacity-60"
+                  >
+                    {googleLoading ? (
+                      <RefreshCw size={15} className="animate-spin text-blue-600" />
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z"/>
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.88-3c-1.07.72-2.44 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.94H1.29v3.1A12 12 0 0 0 12 24z"/>
+                        <path fill="#FBBC05" d="M5.3 14.31A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.58.38-2.31v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.41l4.01-3.1z"/>
+                        <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.59l4.01 3.1C6.24 6.86 8.88 4.75 12 4.75z"/>
+                      </svg>
+                    )}
+                    <span>{googleLoading ? 'Đang mở trình duyệt Google...' : 'Tiếp tục với Google'}</span>
+                  </button>
                 </form>
               )}
 
@@ -2974,67 +3259,152 @@ export const App = () => {
                 </form>
               )}
 
-              {/* ── TAB: UPGRADE & RENEW ── */}
+              {/* ── TAB: UPGRADE & BUY LICENSE (VietQR VPBank) ── */}
               {authTab === 'upgrade' && (
                 <div className="space-y-4">
-                  <div className="text-center space-y-1">
-                    <h4 className="text-sm font-bold text-white flex items-center justify-center gap-1.5">
-                      <Crown size={16} className="text-yellow-400" />
-                      <span>Chọn gói gia hạn để tiếp tục sử dụng</span>
-                    </h4>
-                    <p className="text-xs text-slate-400">
-                      Gia hạn thời gian sử dụng giúp duy trì toàn bộ ứng dụng PC và dữ liệu đã tạo.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    {SUBSCRIPTION_PLANS.filter((p) => p.id !== 'trial_3d').map((plan) => (
-                      <div
-                        key={plan.id}
-                        className={`p-4 rounded-2xl border transition-all flex flex-col justify-between space-y-3 ${
-                          plan.isBestValue
-                            ? 'bg-gradient-to-br from-yellow-500/10 via-slate-800 to-amber-500/10 border-yellow-500/50 shadow-lg'
-                            : 'bg-slate-800/60 border-slate-700 hover:border-slate-500'
-                        }`}
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-sm text-white">{plan.name}</span>
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${plan.badgeColor}`}>
-                              {plan.badge}
-                            </span>
-                          </div>
-                          <div className="flex items-baseline gap-1">
-                            <span className="text-lg font-extrabold text-blue-400">{plan.price}</span>
-                            {plan.period && <span className="text-xs text-slate-400">{plan.period}</span>}
-                          </div>
-                          <p className="text-xs text-slate-400 leading-relaxed">{plan.desc}</p>
-                          
-                          <ul className="text-[11px] text-slate-300 space-y-1 pt-1">
-                            {plan.features.map((f, i) => (
-                              <li key={i} className="flex items-center gap-1.5">
-                                <Check size={11} className="text-emerald-400 flex-shrink-0" />
-                                <span>{f}</span>
-                              </li>
-                            ))}
-                          </ul>
+                  {activePaymentOrder ? (
+                    <div className="max-w-lg mx-auto p-5 rounded-2xl bg-slate-800/70 border border-emerald-500/40 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                            <QrCode size={16} className="text-emerald-400" />
+                            <span>Thanh toán VietQR — {activePaymentOrder.planName}</span>
+                          </h4>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Quét mã bằng ứng dụng ngân hàng để tự động điền số tiền &amp; nội dung chuyển khoản.
+                          </p>
                         </div>
-
                         <button
-                          onClick={() => handleUpgradeSubmit(plan.id)}
-                          disabled={authLoading}
-                          className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-                            plan.isBestValue
-                              ? 'bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-400 hover:to-amber-400 text-slate-950 shadow-md shadow-yellow-500/20'
-                              : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm'
-                          }`}
+                          type="button"
+                          onClick={() => { setActivePaymentOrder(null); setAuthSuccess(null); setAuthError(null); }}
+                          className="text-[11px] text-blue-400 hover:underline font-semibold"
                         >
-                          <Zap size={13} />
-                          <span>Kích hoạt {plan.name}</span>
+                          Đổi gói
                         </button>
                       </div>
-                    ))}
-                  </div>
+
+                      <div className="flex flex-col sm:flex-row gap-4 items-center">
+                        <div className="bg-white p-2 rounded-2xl shadow-lg flex-shrink-0">
+                          <img
+                            src={activePaymentOrder.qrUrl}
+                            alt={`VietQR ${activePaymentOrder.transferContent}`}
+                            className="w-44 h-44 object-contain"
+                          />
+                        </div>
+                        <div className="flex-1 w-full space-y-2 text-xs">
+                          <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-700/70 flex items-center justify-between">
+                            <span className="text-slate-400">Ngân hàng</span>
+                            <span className="font-bold text-white">{activePaymentOrder.bankName}</span>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-700/70 flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Số tài khoản</span>
+                            <button type="button" onClick={() => void handleCopyText(activePaymentOrder.accountNumber, 'STK')} className="font-mono font-bold text-cyan-300 hover:underline flex items-center gap-1">
+                              <span>{activePaymentOrder.accountNumber}</span>
+                              <Copy size={11} />
+                            </button>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-700/70 flex items-center justify-between">
+                            <span className="text-slate-400">Chủ tài khoản</span>
+                            <span className="font-bold text-white">{activePaymentOrder.accountName}</span>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-700/70 flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Số tiền</span>
+                            <button type="button" onClick={() => void handleCopyText(String(activePaymentOrder.amountVnd), 'Số tiền')} className="font-bold text-emerald-400 hover:underline flex items-center gap-1">
+                              <span>{Number(activePaymentOrder.amountVnd || 0).toLocaleString('vi-VN')} VNĐ</span>
+                              <Copy size={11} />
+                            </button>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-slate-900/70 border border-amber-500/40 flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Nội dung CK</span>
+                            <button type="button" onClick={() => void handleCopyText(activePaymentOrder.transferContent, 'Nội dung CK')} className="font-mono font-extrabold text-amber-300 hover:underline flex items-center gap-1">
+                              <span>{activePaymentOrder.transferContent}</span>
+                              <Copy size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {activePaymentOrder.status === 'awaiting_approval' ? (
+                        <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs text-center font-semibold">
+                          ✓ Đã gửi yêu cầu xác nhận đơn <strong>{activePaymentOrder.transferContent}</strong> tới Admin. Vui lòng chờ Admin đối chiếu và kích hoạt!
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmPaymentSent()}
+                          disabled={authLoading}
+                          className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-md"
+                        >
+                          {authLoading ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
+                          <span>Tôi đã thanh toán — Gửi Admin duyệt</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-center space-y-1">
+                        <h4 className="text-sm font-bold text-white flex items-center justify-center gap-1.5">
+                          <Crown size={16} className="text-yellow-400" />
+                          <span>
+                            {licenseStatus?.isLoggedIn && !licenseStatus?.canAccessApps
+                              ? 'Tài khoản chưa có bản quyền — Chọn gói để mở khóa'
+                              : 'Chọn gói bản quyền & Gia hạn'}
+                          </span>
+                        </h4>
+                        <p className="text-xs text-slate-400">
+                          Quét mã VietQR VPBank (<strong>0869041596 — TA DUC TOI</strong>) sau khi chọn gói để kích hoạt Word, Excel, PowerPoint &amp; AI.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {SUBSCRIPTION_PLANS.filter((p) => p.id !== 'trial_3d').map((plan) => (
+                          <div
+                            key={plan.id}
+                            className={`p-4 rounded-2xl border transition-all flex flex-col justify-between space-y-3 ${
+                              plan.isBestValue
+                                ? 'bg-gradient-to-br from-yellow-500/10 via-slate-800 to-amber-500/10 border-yellow-500/50 shadow-lg'
+                                : 'bg-slate-800/60 border-slate-700 hover:border-slate-500'
+                            }`}
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-sm text-white">{plan.name}</span>
+                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${plan.badgeColor}`}>
+                                  {plan.badge}
+                                </span>
+                              </div>
+                              <div className="flex items-baseline gap-1">
+                                <span className="text-lg font-extrabold text-blue-400">{plan.price}</span>
+                                {plan.period && <span className="text-xs text-slate-400">{plan.period}</span>}
+                              </div>
+                              <p className="text-xs text-slate-400 leading-relaxed">{plan.desc}</p>
+                              <ul className="text-[11px] text-slate-300 space-y-1 pt-1">
+                                {plan.features.map((f, i) => (
+                                  <li key={i} className="flex items-center gap-1.5">
+                                    <Check size={11} className="text-emerald-400 flex-shrink-0" />
+                                    <span>{f}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+
+                            <button
+                              onClick={() => handleUpgradeSubmit(plan.id)}
+                              disabled={authLoading}
+                              className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                                plan.isBestValue
+                                  ? 'bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-400 hover:to-amber-400 text-slate-950 shadow-md shadow-yellow-500/20'
+                                  : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm'
+                              }`}
+                            >
+                              <QrCode size={13} />
+                              <span>Mua {plan.name}</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>

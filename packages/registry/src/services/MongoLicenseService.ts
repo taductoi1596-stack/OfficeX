@@ -5,8 +5,40 @@ import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { Collection, Document, MongoClient } from 'mongodb';
 import { WindowsAppInstallerService, WORKPLACE_APPS } from './WindowsAppInstallerService';
-import { SUBSCRIPTION_PLANS, DeviceTrialRecord, LicenseStatusResult, UserAccount, UserAccountStatus } from './LicenseService';
-import { readSmtpConfigFromEnv, sendPasswordResetEmail, SmtpConfig } from './SmtpMailer';
+import {
+  SUBSCRIPTION_PLANS,
+  VIETQR_BANK_CONFIG,
+  buildVietQrUrl,
+  DeviceTrialRecord,
+  LicenseStatusResult,
+  PaymentRequestRecord,
+  PaymentRequestStatus,
+  UserAccount,
+  UserAccountStatus,
+} from './LicenseService';
+import { readSmtpConfigFromEnv, sendPasswordResetEmail, sendPaymentRequestAdminEmail, SmtpConfig } from './SmtpMailer';
+import { GoogleOAuthConfig, GoogleUserProfile, readGoogleOAuthConfigFromEnv } from './GoogleOAuthService';
+
+interface MongoPaymentRequestDoc extends Document {
+  _id: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  planId: '1m' | '3m' | '6m' | '1y';
+  planName: string;
+  amountVnd: number;
+  transferContent: string;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  qrUrl: string;
+  status: PaymentRequestStatus;
+  createdAt: Date | number;
+  updatedAt: Date | number;
+  confirmedSentAt?: Date | number;
+  resolvedAt?: Date | number;
+}
 
 interface MongoUserDocument extends Document {
   _id: string;
@@ -28,6 +60,9 @@ interface MongoUserDocument extends Document {
   resetCodeHash?: string;
   resetCodeExpiresAt?: Date | number;
   resetRequestedAt?: Date | number;
+  authProvider?: 'local' | 'google';
+  googleId?: string;
+  avatarUrl?: string;
 }
 
 let userCollectionPromise: Promise<Collection<MongoUserDocument>> | undefined;
@@ -142,12 +177,15 @@ export class MongoLicenseService {
       passwordHash: document.passwordHash,
       role: isAdmin ? 'admin' : 'user',
       status,
-      planId: (document.planId as UserAccount['planId']) || (isAdmin ? '1y' : 'trial_3d'),
+      planId: (document.planId as UserAccount['planId']) || (isAdmin ? '1y' : status === 'unlicensed' ? 'none' : 'trial_3d'),
       registeredAt: createdAt,
       approvedAt: toEpoch(document.approvedAt) || undefined,
       expiresAt,
       licenseKey: document.licenseKey,
       issuedBy: document.issuedBy || 'OfficeX',
+      authProvider: document.authProvider || (document.googleId ? 'google' : 'local'),
+      googleId: document.googleId,
+      avatarUrl: document.avatarUrl,
       registeredDeviceFingerprint: document.registeredDeviceFingerprint,
       registeredIp: document.registeredIp,
       lastAutoUninstallAt: toEpoch(document.lastAutoUninstallAt) || undefined,
@@ -291,6 +329,8 @@ export class MongoLicenseService {
         user: null,
         isAdmin: false,
         isPendingApproval: false,
+        isUnlicensed: false,
+        requiresPurchase: false,
         canAccessApps: false,
         isExpired: true,
         isTrial: false,
@@ -302,24 +342,29 @@ export class MongoLicenseService {
 
     const isAdmin = currentUser.role === 'admin';
     const isPendingApproval = currentUser.status === 'pending';
-    const isApproved = currentUser.status === 'approved';
+    const isUnlicensed = !isAdmin && currentUser.status === 'unlicensed';
+    const isApproved = currentUser.status === 'approved' || isAdmin;
     const isExpired = !isApproved || (!isAdmin && Date.now() >= currentUser.expiresAt);
-    const canAccessApps = isApproved && !isExpired;
+    const canAccessApps = isAdmin || (isApproved && !isExpired);
+    const requiresPurchase = !canAccessApps;
     const isTrial = currentUser.planId === 'trial_3d';
     const remainingMs = isAdmin ? Number.MAX_SAFE_INTEGER : isApproved ? Math.max(0, currentUser.expiresAt - Date.now()) : 0;
     const days = isAdmin ? 0 : Math.floor(remainingMs / 86400000);
     const hours = Math.floor((remainingMs % 86400000) / 3600000);
     const minutes = Math.floor((remainingMs % 3600000) / 60000);
     const seconds = Math.floor((remainingMs % 60000) / 1000);
-    const formatted = isPendingApproval ? 'Đang chờ Admin duyệt'
-      : currentUser.status === 'blocked' ? 'Tài khoản bị khóa'
-        : currentUser.status === 'rejected' ? 'Đã bị từ chối'
-          : isExpired ? 'Đã hết hạn'
-            : isAdmin ? 'Vô hạn (Admin VIP)'
-              : days > 0 ? `${days} ngày ${hours} giờ còn lại`
-                : hours > 0 ? `${hours} giờ ${minutes} phút còn lại`
-                  : `${minutes} phút ${seconds} giây còn lại`;
-    const plan = SUBSCRIPTION_PLANS[currentUser.planId] || SUBSCRIPTION_PLANS.trial_3d;
+    const formatted = isUnlicensed ? 'Chưa có bản quyền'
+      : isPendingApproval ? 'Đang chờ Admin duyệt'
+        : currentUser.status === 'blocked' ? 'Tài khoản bị khóa'
+          : currentUser.status === 'rejected' ? 'Đã bị từ chối'
+            : isExpired ? 'Đã hết hạn'
+              : isAdmin ? 'Vô hạn (Admin VIP)'
+                : days > 0 ? `${days} ngày ${hours} giờ còn lại`
+                  : hours > 0 ? `${hours} giờ ${minutes} phút còn lại`
+                    : `${minutes} phút ${seconds} giây còn lại`;
+    const plan = currentUser.planId === 'none'
+      ? { id: 'none', name: 'Chưa mua bản quyền' }
+      : (SUBSCRIPTION_PLANS[currentUser.planId] || { id: 'none', name: 'Chưa mua bản quyền' });
     const licenseKey = currentUser.licenseKey || `WPS-2026-${crypto.createHash('sha256').update(currentUser.id + currentUser.email).digest('hex').substring(0, 16).toUpperCase()}`;
 
     return {
@@ -336,12 +381,20 @@ export class MongoLicenseService {
         registeredAtFormatted: new Date(currentUser.registeredAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
         approvedAt: currentUser.approvedAt,
         expiresAt: currentUser.expiresAt,
-        expiresAtFormatted: isAdmin ? 'Vô Hạn (VIP Vĩnh Viễn)' : new Date(currentUser.expiresAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
+        expiresAtFormatted: isAdmin
+          ? 'Vô Hạn (VIP Vĩnh Viễn)'
+          : isUnlicensed || currentUser.expiresAt <= 0
+            ? 'Chưa kích hoạt'
+            : new Date(currentUser.expiresAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
         licenseKey,
         issuedBy: currentUser.issuedBy || 'OfficeX',
+        authProvider: currentUser.authProvider || 'local',
+        avatarUrl: currentUser.avatarUrl,
       },
       isAdmin,
       isPendingApproval,
+      isUnlicensed,
+      requiresPurchase,
       canAccessApps,
       isExpired,
       isTrial,
@@ -621,19 +674,301 @@ export class MongoLicenseService {
     return { success: true, message: `Đã gia hạn ${additionalDays} ngày cho ${target.email}.`, user: publicUser(this.toAccount(updated)) };
   }
 
+  public async resolveGoogleOAuthConfig(): Promise<GoogleOAuthConfig | null> {
+    const fromEnv = readGoogleOAuthConfigFromEnv();
+    if (fromEnv) return fromEnv;
+    try {
+      const users = await getUserCollection();
+      const sysCol = users.db.collection<{ _id: string; config?: Partial<GoogleOAuthConfig> }>('SystemConfig');
+      const doc = await sysCol.findOne({ _id: 'google_oauth_config' });
+      const c = doc?.config;
+      if (c && c.clientId) {
+        return {
+          clientId: String(c.clientId).trim(),
+          ...(c.clientSecret ? { clientSecret: String(c.clientSecret).trim() } : {}),
+        };
+      }
+    } catch (err) {
+      console.warn('[GoogleOAuth] Could not load google_oauth_config from MongoDB:', err);
+    }
+    return null;
+  }
+
+  public async loginWithGoogle(
+    profile: GoogleUserProfile,
+  ): Promise<{ success: boolean; message: string; user?: Omit<UserAccount, 'passwordHash'>; isNew?: boolean; requiresPurchase?: boolean }> {
+    const email = profile.email?.trim().toLowerCase();
+    if (!email || !profile.googleId) {
+      return { success: false, message: 'Không nhận được thông tin email hợp lệ từ Google.' };
+    }
+
+    const users = await getUserCollection();
+    const existing = await users.findOne({ email });
+    const now = new Date();
+
+    if (existing) {
+      const account = this.toAccount(existing);
+      if (account.status === 'blocked') {
+        return { success: false, message: `Tài khoản ${email} đã bị khóa. Vui lòng liên hệ Quản trị viên.` };
+      }
+      const updated = await users.findOneAndUpdate(
+        { _id: existing._id },
+        {
+          $set: {
+            googleId: profile.googleId,
+            authProvider: 'google',
+            ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+            ...(existing.displayName ? {} : { displayName: profile.fullName }),
+            lastLoginAt: now,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      const user = this.toAccount(updated || existing);
+      this.writeCurrentUserId(user.id);
+      this.writeCachedUser(user);
+      const hasLicense = user.role === 'admin' || (user.status === 'approved' && Date.now() < user.expiresAt);
+      return {
+        success: true,
+        isNew: false,
+        requiresPurchase: !hasLicense,
+        message: hasLicense
+          ? `Đăng nhập Google thành công! Chào mừng ${user.fullName}.`
+          : `Đăng nhập Google thành công! Tài khoản chưa có bản quyền — vui lòng chọn gói để sử dụng ứng dụng.`,
+        user: publicUser(user),
+      };
+    }
+
+    // Create new Google user directly in UNLICENSED state so they can enter Launcher
+    // and see the purchase/pricing modal whenever they click any Office app.
+    const doc: MongoUserDocument = {
+      _id: crypto.randomUUID(),
+      email,
+      passwordHash: '',
+      displayName: profile.fullName || email.split('@')[0],
+      role: 'USER',
+      isActive: true,
+      licenseStatus: 'UNLICENSED',
+      planId: 'none',
+      authProvider: 'google',
+      googleId: profile.googleId,
+      avatarUrl: profile.avatarUrl,
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: now,
+      expiresAt: new Date(0),
+      licenseKey: '',
+      issuedBy: 'OfficeX',
+      registeredDeviceFingerprint: this.getDeviceFingerprintInfo().deviceId,
+      registeredIp: this.getDeviceFingerprintInfo().primaryIp,
+    };
+
+    try {
+      await users.insertOne(doc);
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        return this.loginWithGoogle(profile);
+      }
+      throw err;
+    }
+
+    const user = this.toAccount(doc);
+    this.writeCurrentUserId(user.id);
+    this.writeCachedUser(user);
+    return {
+      success: true,
+      isNew: true,
+      requiresPurchase: true,
+      message: `Chào mừng ${user.fullName}! Tài khoản chưa có bản quyền — hãy chọn gói để mở khóa Word, Excel, PowerPoint & AI.`,
+      user: publicUser(user),
+    };
+  }
+
+  private async getPaymentCollection(): Promise<Collection<MongoPaymentRequestDoc>> {
+    const users = await getUserCollection();
+    return users.db.collection<MongoPaymentRequestDoc>('PaymentRequests');
+  }
+
+  private toPaymentRecord(doc: MongoPaymentRequestDoc): PaymentRequestRecord {
+    return {
+      id: doc._id,
+      userId: doc.userId,
+      email: doc.email,
+      fullName: doc.fullName,
+      planId: doc.planId,
+      planName: doc.planName,
+      amountVnd: doc.amountVnd,
+      transferContent: doc.transferContent,
+      bankCode: doc.bankCode,
+      bankName: doc.bankName,
+      accountNumber: doc.accountNumber,
+      accountName: doc.accountName,
+      qrUrl: doc.qrUrl,
+      status: doc.status,
+      createdAt: toEpoch(doc.createdAt, Date.now()),
+      updatedAt: toEpoch(doc.updatedAt, Date.now()),
+      confirmedSentAt: toEpoch(doc.confirmedSentAt) || undefined,
+      resolvedAt: toEpoch(doc.resolvedAt) || undefined,
+    };
+  }
+
+  public async createPaymentRequest(
+    planId: '1m' | '3m' | '6m' | '1y',
+  ): Promise<{ success: boolean; message: string; request?: PaymentRequestRecord }> {
+    const current = await this.getCurrentUser();
+    if (!current) return { success: false, message: 'Vui lòng đăng nhập trước khi mua bản quyền.' };
+    if (current.status === 'blocked') return { success: false, message: 'Tài khoản đã bị khóa.' };
+    const plan = SUBSCRIPTION_PLANS[planId];
+    if (!plan || plan.id === 'trial_3d' || plan.amountVnd <= 0) {
+      return { success: false, message: 'Gói bản quyền không hợp lệ.' };
+    }
+
+    const col = await this.getPaymentCollection();
+    const orderCode = `TL${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const transferContent = orderCode;
+    const qrUrl = buildVietQrUrl(plan.amountVnd, transferContent);
+    const now = new Date();
+    const doc: MongoPaymentRequestDoc = {
+      _id: orderCode,
+      userId: current.id,
+      email: current.email,
+      fullName: current.fullName,
+      planId: plan.id as '1m' | '3m' | '6m' | '1y',
+      planName: plan.name,
+      amountVnd: plan.amountVnd,
+      transferContent,
+      bankCode: VIETQR_BANK_CONFIG.bankCode,
+      bankName: VIETQR_BANK_CONFIG.bankName,
+      accountNumber: VIETQR_BANK_CONFIG.accountNumber,
+      accountName: VIETQR_BANK_CONFIG.accountName,
+      qrUrl,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await col.insertOne(doc);
+    return {
+      success: true,
+      message: `Đã tạo mã thanh toán ${orderCode}. Vui lòng quét mã QR VPBank và bấm "Tôi đã thanh toán".`,
+      request: this.toPaymentRecord(doc),
+    };
+  }
+
+  public async confirmPaymentSent(
+    requestId: string,
+  ): Promise<{ success: boolean; message: string; request?: PaymentRequestRecord }> {
+    const current = await this.getCurrentUser();
+    if (!current) return { success: false, message: 'Vui lòng đăng nhập.' };
+    const col = await this.getPaymentCollection();
+    const existing = await col.findOne({ _id: String(requestId || '').trim() });
+    if (!existing || existing.userId !== current.id) {
+      return { success: false, message: 'Không tìm thấy yêu cầu thanh toán.' };
+    }
+    if (existing.status === 'approved') {
+      return { success: true, message: 'Đơn thanh toán này đã được duyệt.', request: this.toPaymentRecord(existing) };
+    }
+
+    const now = new Date();
+    const updated = await col.findOneAndUpdate(
+      { _id: existing._id },
+      { $set: { status: 'awaiting_approval', confirmedSentAt: now, updatedAt: now } },
+      { returnDocument: 'after' },
+    );
+    const rec = this.toPaymentRecord(updated || existing);
+
+    // Notify admin via configured Gmail SMTP (best-effort; never fail the user's request if SMTP hiccups).
+    try {
+      const smtp = await this.resolveSmtpConfig();
+      if (smtp) {
+        const adminEmail = process.env.ADMIN_NOTIFY_EMAIL || smtp.user;
+        await sendPaymentRequestAdminEmail(smtp, adminEmail, rec);
+      }
+    } catch (err: any) {
+      console.warn('[PaymentRequest] Admin email notify failed:', err?.message || err);
+    }
+
+    return {
+      success: true,
+      message: `Đã gửi yêu cầu xác nhận đơn ${rec.id} tới Quản trị viên. Gói bản quyền sẽ được kích hoạt ngay sau khi đối chiếu.`,
+      request: rec,
+    };
+  }
+
+  public async getPaymentRequests(): Promise<PaymentRequestRecord[]> {
+    if (!(await this.isCurrentUserAdmin())) return [];
+    const col = await this.getPaymentCollection();
+    const docs = await col.find({}).sort({ createdAt: -1 }).limit(200).toArray();
+    return docs.map((d) => this.toPaymentRecord(d));
+  }
+
+  public async approvePaymentRequest(
+    requestId: string,
+  ): Promise<{ success: boolean; message: string }> {
+    if (!(await this.isCurrentUserAdmin())) return { success: false, message: 'Chỉ Admin mới được duyệt đơn thanh toán.' };
+    const col = await this.getPaymentCollection();
+    const reqDoc = await col.findOne({ _id: String(requestId || '').trim() });
+    if (!reqDoc) return { success: false, message: 'Không tìm thấy đơn thanh toán.' };
+    if (reqDoc.status === 'approved') return { success: true, message: 'Đơn này đã được duyệt trước đó.' };
+
+    const plan = SUBSCRIPTION_PLANS[reqDoc.planId];
+    if (!plan) return { success: false, message: 'Gói bản quyền không hợp lệ.' };
+
+    const users = await getUserCollection();
+    const target = await users.findOne({ _id: reqDoc.userId });
+    if (!target) return { success: false, message: 'Không tìm thấy tài khoản người dùng.' };
+
+    const account = this.toAccount(target);
+    const MAX_DATE_MS = 8640000000000000;
+    const isInfinite = account.role === 'admin' && account.expiresAt >= MAX_DATE_MS;
+    const now = new Date();
+    const licenseKey = account.licenseKey || `WPS-2026-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+    const $set: Record<string, any> = {
+      licenseStatus: 'APPROVED',
+      isActive: true,
+      planId: plan.id,
+      approvedAt: now,
+      licenseKey,
+      updatedAt: now,
+    };
+    if (!isInfinite) {
+      const baseMs = Math.max(Number.isFinite(account.expiresAt) ? account.expiresAt : 0, Date.now());
+      $set.expiresAt = new Date(Math.min(baseMs + plan.durationMs, MAX_DATE_MS));
+    }
+
+    await users.updateOne({ _id: target._id }, { $set, $unset: { lastAutoUninstallAt: '' } });
+    await col.updateOne({ _id: reqDoc._id }, { $set: { status: 'approved', resolvedAt: now, updatedAt: now } });
+    return {
+      success: true,
+      message: `Đã duyệt đơn ${reqDoc._id} và kích hoạt ${plan.name} cho ${reqDoc.email}!`,
+    };
+  }
+
+  public async rejectPaymentRequest(
+    requestId: string,
+  ): Promise<{ success: boolean; message: string }> {
+    if (!(await this.isCurrentUserAdmin())) return { success: false, message: 'Chỉ Admin mới được từ chối đơn thanh toán.' };
+    const col = await this.getPaymentCollection();
+    const reqDoc = await col.findOne({ _id: String(requestId || '').trim() });
+    if (!reqDoc) return { success: false, message: 'Không tìm thấy đơn thanh toán.' };
+    const now = new Date();
+    await col.updateOne({ _id: reqDoc._id }, { $set: { status: 'rejected', resolvedAt: now, updatedAt: now } });
+    return { success: true, message: `Đã từ chối đơn thanh toán ${reqDoc._id}.` };
+  }
+
   public async upgradePlan(planId: UserAccount['planId']): Promise<{ success: boolean; message: string }> {
     const current = await this.getCurrentUser();
-    if (!current) return { success: false, message: 'Vui lòng đăng nhập trước khi gia hạn.' };
-    if (current.status === 'blocked' || current.status === 'rejected') {
-      return { success: false, message: 'Tài khoản đã bị khóa hoặc bị từ chối. Vui lòng liên hệ Quản trị viên.' };
-    }
-    if (current.status !== 'approved' && current.role !== 'admin') {
-      return { success: false, message: 'Tài khoản đang chờ Quản trị viên phê duyệt trước khi gia hạn.' };
+    if (!current) return { success: false, message: 'Vui lòng đăng nhập trước khi mua bản quyền.' };
+    if (current.role !== 'admin') {
+      return {
+        success: false,
+        message: 'Vui lòng quét mã QR chuyển khoản VPBank và bấm "Tôi đã thanh toán" để Admin duyệt kích hoạt gói.',
+      };
     }
     const plan = SUBSCRIPTION_PLANS[planId];
     if (!plan || plan.id === 'trial_3d') return { success: false, message: 'Gói bản quyền không hợp lệ.' };
     const MAX_DATE_MS = 8640000000000000;
-    const isInfinite = current.role === 'admin' && current.expiresAt >= MAX_DATE_MS;
+    const isInfinite = current.expiresAt >= MAX_DATE_MS;
     const $set: Record<string, any> = { planId: plan.id, licenseStatus: 'APPROVED', isActive: true, updatedAt: new Date() };
     if (!isInfinite) {
       const baseMs = Math.max(Number.isFinite(current.expiresAt) ? current.expiresAt : 0, Date.now());

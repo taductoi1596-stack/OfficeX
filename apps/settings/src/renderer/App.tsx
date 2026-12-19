@@ -961,6 +961,29 @@ const AccountPanel = () => {
     }
   };
 
+  // ── Handle Google OAuth Login ────────────────────────────────────────────
+  const handleGoogleLogin = async () => {
+    setError('');
+    setSuccess('');
+    setLoading(true);
+    try {
+      const licenseApi = (window as any).electronAPI?.license;
+      const res = licenseApi?.loginWithGoogle
+        ? await licenseApi.loginWithGoogle()
+        : await invoke('license:loginWithGoogle');
+      if (res && res.success) {
+        setSuccess(res.message || 'Đăng nhập Google thành công!');
+        await fetchAccountStatus();
+      } else {
+        setError(res?.message || 'Đăng nhập Google thất bại.');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Không thể kết nối dịch vụ đăng nhập Google.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // ── Handle Reset Password (2-step code verification via Desktop IPC / MongoDB) ──
   const handleForgot = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -1391,9 +1414,24 @@ const AccountPanel = () => {
                   <LogIn size={16} /> {t('login')}
                 </Btn>
 
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleGoogleLogin()}
+                  className="w-full py-2.5 px-4 rounded-xl border border-gray-300 dark:border-gray-600 bg-white hover:bg-gray-50 text-gray-800 text-sm font-semibold shadow-sm flex items-center justify-center gap-2.5 transition-all disabled:opacity-60"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z"/>
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.88-3c-1.07.72-2.44 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.94H1.29v3.1A12 12 0 0 0 12 24z"/>
+                    <path fill="#FBBC05" d="M5.3 14.31A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.58.38-2.31v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.41l4.01-3.1z"/>
+                    <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.59l4.01 3.1C6.24 6.86 8.88 4.75 12 4.75z"/>
+                  </svg>
+                  <span>Tiếp tục với Google</span>
+                </button>
+
                 <p className="text-center text-xs text-gray-500 dark:text-gray-400 mt-4">
                   {t('no_account')}{' '}
-                  <button type="button" onClick={() => { setAuthMode('register'); setError(''); }} className="text-blue-500 font-semibold hover:underline">
+                  <button type="button" onClick={() => { setAuthMode('register'); setForgotStep('request'); setError(''); setSuccess(''); }} className="text-blue-500 font-semibold hover:underline">
                     {t('register')}
                   </button>
                 </p>

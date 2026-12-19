@@ -25,7 +25,14 @@ import { RecoveryManager } from '@officex/recovery';
 import { DialogService } from '@officex/platform-dialogs';
 import { ClipboardService } from '@officex/platform-clipboard';
 import { NotificationService } from '@officex/platform-notifications';
-import { WindowsAppInstallerService, WORKPLACE_APPS, LicenseService, SUBSCRIPTION_PLANS, AiConfigService } from '@officex/registry';
+import {
+  WindowsAppInstallerService,
+  WORKPLACE_APPS,
+  LicenseService,
+  SUBSCRIPTION_PLANS,
+  AiConfigService,
+  signInWithGoogleLoopback,
+} from '@officex/registry';
 import { app, Tray, Menu, nativeImage, BrowserWindow as ElectronBrowserWindow, ipcMain as electronIpcMain } from 'electron';
 import * as path from 'path';
 
@@ -242,28 +249,30 @@ async function openApp(appId: string, filePath?: string) {
   const licenseService = new LicenseService(_wsRoot);
   const status = await licenseService.getStatus();
   if (!status.isLoggedIn || !status.canAccessApps) {
-    console.warn(`[LicenseLock] Blocked launching ${appId} - user not logged in, pending approval, or license expired.`);
+    console.warn(`[LicenseLock] Blocked launching ${appId} - user not logged in or no active license.`);
+    const isLoggedInNoLicense = status.isLoggedIn && !status.canAccessApps;
+    const targetQuery = isLoggedInNoLicense ? 'requirePurchase=true' : 'requireAuth=true';
     try {
       const { dialog, BrowserWindow } = require('electron');
-      const msg = status.isPendingApproval
-        ? `Tài khoản ${status.user?.email || ''} đang ở trạng thái CHỜ QUẢN TRỊ VIÊN PHÊ DUYỆT.\n\nVui lòng liên hệ Admin để được phê duyệt trước khi mở ứng dụng ${appId.toUpperCase()}!`
-        : `Bạn chưa đăng nhập hoặc bản quyền Talos Office đã hết hạn.\n\nVui lòng đăng ký (3 ngày dùng thử miễn phí) hoặc đăng nhập trên Talos Office để sử dụng ${appId.toUpperCase()}!`;
+      const msg = isLoggedInNoLicense
+        ? `Tài khoản ${status.user?.email || ''} hiện chưa có bản quyền hoạt động (hoặc đã hết hạn).\n\nVui lòng xem bảng giá và mua gói bản quyền trên Talos Office để mở ${appId.toUpperCase()}!`
+        : `Bạn chưa đăng nhập hoặc bản quyền Talos Office đã hết hạn.\n\nVui lòng đăng nhập (hoặc tiếp tục với Google) trên Talos Office để sử dụng ${appId.toUpperCase()}!`;
 
       const res = await dialog.showMessageBox({
         type: 'warning',
-        title: 'Talos Office - Yêu cầu Phê duyệt & Bản quyền',
+        title: isLoggedInNoLicense ? 'Talos Office - Yêu cầu Mua Bản Quyền' : 'Talos Office - Yêu cầu Đăng nhập & Bản quyền',
         message: msg,
-        buttons: ['Mở Talos Office để Đăng nhập', 'Đóng'],
+        buttons: [isLoggedInNoLicense ? 'Xem bảng giá & Mua gói' : 'Mở Talos Office để Đăng nhập', 'Đóng'],
         defaultId: 0,
         cancelId: 1,
       });
       if (res.response === 0) {
-        openLauncher('requireAuth=true');
+        openLauncher(targetQuery);
       } else if (BrowserWindow.getAllWindows().length === 0) {
         _electronApp.quit();
       }
     } catch {
-      openLauncher('requireAuth=true');
+      openLauncher(targetQuery);
     }
     return;
   }
@@ -453,13 +462,16 @@ lifecycle.bootstrap(async () => {
             notificationService.show('Yêu cầu Đăng nhập', 'Vui lòng đăng nhập tài khoản để sử dụng ứng dụng!');
             return { success: false, requireAuth: true, message: 'Vui lòng đăng nhập để mở ứng dụng!' };
           }
-          if (licenseStatus.isPendingApproval) {
-            notificationService.show('Tài khoản Chờ duyệt', 'Tài khoản của bạn đang chờ Quản trị viên duyệt. Vui lòng liên hệ Admin để được phê duyệt!');
-            return { success: false, requireAuth: true, isPending: true, message: 'Tài khoản đang chờ Admin duyệt!' };
-          }
-          if (licenseStatus.isExpired && !licenseStatus.isAdmin) {
-            notificationService.show('Bản quyền đã hết hạn', 'Gói bản quyền đã hết hạn. Vui lòng gia hạn để tiếp tục sử dụng!');
-            return { success: false, requireAuth: true, isExpired: true, message: 'Gói bản quyền đã hết hạn!' };
+          if (!licenseStatus.canAccessApps) {
+            notificationService.show('Yêu cầu Mua Bản Quyền', 'Tài khoản chưa có bản quyền hoạt động. Vui lòng chọn gói để mở khóa ứng dụng!');
+            return {
+              success: false,
+              requirePurchase: true,
+              isUnlicensed: Boolean(licenseStatus.isUnlicensed),
+              isPending: Boolean(licenseStatus.isPendingApproval),
+              isExpired: Boolean(licenseStatus.isExpired),
+              message: 'Tài khoản chưa có bản quyền hoạt động. Vui lòng mua gói bản quyền!',
+            };
           }
 
           const appId = typeof payload === 'string' ? payload : (payload as any)?.appId;
@@ -568,6 +580,64 @@ lifecycle.bootstrap(async () => {
             broadcastLicenseChanged();
           }
           return result;
+        });
+
+        registerBoth('license:loginWithGoogle', async () => {
+          try {
+            const oauthCfg = await licenseService.resolveGoogleOAuthConfig();
+            if (!oauthCfg) {
+              return {
+                success: false,
+                message: 'Chưa cấu hình Google OAuth Client ID. Vui lòng kiểm tra .env hoặc MongoDB SystemConfig.google_oauth_config.',
+              };
+            }
+            const { shell } = require('electron');
+            const profile = await signInWithGoogleLoopback(oauthCfg, async (url: string) => {
+              await shell.openExternal(url);
+            });
+            const result = await licenseService.loginWithGoogle(profile);
+            if (result.success) {
+              notificationService.show('Đăng nhập Google thành công', result.message);
+              broadcastLicenseChanged();
+            }
+            return result;
+          } catch (err: any) {
+            console.error('[GoogleOAuth Error]', err);
+            return { success: false, message: err?.message || 'Đăng nhập Google thất bại.' };
+          }
+        });
+
+        registerBoth('license:createPaymentRequest', async (payload: any) => {
+          const planId = typeof payload === 'string' ? payload : payload?.planId;
+          return await licenseService.createPaymentRequest(planId);
+        });
+
+        registerBoth('license:confirmPaymentSent', async (payload: any) => {
+          const requestId = typeof payload === 'string' ? payload : payload?.requestId;
+          const result = await licenseService.confirmPaymentSent(requestId);
+          if (result.success) {
+            notificationService.show('Đã gửi yêu cầu duyệt', result.message);
+          }
+          return result;
+        });
+
+        registerBoth('license:admin:getPaymentRequests', async () => {
+          return await licenseService.getPaymentRequests();
+        });
+
+        registerBoth('license:admin:approvePaymentRequest', async (payload: any) => {
+          const requestId = typeof payload === 'string' ? payload : payload?.requestId;
+          const result = await licenseService.approvePaymentRequest(requestId);
+          if (result.success) {
+            notificationService.show('Đã duyệt thanh toán', result.message);
+            broadcastLicenseChanged();
+          }
+          return result;
+        });
+
+        registerBoth('license:admin:rejectPaymentRequest', async (payload: any) => {
+          const requestId = typeof payload === 'string' ? payload : payload?.requestId;
+          return await licenseService.rejectPaymentRequest(requestId);
         });
 
         registerBoth('license:upgrade', async (payload: any) => {

@@ -6,13 +6,53 @@ import { execSync } from 'child_process';
 import { WindowsAppInstallerService, WORKPLACE_APPS } from './WindowsAppInstallerService';
 
 export type UserRole = 'admin' | 'user';
-export type UserAccountStatus = 'pending' | 'approved' | 'rejected' | 'blocked';
+export type UserAccountStatus = 'unlicensed' | 'pending' | 'approved' | 'rejected' | 'blocked';
+export type PaymentRequestStatus = 'pending' | 'awaiting_approval' | 'approved' | 'rejected';
+
+export const VIETQR_BANK_CONFIG = {
+  bankCode: 'VPB',
+  bankName: 'VPBank',
+  accountNumber: '0869041596',
+  accountName: 'TA DUC TOI',
+} as const;
+
+export function buildVietQrUrl(amountVnd: number, addInfo: string): string {
+  const base = `https://img.vietqr.io/image/${VIETQR_BANK_CONFIG.bankCode}-${VIETQR_BANK_CONFIG.accountNumber}-compact2.png`;
+  const params = new URLSearchParams({
+    amount: String(Math.max(0, Math.round(amountVnd))),
+    addInfo,
+    accountName: VIETQR_BANK_CONFIG.accountName,
+  });
+  return `${base}?${params.toString()}`;
+}
+
+export interface PaymentRequestRecord {
+  id: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  planId: '1m' | '3m' | '6m' | '1y';
+  planName: string;
+  amountVnd: number;
+  transferContent: string;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  qrUrl: string;
+  status: PaymentRequestStatus;
+  createdAt: number;
+  updatedAt: number;
+  confirmedSentAt?: number;
+  resolvedAt?: number;
+}
 
 export interface SubscriptionPlan {
   id: 'trial_3d' | '1m' | '3m' | '6m' | '1y';
   name: string;
   durationDays: number;
   durationMs: number;
+  amountVnd: number;
   priceFormatted: string;
   tag?: string;
   features: string[];
@@ -24,6 +64,7 @@ export const SUBSCRIPTION_PLANS: Record<string, SubscriptionPlan> = {
     name: 'Dùng thử 3 Ngày Miễn phí',
     durationDays: 3,
     durationMs: 3 * 24 * 60 * 60 * 1000,
+    amountVnd: 0,
     priceFormatted: '0 VNĐ',
     tag: 'DÙNG THỬ (1 LẦN / MÁY)',
     features: [
@@ -38,6 +79,7 @@ export const SUBSCRIPTION_PLANS: Record<string, SubscriptionPlan> = {
     name: 'Gói 1 Tháng Cá Nhân',
     durationDays: 30,
     durationMs: 30 * 24 * 60 * 60 * 1000,
+    amountVnd: 99000,
     priceFormatted: '99.000 VNĐ / tháng',
     features: [
       'Mở khóa toàn bộ Workplace Suite trong 30 ngày',
@@ -51,6 +93,7 @@ export const SUBSCRIPTION_PLANS: Record<string, SubscriptionPlan> = {
     name: 'Gói 3 Tháng Tiêu Chuẩn',
     durationDays: 90,
     durationMs: 90 * 24 * 60 * 60 * 1000,
+    amountVnd: 269000,
     priceFormatted: '269.000 VNĐ / 3 tháng',
     tag: 'PHỔ BIẾN',
     features: [
@@ -65,6 +108,7 @@ export const SUBSCRIPTION_PLANS: Record<string, SubscriptionPlan> = {
     name: 'Gói 6 Tháng Bán Niên',
     durationDays: 180,
     durationMs: 180 * 24 * 60 * 60 * 1000,
+    amountVnd: 499000,
     priceFormatted: '499.000 VNĐ / 6 tháng',
     tag: 'TIẾT KIỆM',
     features: [
@@ -79,6 +123,7 @@ export const SUBSCRIPTION_PLANS: Record<string, SubscriptionPlan> = {
     name: 'Gói 1 Năm Trọn Gói VIP',
     durationDays: 365,
     durationMs: 365 * 24 * 60 * 60 * 1000,
+    amountVnd: 899000,
     priceFormatted: '899.000 VNĐ / năm',
     tag: 'TỐI ƯU NHẤT',
     features: [
@@ -97,12 +142,15 @@ export interface UserAccount {
   passwordHash: string;
   role: UserRole;
   status: UserAccountStatus;
-  planId: 'trial_3d' | '1m' | '3m' | '6m' | '1y';
+  planId: 'none' | 'trial_3d' | '1m' | '3m' | '6m' | '1y';
   registeredAt: number;
   approvedAt?: number;
   expiresAt: number;
   licenseKey?: string;
   issuedBy?: string;
+  authProvider?: 'local' | 'google';
+  googleId?: string;
+  avatarUrl?: string;
   registeredDeviceFingerprint?: string;
   registeredIp?: string;
   lastAutoUninstallAt?: number;
@@ -135,9 +183,13 @@ export interface LicenseStatusResult {
     expiresAtFormatted: string;
     licenseKey: string;
     issuedBy: string;
+    authProvider?: 'local' | 'google';
+    avatarUrl?: string;
   } | null;
   isAdmin: boolean;
   isPendingApproval: boolean;
+  isUnlicensed?: boolean;
+  requiresPurchase?: boolean;
   canAccessApps: boolean;
   isExpired: boolean;
   isTrial: boolean;

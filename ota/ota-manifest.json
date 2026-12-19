@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.8",
-    "releasedAt":  "2026-12-19T20:08:45Z",
-    "sha256":  "cbb15182c52262c098cbd7ea9753b28b0aff31dca851d78ce3be04092a01c5de",
-    "sizeBytes":  1444435,
+    "version":  "1.2.9",
+    "releasedAt":  "2026-12-19T20:51:34Z",
+    "sha256":  "3fb4e676695bf159913e434d2fd2f931c09f90edba1048a8261472193b14bef5",
+    "sizeBytes":  1448049,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.8: Tich hop gui email ma xac nhan 6 so qua Gmail SMTP (TLS 465) cho tinh nang Quen mat khau; dong bo cau hinh qua .env \u0026 MongoDB SystemConfig.smtp_config."
+    "notes":  "v1.2.9: Tich hop dang nhap Google OAuth 2.0 (PKCE + trinh duyet he thong), tai khoan Google moi vao thang Launcher o trang thai chua co ban quyen (bam mo Word/Excel/PPT/AI se hien bang gia), va thanh toan VietQR VPBank (0869041596 - TA DUC TOI) gui Admin duyet kem email thong bao."
 }

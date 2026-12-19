@@ -25,7 +25,11 @@ export class WindowFactory {
       const existing = this.registry.getAll().find(w => w.type === 'launcher');
       if (existing) {
         this.registry.focus(existing.id);
-        if (options.url && options.url.includes('requireAuth=true')) {
+        if (options.url && options.url.includes('requirePurchase=true')) {
+          try {
+            existing.browserWindow.webContents.send('launcher:require-purchase');
+          } catch {}
+        } else if (options.url && options.url.includes('requireAuth=true')) {
           try {
             existing.browserWindow.webContents.send('launcher:require-auth');
           } catch {}

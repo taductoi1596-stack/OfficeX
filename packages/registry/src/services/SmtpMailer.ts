@@ -311,3 +311,57 @@ export async function sendPasswordResetEmail(config: SmtpConfig, to: string, cod
 
   await sendSmtpMail(config, { to, subject, text, html });
 }
+
+export async function sendPaymentRequestAdminEmail(
+  config: SmtpConfig,
+  adminEmail: string,
+  req: {
+    id: string;
+    email: string;
+    fullName: string;
+    planName: string;
+    amountVnd: number;
+    transferContent: string;
+  },
+): Promise<void> {
+  const amountFmt = `${req.amountVnd.toLocaleString('vi-VN')} VNĐ`;
+  const subject = `[Talos Office] Yêu cầu duyệt thanh toán ${req.transferContent} (${amountFmt})`;
+  const text = [
+    'Có yêu cầu xác nhận thanh toán mới trên Talos Office:',
+    `- Mã đơn: ${req.id}`,
+    `- Tài khoản: ${req.fullName} (${req.email})`,
+    `- Gói mua: ${req.planName}`,
+    `- Số tiền: ${amountFmt}`,
+    `- Nội dung CK: ${req.transferContent}`,
+    '',
+    'Vui lòng mở Talos Office → Quản trị & Duyệt → Đơn thanh toán để kiểm tra sao kê VPBank (0869041596) và duyệt kích hoạt.',
+  ].join('\n');
+
+  const html = `
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:24px;background:#f1f5f9;font-family:'Segoe UI',Arial,sans-serif;color:#0f172a;">
+  <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;">
+    <div style="background:linear-gradient(135deg,#059669,#2563eb);padding:18px 24px;color:#ffffff;">
+      <h1 style="margin:0;font-size:17px;">Talos Office — Yêu cầu duyệt thanh toán</h1>
+      <p style="margin:4px 0 0;font-size:12px;opacity:0.9;">VPBank • 0869041596 • TA DUC TOI</p>
+    </div>
+    <div style="padding:22px 24px;font-size:13px;line-height:1.6;">
+      <table style="width:100%;border-collapse:collapse;">
+        <tr><td style="padding:6px 0;color:#64748b;">Mã đơn</td><td style="padding:6px 0;font-weight:700;text-align:right;">${req.id}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Tài khoản</td><td style="padding:6px 0;text-align:right;"><strong>${req.fullName}</strong> (${req.email})</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Gói bản quyền</td><td style="padding:6px 0;font-weight:700;text-align:right;color:#2563eb;">${req.planName}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Số tiền</td><td style="padding:6px 0;font-weight:800;text-align:right;color:#059669;font-size:15px;">${amountFmt}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Nội dung CK</td><td style="padding:6px 0;font-family:'Courier New',monospace;font-weight:700;text-align:right;">${req.transferContent}</td></tr>
+      </table>
+      <p style="margin:18px 0 0;font-size:12px;color:#475569;">
+        Vui lòng đối chiếu sao kê ngân hàng rồi mở <strong>Talos Office → Quản trị &amp; Duyệt → Đơn thanh toán</strong> để kích hoạt gói cho khách hàng.
+      </p>
+    </div>
+  </div>
+</body>
+</html>`.trim();
+
+  await sendSmtpMail(config, { to: adminEmail, subject, text, html });
+}
