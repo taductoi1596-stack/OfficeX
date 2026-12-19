@@ -1,0 +1,472 @@
+import { Browser } from '@capacitor/browser';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Preferences } from '@capacitor/preferences';
+import { Share } from '@capacitor/share';
+import type {
+  AppKind,
+  BankInfo,
+  LicenseStatus,
+  MobileVersionInfo,
+  PaymentRequest,
+  PlanInfo,
+  RecentDocument,
+} from '../types';
+
+export const API_BASE_URL = 'https://office-api.downloadtainguyen.com/api/v1';
+export const GOOGLE_ANDROID_CLIENT_ID =
+  '27218421232-hj4lvegr4u6bnpot1p9ircilepdhr564.apps.googleusercontent.com';
+export const APP_VERSION = '1.0.0';
+
+export const DEFAULT_BANK: BankInfo = {
+  bankCode: 'VPB',
+  bankName: 'VPBank',
+  accountNumber: '0869041596',
+  accountName: 'TA DUC TOI',
+};
+
+export const DEFAULT_PLANS: PlanInfo[] = [
+  { id: '1m', name: 'Gói 1 Tháng Cá Nhân', durationDays: 30, amountVnd: 99000, priceFormatted: '99.000 VNĐ' },
+  { id: '3m', name: 'Gói 3 Tháng Tiêu Chuẩn', durationDays: 90, amountVnd: 269000, priceFormatted: '269.000 VNĐ', badge: 'PHỔ BIẾN' },
+  { id: '6m', name: 'Gói 6 Tháng Bán Niên', durationDays: 180, amountVnd: 499000, priceFormatted: '499.000 VNĐ', badge: 'TIẾT KIỆM' },
+  { id: '1y', name: 'Gói 1 Năm Trọn Gói VIP', durationDays: 365, amountVnd: 899000, priceFormatted: '899.000 VNĐ', badge: 'TỐI ƯU NHẤT' },
+];
+
+const KEY_ACCESS_TOKEN = 'talos_access_token';
+const KEY_REFRESH_TOKEN = 'talos_refresh_token';
+const KEY_USER_ID = 'talos_user_id';
+const KEY_RECENT_DOCS = 'talos_recent_docs';
+const KEY_REMEMBER_EMAIL = 'talos_remember_email';
+
+async function prefGet(key: string): Promise<string | null> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const res = await Preferences.get({ key });
+      return res.value;
+    }
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+async function prefSet(key: string, value: string): Promise<void> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      await Preferences.set({ key, value });
+      return;
+    }
+    window.localStorage.setItem(key, value);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function prefRemove(key: string): Promise<void> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      await Preferences.remove({ key });
+      return;
+    }
+    window.localStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+function unwrapData<T>(json: any): T {
+  if (json && typeof json === 'object' && 'data' in json && json.success === true) {
+    return json.data as T;
+  }
+  return json as T;
+}
+
+class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const PlatformBridge = {
+  apiBaseUrl: API_BASE_URL,
+
+  async getTokens() {
+    const [accessToken, refreshToken, userId] = await Promise.all([
+      prefGet(KEY_ACCESS_TOKEN),
+      prefGet(KEY_REFRESH_TOKEN),
+      prefGet(KEY_USER_ID),
+    ]);
+    return { accessToken, refreshToken, userId };
+  },
+
+  async saveTokens(accessToken: string, refreshToken: string, userId?: string) {
+    await prefSet(KEY_ACCESS_TOKEN, accessToken);
+    await prefSet(KEY_REFRESH_TOKEN, refreshToken);
+    if (userId) await prefSet(KEY_USER_ID, userId);
+  },
+
+  async clearTokens() {
+    await Promise.all([
+      prefRemove(KEY_ACCESS_TOKEN),
+      prefRemove(KEY_REFRESH_TOKEN),
+      prefRemove(KEY_USER_ID),
+    ]);
+  },
+
+  async getRememberedEmail(): Promise<string> {
+    return (await prefGet(KEY_REMEMBER_EMAIL)) || '';
+  },
+
+  async setRememberedEmail(email: string) {
+    if (email) {
+      await prefSet(KEY_REMEMBER_EMAIL, email);
+    } else {
+      await prefRemove(KEY_REMEMBER_EMAIL);
+    }
+  },
+
+  async request<T>(
+    path: string,
+    opts: { method?: 'GET' | 'POST'; body?: unknown; auth?: boolean; retry?: boolean } = {},
+  ): Promise<T> {
+    const { method = 'GET', body, auth = true, retry = true } = opts;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (auth) {
+      const { accessToken } = await this.getTokens();
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    }
+
+    const res = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    if (res.status === 401 && auth && retry) {
+      const refreshed = await this.tryRefreshToken();
+      if (refreshed) {
+        return this.request<T>(path, { method, body, auth, retry: false });
+      }
+    }
+
+    let json: any = null;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+
+    if (!res.ok) {
+      const msg =
+        (Array.isArray(json?.message) ? json.message.join(', ') : json?.message) ||
+        json?.error ||
+        `HTTP ${res.status}`;
+      throw new ApiError(String(msg), res.status);
+    }
+
+    return unwrapData<T>(json);
+  },
+
+  async tryRefreshToken(): Promise<boolean> {
+    const { userId, refreshToken } = await this.getTokens();
+    if (!userId || !refreshToken) return false;
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, refreshToken }),
+      });
+      if (!res.ok) {
+        await this.clearTokens();
+        return false;
+      }
+      const data = unwrapData<{ accessToken: string; refreshToken: string }>(await res.json());
+      if (data?.accessToken && data?.refreshToken) {
+        await this.saveTokens(data.accessToken, data.refreshToken, userId);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  },
+
+  auth: {
+    async loginWithEmail(email: string, password: string): Promise<LicenseStatus> {
+      const data = await PlatformBridge.request<{ accessToken: string; refreshToken: string }>(
+        '/auth/login',
+        { method: 'POST', body: { email: email.trim().toLowerCase(), password }, auth: false },
+      );
+      await PlatformBridge.saveTokens(data.accessToken, data.refreshToken);
+      const status = await PlatformBridge.license.getStatus();
+      await prefSet(KEY_USER_ID, status.user.id);
+      return status;
+    },
+
+    async register(email: string, password: string, displayName: string) {
+      return PlatformBridge.request<{ pending: boolean; message: string }>('/auth/register', {
+        method: 'POST',
+        body: { email: email.trim().toLowerCase(), password, displayName: displayName.trim() },
+        auth: false,
+      });
+    },
+
+    async loginWithGoogleIdToken(idToken: string): Promise<LicenseStatus> {
+      const data = await PlatformBridge.request<{
+        accessToken: string;
+        refreshToken: string;
+        licenseStatus: LicenseStatus;
+      }>('/auth/google', {
+        method: 'POST',
+        body: { idToken },
+        auth: false,
+      });
+      await PlatformBridge.saveTokens(data.accessToken, data.refreshToken, data.licenseStatus?.user?.id);
+      return data.licenseStatus;
+    },
+
+    async startNativeGoogleSignIn(): Promise<string> {
+      return new Promise((resolve, reject) => {
+        if (!window.TalosNative?.signInWithGoogle) {
+          reject(
+            new Error(
+              'Google Sign-In native chỉ hoạt động khi chạy trên ứng dụng Android APK. Bạn có thể đăng nhập bằng Email/Mật khẩu.',
+            ),
+          );
+          return;
+        }
+        const timer = window.setTimeout(() => {
+          reject(new Error('Hết thời gian chờ đăng nhập Google.'));
+        }, 120000);
+
+        window.__onTalosGoogleSignIn = (raw: string) => {
+          window.clearTimeout(timer);
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed.ok && parsed.idToken) {
+              resolve(parsed.idToken);
+            } else {
+              reject(new Error(parsed.error || 'Đã hủy đăng nhập Google.'));
+            }
+          } catch {
+            reject(new Error('Phản hồi Google Sign-In không hợp lệ.'));
+          }
+        };
+
+        try {
+          window.TalosNative.signInWithGoogle(GOOGLE_ANDROID_CLIENT_ID);
+        } catch (err: any) {
+          window.clearTimeout(timer);
+          reject(err);
+        }
+      });
+    },
+
+    async forgotPassword(email: string) {
+      return PlatformBridge.request<{ success: boolean; message: string }>('/auth/forgot-password', {
+        method: 'POST',
+        body: { email: email.trim().toLowerCase() },
+        auth: false,
+      });
+    },
+
+    async resetPassword(email: string, code: string, newPassword: string) {
+      return PlatformBridge.request<{ success: boolean; message: string }>('/auth/reset-password', {
+        method: 'POST',
+        body: { email: email.trim().toLowerCase(), code: code.trim(), newPassword },
+        auth: false,
+      });
+    },
+
+    async logout() {
+      try {
+        const { refreshToken } = await PlatformBridge.getTokens();
+        if (refreshToken) {
+          await PlatformBridge.request('/auth/logout', {
+            method: 'POST',
+            body: { refreshToken },
+          });
+        }
+      } catch {
+        // ignore network errors on logout
+      }
+      try {
+        window.TalosNative?.signOutGoogle?.();
+      } catch {
+        // ignore
+      }
+      await PlatformBridge.clearTokens();
+    },
+  },
+
+  license: {
+    async getStatus(): Promise<LicenseStatus> {
+      return PlatformBridge.request<LicenseStatus>('/license/status', { method: 'GET' });
+    },
+
+    async createPaymentRequest(planId: string): Promise<{ success: boolean; request: PaymentRequest }> {
+      return PlatformBridge.request('/payments', { method: 'POST', body: { planId } });
+    },
+
+    async confirmPaymentSent(requestId: string): Promise<{ success: boolean; message: string; request: PaymentRequest }> {
+      return PlatformBridge.request(`/payments/${encodeURIComponent(requestId)}/confirm-sent`, {
+        method: 'POST',
+      });
+    },
+
+    async listAdminPayments() {
+      return PlatformBridge.request<PaymentRequest[]>('/admin/payments', { method: 'GET' });
+    },
+
+    async approveAdminPayment(requestId: string) {
+      return PlatformBridge.request<{ success: boolean; message: string }>(
+        `/admin/payments/${encodeURIComponent(requestId)}/approve`,
+        { method: 'POST' },
+      );
+    },
+
+    async rejectAdminPayment(requestId: string) {
+      return PlatformBridge.request<{ success: boolean; message: string }>(
+        `/admin/payments/${encodeURIComponent(requestId)}/reject`,
+        { method: 'POST' },
+      );
+    },
+  },
+
+  ai: {
+    async chat(appId: 'word' | 'excel' | 'powerpoint' | 'ai', messages: Array<{ role: string; content: string }>) {
+      return PlatformBridge.request<{ model: string; reply: string }>('/ai/chat', {
+        method: 'POST',
+        body: { appId, messages },
+      });
+    },
+  },
+
+  files: {
+    async getRecentDocs(): Promise<RecentDocument[]> {
+      try {
+        const raw = await prefGet(KEY_RECENT_DOCS);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    },
+
+    async addRecentDoc(doc: Omit<RecentDocument, 'updatedAt'>): Promise<RecentDocument[]> {
+      const existing = await this.getRecentDocs();
+      const updated: RecentDocument[] = [
+        { ...doc, updatedAt: Date.now() },
+        ...existing.filter((d) => d.id !== doc.id),
+      ].slice(0, 20);
+      await prefSet(KEY_RECENT_DOCS, JSON.stringify(updated));
+      return updated;
+    },
+
+    async removeRecentDoc(id: string): Promise<RecentDocument[]> {
+      const existing = await this.getRecentDocs();
+      const updated = existing.filter((d) => d.id !== id);
+      await prefSet(KEY_RECENT_DOCS, JSON.stringify(updated));
+      return updated;
+    },
+
+    async saveBinaryAndShare(fileName: string, base64Data: string, mimeType: string, share = true) {
+      if (Capacitor.isNativePlatform()) {
+        const safeName = fileName.replace(/[^a-zA-Z0-9._-\u00C0-\u024F\u1E00-\u1EFF ]/g, '_');
+        const path = `TalosOffice/${safeName}`;
+        const result = await Filesystem.writeFile({
+          path,
+          data: base64Data,
+          directory: Directory.Documents,
+          recursive: true,
+        });
+        if (share) {
+          await Share.share({
+            title: safeName,
+            text: `Tệp tạo từ Talos Office: ${safeName}`,
+            url: result.uri,
+            dialogTitle: 'Chia sẻ / Lưu tệp',
+          });
+        }
+        return result.uri;
+      }
+
+      // Web fallback download
+      const bin = atob(base64Data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return fileName;
+    },
+
+    async saveJsonDoc(id: string, content: string) {
+      if (Capacitor.isNativePlatform()) {
+        await Filesystem.writeFile({
+          path: `TalosOffice/drafts/${id}.json`,
+          data: content,
+          directory: Directory.Data,
+          encoding: Encoding.UTF8,
+          recursive: true,
+        });
+        return;
+      }
+      await prefSet(`talos_draft_${id}`, content);
+    },
+
+    async loadJsonDoc(id: string): Promise<string | null> {
+      try {
+        if (Capacitor.isNativePlatform()) {
+          const res = await Filesystem.readFile({
+            path: `TalosOffice/drafts/${id}.json`,
+            directory: Directory.Data,
+            encoding: Encoding.UTF8,
+          });
+          return typeof res.data === 'string' ? res.data : null;
+        }
+        return await prefGet(`talos_draft_${id}`);
+      } catch {
+        return null;
+      }
+    },
+
+    detectAppFromName(name: string): AppKind | null {
+      const lower = name.toLowerCase();
+      if (/\.(docx|doc|rtf|txt|md)$/.test(lower)) return 'word';
+      if (/\.(xlsx|xls|csv)$/.test(lower)) return 'excel';
+      if (/\.(pptx|ppt)$/.test(lower)) return 'powerpoint';
+      return null;
+    },
+  },
+
+  shell: {
+    async checkVersion(): Promise<MobileVersionInfo> {
+      return PlatformBridge.request<MobileVersionInfo>('/mobile/version', { auth: false });
+    },
+
+    async checkHealth(): Promise<boolean> {
+      try {
+        await PlatformBridge.request('/health', { auth: false });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    async openExternal(url: string) {
+      if (Capacitor.isNativePlatform()) {
+        await Browser.open({ url });
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    },
+  },
+};

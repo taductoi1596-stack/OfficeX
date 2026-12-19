@@ -12,6 +12,7 @@ import { StorageModule } from './modules/storage/storage.module';
 import { CollaborationModule } from './modules/collaboration/collaboration.module';
 import { AiModule } from './modules/ai/ai.module';
 import { JobsModule } from './modules/jobs/jobs.module';
+import { MobileModule } from './modules/mobile/mobile.module';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
@@ -34,6 +35,7 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
     CollaborationModule,
     AiModule,
     JobsModule,
+    MobileModule,
   ],
   controllers: [],
   providers: [

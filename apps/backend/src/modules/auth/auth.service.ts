@@ -96,7 +96,7 @@ export class AuthService {
     }
 
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !user.isActive || (user.licenseStatus && user.licenseStatus !== 'APPROVED')) {
+    if (!user || !user.isActive || (user.licenseStatus && user.licenseStatus !== 'APPROVED' && user.licenseStatus !== 'UNLICENSED')) {
       throw new UnauthorizedException('User inactive or awaiting approval');
     }
 
