@@ -379,9 +379,108 @@ const applyThemeClass = (theme: string) => {
   else root.classList.remove('dark');
 };
 
+const hexToRgb = (hex: string): string => {
+  const clean = hex.replace('#', '').trim();
+  const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return '59, 130, 246';
+  const n = parseInt(full, 16);
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+};
+
+const syncPreferencesSnapshot = () => {
+  try {
+    const keys = [
+      'autoSave', 'autoSaveInterval', 'spellCheck',
+      'theme', 'accent', 'compact', 'animations', 'fontSize',
+      'notif.updates', 'notif.reminders', 'notif.sound', 'notif.desktop',
+      'privacy.analytics', 'privacy.crash',
+    ];
+    const snapshot: Record<string, unknown> = {};
+    for (const k of keys) {
+      const raw = localStorage.getItem(`officex.${k}`);
+      if (raw !== null) {
+        try { snapshot[k] = JSON.parse(raw); } catch { snapshot[k] = raw; }
+      }
+    }
+    localStorage.setItem('officex.preferences', JSON.stringify(snapshot));
+  } catch {}
+};
+
+const applyUiPreferences = () => {
+  const theme = readStoredSetting<string>('theme', 'system');
+  const accent = readStoredSetting<string>('accent', '#3b82f6');
+  const compact = readStoredSetting<boolean>('compact', false);
+  const animations = readStoredSetting<boolean>('animations', true);
+  const fontSize = readStoredSetting<string>('fontSize', 'medium');
+
+  applyThemeClass(theme);
+
+  const root = document.documentElement;
+  const accentRgb = hexToRgb(accent);
+  root.style.setProperty('--officex-accent', accent);
+  root.style.setProperty('--officex-accent-rgb', accentRgb);
+  root.style.fontSize = fontSize === 'small' ? '14px' : fontSize === 'large' ? '18px' : '16px';
+  root.classList.toggle('officex-compact', Boolean(compact));
+  root.classList.toggle('officex-no-anim', !animations);
+
+  let styleEl = document.getElementById('officex-dynamic-prefs') as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'officex-dynamic-prefs';
+    document.head.appendChild(styleEl);
+  }
+  const isCustomAccent = /^#[0-9a-fA-F]{3,6}$/.test(accent) && accent.toLowerCase() !== '#3b82f6';
+  styleEl.textContent = `
+    html.officex-compact main { padding: 1.25rem !important; }
+    html.officex-compact aside nav button { padding-top: 0.4rem !important; padding-bottom: 0.4rem !important; }
+    html.officex-compact .officex-row { padding-top: 0.625rem !important; padding-bottom: 0.625rem !important; }
+    html.officex-no-anim *, html.officex-no-anim *::before, html.officex-no-anim *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+    ${isCustomAccent ? `
+      .bg-blue-500 { background-color: ${accent} !important; }
+      .hover\\:bg-blue-600:hover { background-color: ${accent} !important; filter: brightness(0.92); }
+      .text-blue-500, .text-blue-600, .dark .dark\\:text-blue-400 { color: ${accent} !important; }
+      .border-blue-500 { border-color: ${accent} !important; }
+      .bg-blue-50 { background-color: rgba(${accentRgb}, 0.1) !important; }
+      .dark .dark\\:bg-blue-900\\/40, .dark .dark\\:bg-blue-900\\/30 { background-color: rgba(${accentRgb}, 0.22) !important; }
+      .focus\\:ring-blue-500:focus { --tw-ring-color: ${accent} !important; }
+    ` : ''}
+  `;
+  syncPreferencesSnapshot();
+};
+
+const playNotificationChime = () => {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.3);
+    setTimeout(() => { try { void ctx.close(); } catch {} }, 400);
+  } catch {}
+};
+
 const useSetting = <T,>(key: string, def: T) => {
   const [val, setVal] = useState<T>(() => readStoredSetting<T>(key, def));
-  const save = (v: T) => { setVal(v); try { localStorage.setItem(`officex.${key}`, JSON.stringify(v)); } catch {} };
+  const save = (v: T) => {
+    setVal(v);
+    try { localStorage.setItem(`officex.${key}`, JSON.stringify(v)); } catch {}
+    syncPreferencesSnapshot();
+    window.dispatchEvent(new CustomEvent('officex:prefs-changed', { detail: { key, value: v } }));
+  };
   return [val, save] as const;
 };
 
@@ -396,7 +495,7 @@ const invoke = (channel: string, ...args: any[]) => {
 
 // ─── UI Components ────────────────────────────────────────────────────────────
 const Row = ({ label, desc, children }: { label: string; desc?: string; children: React.ReactNode }) => (
-  <div className="flex items-center justify-between py-4 border-b border-gray-200 dark:border-gray-700 last:border-0">
+  <div className="officex-row flex items-center justify-between py-4 border-b border-gray-200 dark:border-gray-700 last:border-0">
     <div className="pr-4">
       <div className="font-medium text-gray-800 dark:text-gray-100">{label}</div>
       {desc && <div className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">{desc}</div>}
@@ -582,8 +681,8 @@ const AppearancePanel = () => {
   const [fontSize, setFontSize] = useSetting<string>('fontSize', 'medium');
 
   useEffect(() => {
-    applyThemeClass(theme);
-  }, [theme]);
+    applyUiPreferences();
+  }, [theme, accent, compact, animations, fontSize]);
 
   const themes = [
     { id: 'light' as const, labelKey: 'light', icon: <Sun size={20} /> },
@@ -710,6 +809,10 @@ const AccountPanel = () => {
   const [email, setEmail] = useState(initialSaved.email);
   const [password, setPassword] = useState(initialSaved.password);
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [forgotStep, setForgotStep] = useState<'request' | 'verify'>('request');
+  const [resetCode, setResetCode] = useState('');
+  const [newResetPassword, setNewResetPassword] = useState('');
+  const [confirmResetPassword, setConfirmResetPassword] = useState('');
   const [rememberPassword, setRememberPassword] = useState(initialSaved.remember);
   const [planId, setPlanId] = useState<'trial_3d' | '1m' | '3m' | '6m' | '1y'>('trial_3d');
 
@@ -858,7 +961,7 @@ const AccountPanel = () => {
     }
   };
 
-  // ── Handle Reset Password ──────────────────────────────────────────────────
+  // ── Handle Reset Password (2-step code verification via Desktop IPC / MongoDB) ──
   const handleForgot = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setError('');
@@ -867,7 +970,52 @@ const AccountPanel = () => {
       setError(t('error_fields'));
       return;
     }
-    setSuccess(`Vui lòng liên hệ Quản trị viên để đặt lại mật khẩu cho tài khoản: ${email.trim()}`);
+    setLoading(true);
+    try {
+      const licenseApi = (window as any).electronAPI?.license;
+      if (forgotStep === 'request') {
+        const res = licenseApi?.requestPasswordReset
+          ? await licenseApi.requestPasswordReset(email.trim())
+          : await invoke('license:requestPasswordReset', { email: email.trim() });
+        if (res && res.success) {
+          setForgotStep('verify');
+          setSuccess(res.message || 'Mã xác nhận 6 số đã được tạo (hiệu lực 15 phút).');
+        } else {
+          setError(res?.message || 'Chưa hỗ trợ đặt lại mật khẩu trên phiên bản này — vui lòng liên hệ Quản trị viên.');
+        }
+      } else {
+        if (!/^\d{6}$/.test(resetCode.trim())) {
+          setError('Vui lòng nhập mã xác nhận gồm 6 chữ số.');
+          return;
+        }
+        if (newResetPassword.length < 6) {
+          setError('Mật khẩu mới phải có ít nhất 6 ký tự.');
+          return;
+        }
+        if (newResetPassword !== confirmResetPassword) {
+          setError('Mật khẩu xác nhận không khớp.');
+          return;
+        }
+        const res = licenseApi?.resetPassword
+          ? await licenseApi.resetPassword({ email: email.trim(), code: resetCode.trim(), newPassword: newResetPassword })
+          : await invoke('license:resetPassword', { email: email.trim(), code: resetCode.trim(), newPassword: newResetPassword });
+        if (res && res.success) {
+          setPassword(newResetPassword);
+          setResetCode('');
+          setNewResetPassword('');
+          setConfirmResetPassword('');
+          setForgotStep('request');
+          setAuthMode('login');
+          setSuccess(res.message || 'Đặt lại mật khẩu thành công! Bạn có thể đăng nhập ngay.');
+        } else {
+          setError(res?.message || 'Mã xác nhận không đúng hoặc đã hết hạn.');
+        }
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Không thể kết nối dịch vụ đặt lại mật khẩu.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   // ── Handle Logout ──────────────────────────────────────────────────────────
@@ -1252,32 +1400,78 @@ const AccountPanel = () => {
               </form>
             )}
 
-            {/* ── Mode: FORGOT PASSWORD ── */}
+            {/* ── Mode: FORGOT PASSWORD (2-Step Reset Code) ── */}
             {authMode === 'forgot' && (
               <form onSubmit={handleForgot} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wider mb-1.5">{t('email')}</label>
                   <div className="relative">
                     <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                    <input 
-                      type="email" 
-                      placeholder="name@example.com" 
-                      value={email} 
-                      onChange={e => setEmail(e.target.value)} 
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all" 
+                    <input
+                      type="email"
+                      placeholder="name@example.com"
+                      value={email}
+                      disabled={forgotStep === 'verify'}
+                      onChange={e => setEmail(e.target.value)}
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all disabled:opacity-60"
                     />
                   </div>
                 </div>
 
+                {forgotStep === 'verify' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wider mb-1.5">Mã xác nhận (6 chữ số)</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="123456"
+                        value={resetCode}
+                        onChange={e => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm tracking-[0.35em] text-center font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                      />
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                        Mã 6 số có hiệu lực 15 phút (lấy từ Admin hoặc nhật ký hệ thống).
+                      </p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wider mb-1.5">Mật khẩu mới</label>
+                      <input
+                        type="password"
+                        placeholder="Tối thiểu 6 ký tự"
+                        value={newResetPassword}
+                        onChange={e => setNewResetPassword(e.target.value)}
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wider mb-1.5">Xác nhận mật khẩu mới</label>
+                      <input
+                        type="password"
+                        placeholder="Nhập lại mật khẩu mới"
+                        value={confirmResetPassword}
+                        onChange={e => setConfirmResetPassword(e.target.value)}
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                      />
+                    </div>
+                  </>
+                )}
+
                 <Btn type="submit" loading={loading} disabled={loading} className="w-full justify-center py-2.5">
-                  <KeyRound size={16} /> {t('reset_password')}
+                  <KeyRound size={16} /> {forgotStep === 'request' ? 'Gửi mã xác nhận đặt lại' : t('reset_password')}
                 </Btn>
 
-                <p className="text-center text-xs text-gray-500 dark:text-gray-400 mt-4">
-                  <button type="button" onClick={() => { setAuthMode('login'); setError(''); }} className="text-blue-500 font-semibold hover:underline">
+                <div className="flex items-center justify-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-4">
+                  {forgotStep === 'verify' && (
+                    <button type="button" onClick={() => { setForgotStep('request'); setResetCode(''); setError(''); setSuccess(''); }} className="text-gray-500 hover:underline">
+                      Gửi lại mã khác
+                    </button>
+                  )}
+                  <button type="button" onClick={() => { setAuthMode('login'); setForgotStep('request'); setError(''); setSuccess(''); }} className="text-blue-500 font-semibold hover:underline">
                     {t('back_to_login')}
                   </button>
-                </p>
+                </div>
               </form>
             )}
           </div>
@@ -1294,15 +1488,42 @@ const NotificationsPanel = () => {
   const [reminders, setReminders] = useSetting<boolean>('notif.reminders', true);
   const [sound, setSound] = useSetting<boolean>('notif.sound', false);
   const [desktop, setDesktop] = useSetting<boolean>('notif.desktop', true);
+  const [testNote, setTestNote] = useState('');
+
+  const handleTestNotification = async () => {
+    if (sound) playNotificationChime();
+    if (desktop) {
+      await invoke('show-notification', {
+        title: 'Talos Office',
+        body: 'Thông báo thử nghiệm đã được bật và hoạt động bình thường.',
+      });
+    }
+    const parts: string[] = [];
+    if (desktop) parts.push('Desktop');
+    if (sound) parts.push('Âm thanh');
+    setTestNote(parts.length > 0 ? `✓ Đã gửi thông báo thử (${parts.join(' + ')}).` : 'Đang tắt cả thông báo Desktop và Âm thanh.');
+    setTimeout(() => setTestNote(''), 3500);
+  };
+
   return (
     <div className="space-y-6">
-      <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('notifications')}</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('notifications')}</h2>
+        <Btn variant="outline" onClick={() => void handleTestNotification()}>
+          <Bell size={14} /> Thử thông báo
+        </Btn>
+      </div>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-1">
         <Row label={t('notif_updates')} desc={t('notif_updates_desc')}><Toggle on={updates} onChange={setUpdates} /></Row>
         <Row label={t('notif_reminders')} desc={t('notif_reminders_desc')}><Toggle on={reminders} onChange={setReminders} /></Row>
         <Row label={t('notif_sound')} desc={t('notif_sound_desc')}><Toggle on={sound} onChange={setSound} /></Row>
         <Row label={t('notif_desktop')} desc={t('notif_desktop_desc')}><Toggle on={desktop} onChange={setDesktop} /></Row>
       </div>
+      {testNote && (
+        <div className="text-xs px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800">
+          {testNote}
+        </div>
+      )}
     </div>
   );
 };
@@ -1316,8 +1537,8 @@ const PrivacyPanel = () => {
     <div className="space-y-6">
       <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('privacy')}</h2>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-1">
-        <Row label={t('analytics')} desc={t('analytics_desc')}><Toggle on={analytics} onChange={setAnalytics} /></Row>
-        <Row label={t('crash_reports')} desc={t('crash_reports_desc')}><Toggle on={crash} onChange={setCrash} /></Row>
+        <Row label={t('analytics')} desc={`${t('analytics_desc')} (${analytics ? 'Đang bật' : 'Đã tắt'})`}><Toggle on={analytics} onChange={setAnalytics} /></Row>
+        <Row label={t('crash_reports')} desc={`${t('crash_reports_desc')} (${crash ? 'Đang bật' : 'Đã tắt'})`}><Toggle on={crash} onChange={setCrash} /></Row>
       </div>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
         <h3 className="font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center gap-2"><Shield size={16} />{t('data_mgmt')}</h3>
@@ -1479,6 +1700,13 @@ const AboutPanel = ({ onVersionChange }: { onVersionChange?: (version: string) =
         setUpdating(false);
         setReadyToRestart(true);
         setProgressPct(100);
+        if (readStoredSetting<boolean>('notif.sound', false)) playNotificationChime();
+        if (readStoredSetting<boolean>('notif.desktop', true) && readStoredSetting<boolean>('notif.updates', true)) {
+          void invoke('show-notification', {
+            title: 'Talos Office — Cập nhật sẵn sàng',
+            body: 'Bản cập nhật đã tải xong. Bấm Khởi động lại để áp dụng.',
+          });
+        }
         const doneMsg = data.status || '✓ Cập nhật thành công! Bấm Khởi động lại để áp dụng.';
         setProgressStatus(doneMsg);
         setProgressText(doneMsg);
@@ -1862,9 +2090,16 @@ const AppInner = () => {
   const [appVersion, setAppVersion] = useState('1.0.0');
   const [hasUpdateBadge, setHasUpdateBadge] = useState(false);
 
-  // Apply the saved theme on startup (not only when the Appearance tab is opened).
+  // Apply all saved UI preferences (theme, accent, font size, compact, animations) on startup.
   useEffect(() => {
-    applyThemeClass(readStoredSetting<string>('theme', 'system'));
+    applyUiPreferences();
+    const onPrefs = () => applyUiPreferences();
+    window.addEventListener('officex:prefs-changed', onPrefs);
+    window.addEventListener('storage', onPrefs);
+    return () => {
+      window.removeEventListener('officex:prefs-changed', onPrefs);
+      window.removeEventListener('storage', onPrefs);
+    };
   }, []);
   useEffect(() => {
     const api = (window as any).electronAPI;
@@ -1872,13 +2107,27 @@ const AppInner = () => {
       try {
         const res = api?.getUpdateStatus ? await api.getUpdateStatus() : await invoke('update:getStatus');
         if (res?.currentVersion) setAppVersion(res.currentVersion);
-        if (typeof res?.hasUpdate === 'boolean') setHasUpdateBadge(res.hasUpdate);
+        if (typeof res?.hasUpdate === 'boolean') {
+          setHasUpdateBadge(res.hasUpdate && readStoredSetting<boolean>('notif.updates', true));
+        }
       } catch {}
     };
     void syncVer();
     const unsub = api?.onUpdateAvailable?.((info: any) => {
       if (info?.currentVersion) setAppVersion(info.currentVersion);
-      if (typeof info?.hasUpdate === 'boolean') setHasUpdateBadge(info.hasUpdate);
+      const allowUpdates = readStoredSetting<boolean>('notif.updates', true);
+      if (typeof info?.hasUpdate === 'boolean') {
+        setHasUpdateBadge(info.hasUpdate && allowUpdates);
+        if (info.hasUpdate && allowUpdates) {
+          if (readStoredSetting<boolean>('notif.sound', false)) playNotificationChime();
+          if (readStoredSetting<boolean>('notif.desktop', true) && info.latestVersion) {
+            void invoke('show-notification', {
+              title: 'Talos Office — Có bản cập nhật mới',
+              body: `Phiên bản v${info.latestVersion} đã sẵn sàng trong Cài đặt.`,
+            });
+          }
+        }
+      }
     });
     return () => { if (typeof unsub === 'function') unsub(); };
   }, []);

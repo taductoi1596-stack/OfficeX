@@ -110,6 +110,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getPlans: () => ipcRenderer.invoke('license:getPlans'),
     register: (data: any) => ipcRenderer.invoke('license:register', data),
     login: (data: any) => ipcRenderer.invoke('license:login', data),
+    requestPasswordReset: (email: string) => ipcRenderer.invoke('license:requestPasswordReset', { email }),
+    resetPassword: (data: { email: string; code: string; newPassword: string }) => ipcRenderer.invoke('license:resetPassword', data),
     upgrade: (planId: string) => ipcRenderer.invoke('license:upgrade', planId),
     logout: () => ipcRenderer.invoke('license:logout'),
     checkAndEnforce: () => ipcRenderer.invoke('license:checkAndEnforce'),

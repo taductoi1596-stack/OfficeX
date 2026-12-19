@@ -586,6 +586,19 @@ lifecycle.bootstrap(async () => {
           return result;
         });
 
+        registerBoth('license:requestPasswordReset', async (payload: any) => {
+          const email = typeof payload === 'string' ? payload : payload?.email;
+          return await licenseService.requestPasswordReset(email);
+        });
+
+        registerBoth('license:resetPassword', async (payload: any) => {
+          return await licenseService.resetPasswordWithCode(
+            payload?.email,
+            payload?.code,
+            payload?.newPassword,
+          );
+        });
+
         // ── Central AI Config & External Ollama Proxy IPC Handlers ─────────
         const aiConfigService = new AiConfigService();
         const activeAiStreams = new Map<string, () => void>();

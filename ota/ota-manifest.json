@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.5",
-    "releasedAt":  "2026-12-19T19:28:29Z",
-    "sha256":  "db07b59afd12db5e9954a4f1b52b995497fb864cba7c4a42eb66392a19f5c086",
-    "sizeBytes":  1441034,
+    "version":  "1.2.6",
+    "releasedAt":  "2026-12-19T19:45:54Z",
+    "sha256":  "de4f0543386906e043fa4680995bedf6dd5d9c8b5d28de9a3676c4bfe08434e3",
+    "sizeBytes":  1443341,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.5: Sua ID canvas-editor Word (Templates/GoTo/Find), tinh lai cong thuc Excel Templates, xoa 2 file cu loi cu phap, sua REG_EXPAND_SZ/suite count/rejectUser, va cac lo hong Backend (refresh/addMember/AI double-wrap/atomic version/WS CORS)."
+    "notes":  "v1.2.6: Ap dung truc tiep accent/compact/animations/fontSize/notif/privacy trong Settings, quy trinh Quen mat khau 2 buoc bang ma xac nhan 6 so (SHA-256 + bcrypt), va bo unit test Jest 6 suite (21 test) cho Backend."
 }

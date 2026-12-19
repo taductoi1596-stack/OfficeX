@@ -24,6 +24,9 @@ interface MongoUserDocument extends Document {
   registeredDeviceFingerprint?: string;
   registeredIp?: string;
   lastAutoUninstallAt?: Date | number;
+  resetCodeHash?: string;
+  resetCodeExpiresAt?: Date | number;
+  resetRequestedAt?: Date | number;
 }
 
 let userCollectionPromise: Promise<Collection<MongoUserDocument>> | undefined;
@@ -417,6 +420,72 @@ export class MongoLicenseService {
     this.writeCachedUser(user);
     await users.updateOne({ _id: user.id }, { $set: { lastLoginAt: new Date(), updatedAt: new Date() } });
     return { success: true, message: `Đăng nhập thành công. Chào mừng ${user.fullName}.`, user: publicUser(user) };
+  }
+
+  public async requestPasswordReset(email: string): Promise<{ success: boolean; message: string }> {
+    const trimmedEmail = email?.trim().toLowerCase();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      return { success: false, message: 'Vui lòng nhập địa chỉ email hợp lệ.' };
+    }
+    const genericMsg = 'Nếu email tồn tại trong hệ thống, mã xác nhận 6 số đã được tạo (hiệu lực 15 phút). Liên hệ Admin hoặc kiểm tra nhật ký hệ thống để nhận mã.';
+    const users = await getUserCollection();
+    const document = await users.findOne({ email: trimmedEmail });
+    if (!document) {
+      return { success: true, message: genericMsg };
+    }
+    const account = this.toAccount(document);
+    if (account.status === 'blocked' || account.status === 'rejected') {
+      return { success: false, message: 'Tài khoản đã bị khóa hoặc từ chối. Vui lòng liên hệ Quản trị viên.' };
+    }
+    const code = String(crypto.randomInt(100000, 1000000));
+    const resetCodeHash = crypto.createHash('sha256').update(code).digest('hex');
+    const resetCodeExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    await users.updateOne(
+      { _id: document._id },
+      { $set: { resetCodeHash, resetCodeExpiresAt, resetRequestedAt: new Date(), updatedAt: new Date() } },
+    );
+    console.log(`[PasswordReset] Code for ${trimmedEmail}: ${code} (expires in 15m)`);
+    return { success: true, message: genericMsg };
+  }
+
+  public async resetPasswordWithCode(
+    email: string,
+    code: string,
+    newPassword: string,
+  ): Promise<{ success: boolean; message: string }> {
+    const trimmedEmail = email?.trim().toLowerCase();
+    const trimmedCode = String(code || '').trim();
+    if (!trimmedEmail || !/^\d{6}$/.test(trimmedCode)) {
+      return { success: false, message: 'Vui lòng nhập email và mã xác nhận gồm 6 chữ số.' };
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return { success: false, message: 'Mật khẩu mới phải có ít nhất 6 ký tự.' };
+    }
+    const users = await getUserCollection();
+    const document = await users.findOne({ email: trimmedEmail });
+    if (!document || !document.resetCodeHash || !document.resetCodeExpiresAt) {
+      return { success: false, message: 'Mã xác nhận không hợp lệ hoặc chưa được yêu cầu.' };
+    }
+    const expiresMs = document.resetCodeExpiresAt instanceof Date
+      ? document.resetCodeExpiresAt.getTime()
+      : Number(document.resetCodeExpiresAt);
+    if (!Number.isFinite(expiresMs) || expiresMs < Date.now()) {
+      return { success: false, message: 'Mã xác nhận đã hết hạn. Vui lòng yêu cầu mã mới.' };
+    }
+    const expected = Buffer.from(document.resetCodeHash, 'hex');
+    const actual = Buffer.from(crypto.createHash('sha256').update(trimmedCode).digest('hex'), 'hex');
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+      return { success: false, message: 'Mã xác nhận không chính xác.' };
+    }
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await users.updateOne(
+      { _id: document._id },
+      {
+        $set: { passwordHash, updatedAt: new Date() },
+        $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '' },
+      },
+    );
+    return { success: true, message: 'Đặt lại mật khẩu thành công! Bạn có thể đăng nhập bằng mật khẩu mới.' };
   }
 
   public async logout(): Promise<{ success: boolean; message: string }> {
