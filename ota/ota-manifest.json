@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.11",
-    "releasedAt":  "2026-12-19T21:19:54Z",
-    "sha256":  "82ac7fda855cbcc229b07b503f9ed369827b67063e8497ea071b9949790bccae",
-    "sizeBytes":  1458408,
+    "version":  "1.2.12",
+    "releasedAt":  "2026-12-20T11:12:26Z",
+    "sha256":  "b873c382589cc056b9f7c55c1eaa815b32e9fecefa2800d16a4730cebc9c9612",
+    "sizeBytes":  1459377,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.11: Thu vien 36 mau tai lieu Viet hoa (12 Word, 12 Excel, 12 PowerPoint) co tim kiem, loc chu de, mini preview, popup xem nhanh va phan trang (8/12/16 mau moi trang)."
+    "notes":  "v1.2.12: Va loi bao mat XSS Print Preview (PowerPoint, Excel), nang cap Admin Launcher (hien thi user unlicensed/approving, bao loi day du, chan xoa han Admin/user tra phi), fix Word template sections \u0026 styleId, fix header in dam mau Excel, bao ve mat khau cuc bo (bo fallback base64), va toi uu IPC/PDF/luu file Word."
 }
