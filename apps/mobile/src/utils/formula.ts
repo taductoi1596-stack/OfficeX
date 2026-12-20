@@ -1,5 +1,9 @@
 // Safe spreadsheet formula evaluator (no eval/Function)
 
+const MAX_RANGE_CELLS = 10000;
+const STRICT_NUM_RE = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+const SUPPORTED_FNS = new Set(['SUM', 'AVERAGE', 'AVG', 'MIN', 'MAX', 'COUNT', 'ROUND', 'ABS']);
+
 export function colIndexToLetter(index: number): string {
   let n = index;
   let out = '';
@@ -19,40 +23,64 @@ export function letterToColIndex(letters: string): number {
   return idx - 1;
 }
 
+function parseStrictNumber(raw: string): number | null {
+  const s = raw.trim();
+  if (!s || !STRICT_NUM_RE.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
 function parseCellRef(ref: string): { r: number; c: number } | null {
   const m = ref.trim().toUpperCase().match(/^\$?([A-Z]+)\$?(\d+)$/);
   if (!m) return null;
   return { c: letterToColIndex(m[1]), r: parseInt(m[2], 10) - 1 };
 }
 
-function expandRange(rangeStr: string, rows: string[][], visited: Set<string>): number[] {
+function isErrorValue(val: string): boolean {
+  return /^#(ERR|CYCLE|NAME\?|RANGE!|DIV\/0!)/.test(val);
+}
+
+function expandRange(
+  rangeStr: string,
+  rows: string[][],
+  visited: Set<string>,
+): { nums: number[]; error?: string } {
   const parts = rangeStr.split(':');
   if (parts.length !== 2) {
     const ref = parseCellRef(rangeStr);
     if (!ref) {
-      const n = parseFloat(rangeStr);
-      return Number.isFinite(n) ? [n] : [];
+      const n = parseStrictNumber(rangeStr);
+      return { nums: n !== null ? [n] : [] };
     }
     const v = evaluateCellValue(rows, ref.r, ref.c, visited);
-    const n = parseFloat(v);
-    return Number.isFinite(n) ? [n] : [];
+    if (isErrorValue(v)) return { nums: [], error: v };
+    const n = parseStrictNumber(v);
+    return { nums: n !== null ? [n] : [] };
   }
+
   const a = parseCellRef(parts[0]);
   const b = parseCellRef(parts[1]);
-  if (!a || !b) return [];
-  const nums: number[] = [];
+  if (!a || !b) return { nums: [], error: '#ERR' };
+
   const rMin = Math.min(a.r, b.r);
   const rMax = Math.max(a.r, b.r);
   const cMin = Math.min(a.c, b.c);
   const cMax = Math.max(a.c, b.c);
+  const cellCount = (rMax - rMin + 1) * (cMax - cMin + 1);
+  if (cellCount > MAX_RANGE_CELLS) {
+    return { nums: [], error: '#RANGE!' };
+  }
+
+  const nums: number[] = [];
   for (let r = rMin; r <= rMax; r++) {
     for (let c = cMin; c <= cMax; c++) {
       const v = evaluateCellValue(rows, r, c, visited);
-      const n = parseFloat(v);
-      if (Number.isFinite(n)) nums.push(n);
+      if (isErrorValue(v)) return { nums: [], error: v };
+      const n = parseStrictNumber(v);
+      if (n !== null) nums.push(n);
     }
   }
-  return nums;
+  return { nums };
 }
 
 function splitTopLevelArgs(argStr: string): string[] {
@@ -73,10 +101,23 @@ function splitTopLevelArgs(argStr: string): string[] {
   return out;
 }
 
-function evalArithmetic(expr: string): number {
-  const tokens = expr.replace(/\s+/g, '').match(/(\d+(?:\.\d+)?|\+|\-|\*|\/|\(|\))/g);
-  if (!tokens) return NaN;
+function evalArithmetic(expr: string): number | string {
+  const cleaned = expr.replace(/\s+/g, '');
+  if (!cleaned) return 0;
+
+  const tokenRe = /(?:\d+(?:\.\d+)?(?:e[+-]?\d+)?|\+|\-|\*|\/|\(|\))/gi;
+  const tokens: string[] = [];
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(cleaned)) !== null) {
+    if (m.index !== lastIdx) return '#ERR';
+    tokens.push(m[0]);
+    lastIdx = tokenRe.lastIndex;
+  }
+  if (lastIdx !== cleaned.length || tokens.length === 0) return '#ERR';
+
   let pos = 0;
+  let divByZero = false;
 
   const parseExpr = (): number => {
     let left = parseTerm();
@@ -93,7 +134,15 @@ function evalArithmetic(expr: string): number {
     while (tokens[pos] === '*' || tokens[pos] === '/') {
       const op = tokens[pos++];
       const right = parseFactor();
-      left = op === '*' ? left * right : right === 0 ? NaN : left / right;
+      if (op === '/') {
+        if (right === 0) {
+          divByZero = true;
+          return NaN;
+        }
+        left /= right;
+      } else {
+        left *= right;
+      }
     }
     return left;
   };
@@ -111,69 +160,95 @@ function evalArithmetic(expr: string): number {
     if (tok === '(') {
       pos++;
       const val = parseExpr();
-      if (tokens[pos] === ')') pos++;
+      if (tokens[pos] !== ')') return NaN;
+      pos++;
       return val;
     }
+    if (tok === undefined || !STRICT_NUM_RE.test(tok)) return NaN;
     pos++;
-    return parseFloat(tok || 'NaN');
+    return Number(tok);
   };
 
-  return parseExpr();
+  const result = parseExpr();
+  if (divByZero) return '#DIV/0!';
+  if (pos !== tokens.length || !Number.isFinite(result)) return '#ERR';
+  return result;
 }
 
 function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>): string {
   let expr = rawExpr.trim();
+  if (!expr) return '';
 
   // Resolve functions iteratively (innermost first)
   let guard = 0;
   while (guard++ < 30) {
-    const fnMatch = expr.match(/([A-Z]+)\(([^()]*)\)/i);
+    const fnMatch = expr.match(/([A-Z][A-Z0-9_]*)\(([^()]*)\)/i);
     if (!fnMatch) break;
     const fnName = fnMatch[1].toUpperCase();
+    if (!SUPPORTED_FNS.has(fnName)) {
+      return '#NAME?';
+    }
     const argParts = splitTopLevelArgs(fnMatch[2]);
     let replaced = '0';
 
-    if (fnName === 'SUM') {
-      const vals = argParts.flatMap((p) => expandRange(p, rows, visited));
-      replaced = String(vals.reduce((s, v) => s + v, 0));
-    } else if (fnName === 'AVERAGE' || fnName === 'AVG') {
-      const vals = argParts.flatMap((p) => expandRange(p, rows, visited));
-      replaced = vals.length ? String(vals.reduce((s, v) => s + v, 0) / vals.length) : '0';
-    } else if (fnName === 'MIN') {
-      const vals = argParts.flatMap((p) => expandRange(p, rows, visited));
-      replaced = vals.length ? String(Math.min(...vals)) : '0';
-    } else if (fnName === 'MAX') {
-      const vals = argParts.flatMap((p) => expandRange(p, rows, visited));
-      replaced = vals.length ? String(Math.max(...vals)) : '0';
-    } else if (fnName === 'COUNT') {
-      const vals = argParts.flatMap((p) => expandRange(p, rows, visited));
-      replaced = String(vals.length);
+    if (fnName === 'SUM' || fnName === 'AVERAGE' || fnName === 'AVG' || fnName === 'MIN' || fnName === 'MAX' || fnName === 'COUNT') {
+      const vals: number[] = [];
+      for (const p of argParts) {
+        const res = expandRange(p, rows, visited);
+        if (res.error) return res.error;
+        vals.push(...res.nums);
+      }
+      if (fnName === 'SUM') {
+        replaced = String(vals.reduce((s, v) => s + v, 0));
+      } else if (fnName === 'AVERAGE' || fnName === 'AVG') {
+        replaced = vals.length ? String(vals.reduce((s, v) => s + v, 0) / vals.length) : '0';
+      } else if (fnName === 'MIN') {
+        replaced = vals.length ? String(Math.min(...vals)) : '0';
+      } else if (fnName === 'MAX') {
+        replaced = vals.length ? String(Math.max(...vals)) : '0';
+      } else {
+        replaced = String(vals.length);
+      }
     } else if (fnName === 'ROUND') {
-      const v = parseFloat(evalFormulaExpr(argParts[0] || '0', rows, visited));
-      const d = parseInt(evalFormulaExpr(argParts[1] || '0', rows, visited), 10) || 0;
+      const vStr = evalFormulaExpr(argParts[0] || '0', rows, visited);
+      if (isErrorValue(vStr)) return vStr;
+      const dStr = evalFormulaExpr(argParts[1] || '0', rows, visited);
+      if (isErrorValue(dStr)) return dStr;
+      const v = parseStrictNumber(vStr);
+      const dRaw = parseStrictNumber(dStr);
+      if (v === null || dRaw === null) return '#ERR';
+      const d = Math.max(-10, Math.min(10, Math.trunc(dRaw)));
       const factor = Math.pow(10, d);
-      replaced = Number.isFinite(v) ? String(Math.round(v * factor) / factor) : '0';
+      const rounded = Math.round((v + Number.EPSILON) * factor) / factor;
+      replaced = Number.isFinite(rounded) ? String(rounded) : '0';
     } else if (fnName === 'ABS') {
-      const v = parseFloat(evalFormulaExpr(argParts[0] || '0', rows, visited));
-      replaced = Number.isFinite(v) ? String(Math.abs(v)) : '0';
-    } else {
-      break;
+      const vStr = evalFormulaExpr(argParts[0] || '0', rows, visited);
+      if (isErrorValue(vStr)) return vStr;
+      const v = parseStrictNumber(vStr);
+      if (v === null) return '#ERR';
+      replaced = String(Math.abs(v));
     }
 
     expr = expr.slice(0, fnMatch.index!) + replaced + expr.slice(fnMatch.index! + fnMatch[0].length);
   }
 
-  // Replace cell refs with evaluated numbers
+  // Replace cell refs with evaluated numbers; propagate errors immediately
+  let refErr: string | null = null;
   expr = expr.replace(/\$?[A-Z]+\$?\d+/gi, (tok) => {
     const ref = parseCellRef(tok);
     if (!ref) return '0';
     const val = evaluateCellValue(rows, ref.r, ref.c, visited);
-    const n = parseFloat(val);
-    return Number.isFinite(n) ? String(n) : '0';
+    if (isErrorValue(val)) {
+      refErr = val;
+      return '0';
+    }
+    const n = parseStrictNumber(val);
+    return n !== null ? String(n) : '0';
   });
+  if (refErr) return refErr;
 
   const num = evalArithmetic(expr);
-  if (!Number.isFinite(num)) return '#ERR';
+  if (typeof num === 'string') return num;
   return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(4)));
 }
 
@@ -197,12 +272,13 @@ export function evaluateCellValue(
 }
 
 export function formatCellDisplay(val: string): string {
-  if (!val || val.startsWith('#')) return val;
-  if (/^-?\d+(\.\d+)?$/.test(val.trim())) {
+  if (!val || isErrorValue(val)) return val;
+  if (STRICT_NUM_RE.test(val.trim())) {
     const num = Number(val);
     if (Math.abs(num) >= 1000) {
       return num.toLocaleString('vi-VN');
     }
+    return String(num);
   }
   return val;
 }

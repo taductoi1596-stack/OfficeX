@@ -39,6 +39,16 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
       }
       
       const payload = this.jwtService.verify(token);
+      const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+      const role = String(user?.role || '').toUpperCase();
+      const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
+      const status = String(user?.licenseStatus || '').toUpperCase();
+      const expMs = user?.expiresAt instanceof Date ? user.expiresAt.getTime() : 0;
+      if (!user || !user.isActive || (!isAdmin && (status !== 'APPROVED' || expMs <= Date.now()))) {
+        client.disconnect();
+        return;
+      }
+
       this.collaborationService.registerUser(client.id, payload.sub);
       
       // Notify successful connection

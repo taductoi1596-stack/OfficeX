@@ -1,7 +1,15 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import {
+  AiChatDto,
+  CreatePaymentDto,
+  ForgotPasswordDto,
+  GoogleLoginDto,
+  ResetPasswordDto,
+} from './dto/mobile.dto';
 import { MobileService } from './mobile.service';
 
 @Controller()
@@ -9,25 +17,24 @@ export class MobileController {
   constructor(private readonly mobileService: MobileService) {}
 
   @Public()
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   @Post('auth/google')
-  loginWithGoogle(@Body('idToken') idToken: string) {
-    return this.mobileService.loginWithGoogleIdToken(idToken);
+  loginWithGoogle(@Body() dto: GoogleLoginDto) {
+    return this.mobileService.loginWithGoogleIdToken(dto.idToken);
   }
 
   @Public()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('auth/forgot-password')
-  forgotPassword(@Body('email') email: string) {
-    return this.mobileService.requestPasswordReset(email);
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.mobileService.requestPasswordReset(dto.email);
   }
 
   @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('auth/reset-password')
-  resetPassword(
-    @Body('email') email: string,
-    @Body('code') code: string,
-    @Body('newPassword') newPassword: string,
-  ) {
-    return this.mobileService.resetPasswordWithCode(email, code, newPassword);
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.mobileService.resetPasswordWithCode(dto.email, dto.code, dto.newPassword);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -37,15 +44,17 @@ export class MobileController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('payments')
   createPayment(
     @CurrentUser('id') userId: string,
-    @Body('planId') planId: string,
+    @Body() dto: CreatePaymentDto,
   ) {
-    return this.mobileService.createPaymentRequest(userId, planId);
+    return this.mobileService.createPaymentRequest(userId, dto.planId);
   }
 
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('payments/:id/confirm-sent')
   confirmPaymentSent(
     @CurrentUser('id') userId: string,
@@ -79,10 +88,11 @@ export class MobileController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @Post('ai/chat')
   aiChat(
     @CurrentUser('id') userId: string,
-    @Body() body: { appId?: string; messages: Array<{ role: string; content: string }>; model?: string; temperature?: number },
+    @Body() body: AiChatDto,
   ) {
     return this.mobileService.aiChatProxy(userId, body);
   }

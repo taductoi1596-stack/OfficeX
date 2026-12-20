@@ -18,6 +18,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { Capacitor } from '@capacitor/core';
@@ -67,10 +68,20 @@ export default function App() {
   const [versionInfo, setVersionInfo] = useState<MobileVersionInfo | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const openFileRef = useRef<(name: string, buffer: ArrayBuffer) => Promise<void>>(async () => {});
+  const uiStateRef = useRef({ authModalOpen: false, aiOpen: false, hasEditor: false, tab: 'home' as TabId });
+  uiStateRef.current = { authModalOpen, aiOpen, hasEditor: Boolean(activeEditor), tab };
 
   const showToast = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2800);
   };
 
   useEffect(() => {
@@ -78,6 +89,27 @@ export default function App() {
       StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
       StatusBar.setBackgroundColor({ color: '#090d16' }).catch(() => {});
       SplashScreen.hide().catch(() => {});
+    }
+
+    // Android hardware/gesture back button handling
+    let backSub: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      CapApp.addListener('backButton', () => {
+        const st = uiStateRef.current;
+        if (st.authModalOpen) {
+          setAuthModalOpen(false);
+        } else if (st.aiOpen) {
+          setAiOpen(false);
+        } else if (st.hasEditor) {
+          setActiveEditor(null);
+        } else if (st.tab !== 'home') {
+          setTab('home');
+        } else {
+          CapApp.minimizeApp().catch(() => {});
+        }
+      }).then((sub) => {
+        backSub = sub;
+      }).catch(() => {});
     }
 
     (async () => {
@@ -93,15 +125,18 @@ export default function App() {
         try {
           const status = await PlatformBridge.license.getStatus();
           setLicenseStatus(status);
-        } catch {
-          await PlatformBridge.clearTokens();
+        } catch (err: any) {
+          // Only clear tokens on explicit 401/403; keep session when offline or server restarts
+          if (err?.status === 401 || err?.status === 403) {
+            await PlatformBridge.clearTokens();
+          }
         }
       }
 
       PlatformBridge.shell.checkVersion().then(setVersionInfo).catch(() => {});
     })();
 
-    // Listen for Android file open intents
+    // Listen for Android file open intents using a fresh ref (no stale licenseStatus closure)
     const handleNativeFile = async (raw: string) => {
       try {
         const payload = JSON.parse(raw) as { name: string; base64: string };
@@ -109,7 +144,7 @@ export default function App() {
         const bin = atob(payload.base64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        await openArrayBufferFile(payload.name, bytes.buffer);
+        await openFileRef.current(payload.name, bytes.buffer);
       } catch (err: any) {
         showToast(`Không mở được tệp: ${err?.message || err}`);
       }
@@ -122,6 +157,12 @@ export default function App() {
     } catch {
       // ignore
     }
+
+    return () => {
+      delete window.__onTalosOpenFileIntent;
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      backSub?.remove().catch(() => {});
+    };
   }, []);
 
   const requireLicense = (actionLabel: string): boolean => {
@@ -256,7 +297,7 @@ export default function App() {
       const text = new TextDecoder().decode(buffer);
       const html = text
         .split(/\r?\n/)
-        .map((l) => `<p>${l.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`)
+        .map((l) => `<p>${l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`)
         .join('');
       await saveDraft('word', name, html, name, id);
       setActiveEditor({ app: 'word', docId: id, title: name, fileName: name, wordHtml: html });
@@ -277,6 +318,7 @@ export default function App() {
       showToast('Hỗ trợ mở trực tiếp .docx, .xlsx, .csv, .pptx, .txt, .md');
     }
   };
+  openFileRef.current = openArrayBufferFile;
 
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -334,6 +376,7 @@ export default function App() {
         >
           {activeEditor.app === 'word' && (
             <WordEditorMobile
+              key={activeEditor.docId || activeEditor.fileName}
               title={activeEditor.title}
               fileName={activeEditor.fileName}
               initialHtml={activeEditor.wordHtml || '<p></p>'}
@@ -345,6 +388,7 @@ export default function App() {
           )}
           {activeEditor.app === 'excel' && (
             <ExcelEditorMobile
+              key={activeEditor.docId || activeEditor.fileName}
               title={activeEditor.title}
               fileName={activeEditor.fileName}
               initialSheets={activeEditor.excelSheets || buildExcelTemplateSheets('e_blank')}
@@ -358,6 +402,7 @@ export default function App() {
           )}
           {activeEditor.app === 'powerpoint' && (
             <PowerPointEditorMobile
+              key={activeEditor.docId || activeEditor.fileName}
               title={activeEditor.title}
               fileName={activeEditor.fileName}
               initialSlides={activeEditor.pptSlides || buildPptTemplateSlides('p_blank')}
@@ -399,7 +444,7 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".docx,.xlsx,.csv,.pptx,.txt,.md"
+        accept=".docx,.xlsx,.csv,.pptx,.txt,.md,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/csv,text/plain"
         className="hidden"
         onChange={handleFilePick}
       />

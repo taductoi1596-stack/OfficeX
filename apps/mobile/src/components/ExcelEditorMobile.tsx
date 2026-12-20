@@ -25,23 +25,36 @@ export default function ExcelEditorMobile({
   onToast,
 }: ExcelEditorMobileProps) {
   const [title, setTitle] = useState(initialTitle);
-  const [sheets, setSheets] = useState<ExcelSheetData[]>(initialSheets);
+  const [sheets, setSheets] = useState<ExcelSheetData[]>(
+    initialSheets.length > 0 ? initialSheets : [{ name: 'Sheet1', rows: Array.from({ length: 20 }, () => Array(8).fill('')) }],
+  );
   const [sheetIdx, setSheetIdx] = useState(0);
   const [selected, setSelected] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
   const [zoom, setZoom] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
 
-  const activeSheet = sheets[sheetIdx] || sheets[0];
+  const safeSheetIdx = Math.min(Math.max(0, sheetIdx), sheets.length - 1);
+  const activeSheet = sheets[safeSheetIdx];
   const colCount = useMemo(
     () => Math.max(8, ...(activeSheet?.rows || []).map((r) => r.length)),
     [activeSheet],
   );
   const rawCellValue = activeSheet?.rows?.[selected.r]?.[selected.c] ?? '';
 
+  // Memoize evaluated formula values so keystrokes don't re-evaluate untouched cells
+  const computedGrid = useMemo(() => {
+    const rows = activeSheet?.rows || [];
+    return rows.map((row, r) =>
+      Array.from({ length: colCount }, (_, c) => evaluateCellValue(rows, r, c)),
+    );
+  }, [activeSheet?.rows, colCount]);
+
   const updateCell = (r: number, c: number, value: string) => {
+    setDirty(true);
     setSheets((prev) =>
       prev.map((sh, i) => {
-        if (i !== sheetIdx) return sh;
+        if (i !== safeSheetIdx) return sh;
         const rows = sh.rows.map((row) => [...row]);
         while (rows.length <= r) rows.push(Array(colCount).fill(''));
         while (rows[r].length <= c) rows[r].push('');
@@ -52,6 +65,7 @@ export default function ExcelEditorMobile({
   };
 
   const addSheet = () => {
+    setDirty(true);
     const nextName = `Sheet${sheets.length + 1}`;
     setSheets((prev) => [
       ...prev,
@@ -61,23 +75,35 @@ export default function ExcelEditorMobile({
   };
 
   const addRow = () => {
+    setDirty(true);
     setSheets((prev) =>
       prev.map((sh, i) =>
-        i === sheetIdx ? { ...sh, rows: [...sh.rows, Array(colCount).fill('')] } : sh,
+        i === safeSheetIdx ? { ...sh, rows: [...sh.rows, Array(colCount).fill('')] } : sh,
       ),
     );
   };
 
   const handleSave = () => {
     onSaveDraft(title, sheets);
+    setDirty(false);
     onToast('Đã lưu bảng tính vào máy.');
+  };
+
+  const handleBack = () => {
+    if (dirty) {
+      onSaveDraft(title, sheets);
+      onToast('Đã tự động lưu bản nháp bảng tính.');
+    }
+    onBack();
   };
 
   const handleExport = async () => {
     try {
       setBusy(true);
       onSaveDraft(title, sheets);
-      const b64 = await exportExcelToXlsxBase64(activeSheet);
+      setDirty(false);
+      // Export ALL sheets, not just activeSheet
+      const b64 = await exportExcelToXlsxBase64(sheets);
       const outName = fileName.toLowerCase().endsWith('.xlsx') ? fileName : `${title || 'TalosSheet'}.xlsx`;
       await PlatformBridge.files.saveBinaryAndShare(
         outName,
@@ -85,7 +111,7 @@ export default function ExcelEditorMobile({
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         true,
       );
-      onToast(`Đã xuất ${outName}`);
+      onToast(`Đã xuất ${outName} (${sheets.length} sheet)`);
     } catch (err: any) {
       onToast(`Lỗi xuất XLSX: ${err?.message || err}`);
     } finally {
@@ -94,21 +120,28 @@ export default function ExcelEditorMobile({
   };
 
   const buildAiContext = () =>
-    activeSheet.rows
+    computedGrid
       .slice(0, 12)
-      .map((r, ri) => r.slice(0, 7).map((_, ci) => evaluateCellValue(activeSheet.rows, ri, ci)).join(' | '))
+      .map((r) => r.slice(0, 7).join(' | '))
       .join('\n');
+
+  const cellWidth = Math.round(110 * zoom);
+  const cellHeight = Math.round(36 * zoom);
+  const fontSize = Math.round(12 * zoom);
 
   return (
     <div className="flex flex-col h-full bg-[#090d16]">
       {/* Header */}
       <div className="safe-top bg-[#111827] border-b border-slate-800 px-3 py-2 flex items-center gap-2">
-        <button onClick={onBack} className="p-2 rounded-xl hover:bg-slate-800 text-slate-200">
+        <button onClick={handleBack} className="p-2 rounded-xl hover:bg-slate-800 text-slate-200">
           <ArrowLeft className="w-5 h-5" />
         </button>
         <input
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setDirty(true);
+            setTitle(e.target.value);
+          }}
           className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-white outline-none truncate"
         />
         <button
@@ -159,62 +192,63 @@ export default function ExcelEditorMobile({
         />
       </div>
 
-      {/* Scrollable 2D grid */}
+      {/* Scrollable 2D grid with native cell sizing (no broken transform: scale sticky) */}
       <div className="flex-1 overflow-auto bg-white">
-        <div style={{ transform: `scale(${zoom})`, transformOrigin: 'top left', width: 'max-content' }}>
-          <table className="border-collapse text-xs text-slate-900">
-            <thead>
-              <tr>
-                <th className="sticky top-0 left-0 z-20 bg-slate-200 border border-slate-300 w-10 h-8" />
-                {Array.from({ length: colCount }, (_, c) => (
-                  <th
-                    key={c}
-                    className={`sticky top-0 z-10 border border-slate-300 min-w-[110px] h-8 font-semibold text-center ${
-                      selected.c === c ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {colIndexToLetter(c)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {activeSheet.rows.map((row, r) => (
-                <tr key={r}>
-                  <td
-                    className={`sticky left-0 z-10 border border-slate-300 text-center font-medium w-10 h-9 ${
-                      selected.r === r ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    {r + 1}
-                  </td>
-                  {Array.from({ length: colCount }, (_, c) => {
-                    const isSel = selected.r === r && selected.c === c;
-                    const raw = row[c] ?? '';
-                    const computed = evaluateCellValue(activeSheet.rows, r, c);
-                    const isFormula = raw.startsWith('=');
-                    const isHeaderRow = r === 0 && raw.length > 0;
-                    return (
-                      <td
-                        key={c}
-                        onClick={() => setSelected({ r, c })}
-                        className={`border px-2 h-9 max-w-[180px] truncate cursor-pointer ${
-                          isSel
-                            ? 'border-2 border-emerald-600 bg-emerald-50/70'
-                            : 'border-slate-300 bg-white'
-                        } ${isHeaderRow ? 'font-bold bg-slate-50 text-slate-900' : ''} ${
-                          isFormula ? 'text-emerald-700 font-semibold' : ''
-                        } ${/^-?\d+(\.\d+)?$/.test(computed) ? 'text-right tabular-nums' : 'text-left'}`}
-                      >
-                        {formatCellDisplay(computed)}
-                      </td>
-                    );
-                  })}
-                </tr>
+        <table className="border-collapse text-slate-900" style={{ fontSize }}>
+          <thead>
+            <tr>
+              <th className="sticky top-0 left-0 z-20 bg-slate-200 border border-slate-300 w-10" style={{ height: Math.max(28, cellHeight - 4) }} />
+              {Array.from({ length: colCount }, (_, c) => (
+                <th
+                  key={c}
+                  style={{ minWidth: cellWidth, height: Math.max(28, cellHeight - 4) }}
+                  className={`sticky top-0 z-10 border border-slate-300 font-semibold text-center ${
+                    selected.c === c ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {colIndexToLetter(c)}
+                </th>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </tr>
+          </thead>
+          <tbody>
+            {activeSheet.rows.map((row, r) => (
+              <tr key={r}>
+                <td
+                  style={{ height: cellHeight }}
+                  className={`sticky left-0 z-10 border border-slate-300 text-center font-medium w-10 ${
+                    selected.r === r ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {r + 1}
+                </td>
+                {Array.from({ length: colCount }, (_, c) => {
+                  const isSel = selected.r === r && selected.c === c;
+                  const raw = row[c] ?? '';
+                  const computed = computedGrid[r]?.[c] ?? '';
+                  const isFormula = raw.startsWith('=');
+                  const isHeaderRow = r === 0 && raw.length > 0;
+                  return (
+                    <td
+                      key={c}
+                      onClick={() => setSelected({ r, c })}
+                      style={{ minWidth: cellWidth, maxWidth: Math.round(180 * zoom), height: cellHeight }}
+                      className={`border px-2 truncate cursor-pointer ${
+                        isSel
+                          ? 'border-2 border-emerald-600 bg-emerald-50/70'
+                          : 'border-slate-300 bg-white'
+                      } ${isHeaderRow ? 'font-bold bg-slate-50 text-slate-900' : ''} ${
+                        isFormula ? 'text-emerald-700 font-semibold' : ''
+                      } ${/^-?\d+(\.\d+)?$/.test(computed) ? 'text-right tabular-nums' : 'text-left'}`}
+                    >
+                      {formatCellDisplay(computed)}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
       {/* Sheet tabs */}
@@ -233,7 +267,7 @@ export default function ExcelEditorMobile({
               setSelected({ r: 0, c: 0 });
             }}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 border ${
-              i === sheetIdx
+              i === safeSheetIdx
                 ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/40'
                 : 'bg-slate-800/70 text-slate-400 border-transparent'
             }`}

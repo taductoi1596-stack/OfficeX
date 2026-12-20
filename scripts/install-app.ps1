@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Action = "install",
     [string]$AppId = "word"
 )
@@ -178,17 +178,18 @@ if ($Action -eq "install") {
         $VbsContent += "oShell.Run cmd, 1, False" + "`r`n"
     }
 
-    $asciiWriter = New-Object System.IO.StreamWriter($VbsLauncher, $false, [System.Text.Encoding]::ASCII)
-    $asciiWriter.Write($VbsContent)
-    $asciiWriter.Close()
+    $unicodeWriter = New-Object System.IO.StreamWriter($VbsLauncher, $false, [System.Text.Encoding]::Unicode)
+    $unicodeWriter.Write($VbsContent)
+    $unicodeWriter.Close()
 
     # Tao CMD launcher khong hien man den (goi wscript VBS roi thoat ngay)
-    $CmdScript = "@echo off`r`nstart `"`" `"$env:SystemRoot\System32\wscript.exe`" `"$VbsLauncher`" %*`r`nexit"
-    [System.IO.File]::WriteAllText($LauncherCmd, $CmdScript, [System.Text.Encoding]::ASCII)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $CmdScript = "@echo off`r`nchcp 65001 >nul`r`nstart `"`" `"$env:SystemRoot\System32\wscript.exe`" `"$VbsLauncher`" %*`r`nexit"
+    [System.IO.File]::WriteAllText($LauncherCmd, $CmdScript, $utf8NoBom)
 
     # 2. Tao uninstaller script
-    $UninstScript = "@echo off`r`necho Dang go cai dat $DisplayName...`r`npowershell -NoProfile -ExecutionPolicy Bypass -Command `"& { & '$WorkspaceRoot\scripts\install-app.ps1' -Action uninstall -AppId '$AppId' }`"`r`necho Da go cai dat $DisplayName.`r`npause"
-    [System.IO.File]::WriteAllText($UninstallerCmd, $UninstScript, [System.Text.Encoding]::ASCII)
+    $UninstScript = "@echo off`r`nchcp 65001 >nul`r`necho Dang go cai dat $DisplayName...`r`npowershell -NoProfile -ExecutionPolicy Bypass -Command `"& { & '$WorkspaceRoot\scripts\install-app.ps1' -Action uninstall -AppId '$AppId' }`"`r`necho Da go cai dat $DisplayName.`r`npause"
+    [System.IO.File]::WriteAllText($UninstallerCmd, $UninstScript, $utf8NoBom)
 
     $IconCandidates = @(
         (Join-Path $WorkspaceRoot "resources\icons\$AppId.ico"),
@@ -260,7 +261,9 @@ if ($Action -eq "install") {
         }
 
 
-        cmd /c "reg add `"HKCU\Software\Classes\$ProgId\shell\open\command`" /ve /t REG_SZ /d `"$OpenCmd`" /f" | Out-Null
+        $openCmdPath = "$regBase\$ProgId\shell\open\command"
+        if (-not (Test-Path $openCmdPath)) { New-Item -Path $openCmdPath -Force | Out-Null }
+        Set-ItemProperty -Path $openCmdPath -Name '(default)' -Value $OpenCmd -Type String
         
         $openShellPath = "$regBase\$ProgId\shell\open"
         Set-ItemProperty -Path $openShellPath -Name 'FriendlyAppName' -Value $DisplayName -Type String

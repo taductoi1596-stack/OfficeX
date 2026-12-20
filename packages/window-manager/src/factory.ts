@@ -38,6 +38,15 @@ export class WindowFactory {
       }
     }
 
+    // Check if updater already open — focus instead of creating duplicate
+    if (options.type === 'updater') {
+      const existing = this.registry.getAll().find(w => w.type === 'updater');
+      if (existing) {
+        this.registry.focus(existing.id);
+        return existing.browserWindow;
+      }
+    }
+
     // Check if document already open
     if (options.type === 'document' && options.documentPath) {
       const existing = this.registry.getByDocumentPath(options.documentPath);

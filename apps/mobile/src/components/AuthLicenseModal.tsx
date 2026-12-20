@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -44,16 +44,53 @@ export default function AuthLicenseModal({
   const [info, setInfo] = useState('');
   const [selectedPlan, setSelectedPlan] = useState<PlanInfo | null>(null);
   const [paymentReq, setPaymentReq] = useState<PaymentRequest | null>(null);
+  const [qrFailed, setQrFailed] = useState(false);
+
+  const reqGenRef = useRef(0);
+  const emailRef = useRef(email);
+  emailRef.current = email;
 
   useEffect(() => {
     if (open) {
       setError('');
       setInfo('');
+      setQrFailed(false);
       PlatformBridge.getRememberedEmail().then((saved) => {
-        if (saved && !email) setEmail(saved);
+        if (saved && !emailRef.current) setEmail(saved);
       });
+    } else {
+      // Reset transient sensitive fields when modal closes
+      reqGenRef.current += 1;
+      setPassword('');
+      setResetCode('');
+      setNewPassword('');
+      setForgotStep(1);
+      setTab('login');
+      setError('');
+      setInfo('');
     }
   }, [open]);
+
+  // Auto-poll activation status every 8 seconds while awaiting Admin approval
+  useEffect(() => {
+    if (!open || !paymentReq || paymentReq.status !== 'awaiting_approval') return;
+    const gen = reqGenRef.current;
+    const timer = window.setInterval(async () => {
+      try {
+        const status = await PlatformBridge.license.getStatus();
+        if (gen !== reqGenRef.current) return;
+        onAuthChange(status);
+        if (status.canAccessApps) {
+          onToast('Bản quyền đã được Admin kích hoạt!');
+          setPaymentReq(null);
+          onClose();
+        }
+      } catch {
+        // ignore transient polling errors
+      }
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [open, paymentReq?.status, paymentReq?.id]);
 
   if (!open) return null;
 
@@ -62,18 +99,21 @@ export default function AuthLicenseModal({
   const bank = licenseStatus?.bank || DEFAULT_BANK;
 
   const handleGoogleLogin = async () => {
+    const gen = ++reqGenRef.current;
     try {
       setBusy(true);
       setError('');
       const idToken = await PlatformBridge.auth.startNativeGoogleSignIn();
       const status = await PlatformBridge.auth.loginWithGoogleIdToken(idToken);
+      if (gen !== reqGenRef.current) return;
       onAuthChange(status);
       onToast(`Đã đăng nhập: ${status.user.email}`);
       if (status.canAccessApps) onClose();
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       setError(err?.message || 'Đăng nhập Google thất bại.');
     } finally {
-      setBusy(false);
+      if (gen === reqGenRef.current) setBusy(false);
     }
   };
 
@@ -82,18 +122,21 @@ export default function AuthLicenseModal({
       setError('Vui lòng nhập đầy đủ email và mật khẩu.');
       return;
     }
+    const gen = ++reqGenRef.current;
     try {
       setBusy(true);
       setError('');
       const status = await PlatformBridge.auth.loginWithEmail(email, password);
+      if (gen !== reqGenRef.current) return;
       await PlatformBridge.setRememberedEmail(remember ? email.trim() : '');
       onAuthChange(status);
       onToast('Đăng nhập thành công!');
       if (status.canAccessApps) onClose();
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       setError(err?.message || 'Email hoặc mật khẩu không đúng.');
     } finally {
-      setBusy(false);
+      if (gen === reqGenRef.current) setBusy(false);
     }
   };
 
@@ -102,82 +145,115 @@ export default function AuthLicenseModal({
       setError('Nhập họ tên, email và mật khẩu tối thiểu 6 ký tự.');
       return;
     }
+    const gen = ++reqGenRef.current;
     try {
       setBusy(true);
       setError('');
       const res = await PlatformBridge.auth.register(email, password, fullName);
+      if (gen !== reqGenRef.current) return;
       setInfo(res.message || 'Đã tạo tài khoản! Chờ Admin duyệt.');
       setTab('login');
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       setError(err?.message || 'Đăng ký thất bại.');
     } finally {
-      setBusy(false);
+      if (gen === reqGenRef.current) setBusy(false);
     }
   };
 
   const handleForgotStep1 = async () => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('Vui lòng nhập địa chỉ email hợp lệ.');
+      return;
+    }
+    const gen = ++reqGenRef.current;
     try {
       setBusy(true);
       setError('');
-      const res = await PlatformBridge.auth.forgotPassword(email);
+      const res = await PlatformBridge.auth.forgotPassword(cleanEmail);
+      if (gen !== reqGenRef.current) return;
       setInfo(res.message);
       setForgotStep(2);
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       setError(err?.message || 'Không gửi được mã xác nhận.');
     } finally {
-      setBusy(false);
+      if (gen === reqGenRef.current) setBusy(false);
     }
   };
 
   const handleForgotStep2 = async () => {
+    if (!/^\d{6}$/.test(resetCode.trim())) {
+      setError('Mã xác nhận phải gồm đúng 6 chữ số.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError('Mật khẩu mới phải có tối thiểu 6 ký tự.');
+      return;
+    }
+    const gen = ++reqGenRef.current;
     try {
       setBusy(true);
       setError('');
       const res = await PlatformBridge.auth.resetPassword(email, resetCode, newPassword);
+      if (gen !== reqGenRef.current) return;
       setInfo(res.message);
+      setResetCode('');
+      setNewPassword('');
       setTab('login');
       setForgotStep(1);
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       setError(err?.message || 'Mã xác nhận không hợp lệ.');
     } finally {
-      setBusy(false);
+      if (gen === reqGenRef.current) setBusy(false);
     }
   };
 
   const handleSelectPlan = async (plan: PlanInfo) => {
+    const gen = ++reqGenRef.current;
     try {
       setBusy(true);
       setError('');
+      setQrFailed(false);
       setSelectedPlan(plan);
       const res = await PlatformBridge.license.createPaymentRequest(plan.id);
+      if (gen !== reqGenRef.current) return;
       setPaymentReq(res.request);
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       setError(err?.message || 'Không tạo được mã QR thanh toán.');
     } finally {
-      setBusy(false);
+      if (gen === reqGenRef.current) setBusy(false);
     }
   };
 
   const handleConfirmPaid = async () => {
     if (!paymentReq) return;
+    const gen = ++reqGenRef.current;
     try {
       setBusy(true);
       setError('');
       const res = await PlatformBridge.license.confirmPaymentSent(paymentReq.id);
+      if (gen !== reqGenRef.current) return;
       setPaymentReq(res.request);
       setInfo(res.message);
       onToast('Đã gửi yêu cầu duyệt thanh toán tới Admin!');
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       setError(err?.message || 'Gửi xác nhận thất bại.');
     } finally {
-      setBusy(false);
+      if (gen === reqGenRef.current) setBusy(false);
     }
   };
 
   const handleRefreshStatus = async () => {
+    const gen = ++reqGenRef.current;
     try {
       setBusy(true);
       const status = await PlatformBridge.license.getStatus();
+      if (gen !== reqGenRef.current) return;
       onAuthChange(status);
       if (status.canAccessApps) {
         onToast('Bản quyền đã được kích hoạt!');
@@ -186,22 +262,40 @@ export default function AuthLicenseModal({
         onToast(`Trạng thái hiện tại: ${status.timeRemaining.formatted}`);
       }
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       setError(err?.message || 'Không kiểm tra được trạng thái.');
     } finally {
-      setBusy(false);
+      if (gen === reqGenRef.current) setBusy(false);
     }
   };
 
   const handleSwitchAccount = async () => {
+    if (busy) return;
+    reqGenRef.current += 1;
     await PlatformBridge.auth.logout();
     setPaymentReq(null);
     setSelectedPlan(null);
+    setEmail('');
+    setPassword('');
+    setFullName('');
+    setResetCode('');
+    setNewPassword('');
+    setForgotStep(1);
+    setTab('login');
+    setError('');
+    setInfo('');
     onAuthChange(null);
   };
 
   const copyText = (val: string, label: string) => {
-    navigator.clipboard?.writeText(val).catch(() => {});
-    onToast(`Đã sao chép ${label}`);
+    if (!navigator.clipboard?.writeText) {
+      onToast(`Không thể tự động sao chép ${label}`);
+      return;
+    }
+    navigator.clipboard
+      .writeText(val)
+      .then(() => onToast(`Đã sao chép ${label}`))
+      .catch(() => onToast(`Không thể sao chép ${label}`));
   };
 
   return (
@@ -213,7 +307,11 @@ export default function AuthLicenseModal({
             <img src="./icons/suite.png" alt="Talos Office" className="w-10 h-10 rounded-xl shadow" />
             <div>
               <h2 className="text-base font-extrabold text-white">
-                {isLoggedIn ? 'Mua Bản Quyền Talos Office' : 'Đăng nhập Talos Office'}
+                {isLoggedIn
+                  ? licenseStatus?.canAccessApps
+                    ? 'Gia Hạn Bản Quyền Talos Office'
+                    : 'Mua Bản Quyền Talos Office'
+                  : 'Đăng nhập Talos Office'}
               </h2>
               <p className="text-xs text-slate-400">
                 {isLoggedIn
@@ -254,6 +352,7 @@ export default function AuthLicenseModal({
                   onClick={() => {
                     setTab('login');
                     setError('');
+                    setInfo('');
                   }}
                   className={`py-2 rounded-lg transition ${
                     tab === 'login' ? 'bg-blue-600 text-white' : 'text-slate-400'
@@ -265,6 +364,7 @@ export default function AuthLicenseModal({
                   onClick={() => {
                     setTab('register');
                     setError('');
+                    setInfo('');
                   }}
                   className={`py-2 rounded-lg transition ${
                     tab === 'register' ? 'bg-blue-600 text-white' : 'text-slate-400'
@@ -321,7 +421,10 @@ export default function AuthLicenseModal({
                       onClick={() => {
                         setTab('forgot');
                         setForgotStep(1);
+                        setResetCode('');
+                        setNewPassword('');
                         setError('');
+                        setInfo('');
                       }}
                       className="text-blue-400 font-semibold"
                     >
@@ -409,7 +512,11 @@ export default function AuthLicenseModal({
                     {forgotStep === 1 ? 'Gửi mã 6 số qua Email' : 'Xác nhận đặt lại mật khẩu'}
                   </button>
                   <button
-                    onClick={() => setTab('login')}
+                    onClick={() => {
+                      setTab('login');
+                      setForgotStep(1);
+                      setError('');
+                    }}
                     className="w-full py-2 text-xs text-slate-400"
                   >
                     ← Quay lại đăng nhập
@@ -458,11 +565,18 @@ export default function AuthLicenseModal({
           {isLoggedIn && paymentReq && (
             <div className="space-y-3 text-center">
               <div className="rounded-2xl bg-white p-3 inline-block mx-auto shadow-lg">
-                <img
-                  src={paymentReq.qrUrl}
-                  alt="VietQR VPBank"
-                  className="w-56 h-56 object-contain mx-auto"
-                />
+                {qrFailed ? (
+                  <div className="w-56 h-56 flex items-center justify-center text-xs text-slate-600 p-4">
+                    Không tải được ảnh VietQR. Vui lòng chuyển khoản thủ công theo thông tin bên dưới.
+                  </div>
+                ) : (
+                  <img
+                    src={paymentReq.qrUrl}
+                    alt="VietQR VPBank"
+                    onError={() => setQrFailed(true)}
+                    className="w-56 h-56 object-contain mx-auto"
+                  />
+                )}
               </div>
               <div className="text-left rounded-2xl bg-slate-900/80 border border-slate-800 p-3.5 space-y-2 text-xs">
                 <InfoRow label="Ngân hàng" value={paymentReq.bankName || bank.bankName} />
@@ -487,7 +601,7 @@ export default function AuthLicenseModal({
               {paymentReq.status === 'awaiting_approval' ? (
                 <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 p-3 text-xs text-emerald-200 flex items-center justify-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  Đã gửi Admin duyệt — bấm kiểm tra lại sau khi Admin kích hoạt.
+                  Đã gửi Admin duyệt — ứng dụng đang tự động kiểm tra kích hoạt...
                 </div>
               ) : (
                 <button
@@ -503,6 +617,7 @@ export default function AuthLicenseModal({
                 onClick={() => {
                   setPaymentReq(null);
                   setSelectedPlan(null);
+                  setQrFailed(false);
                 }}
                 className="text-xs text-slate-400"
               >
@@ -523,7 +638,8 @@ export default function AuthLicenseModal({
               </button>
               <button
                 onClick={handleSwitchAccount}
-                className="px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs font-semibold flex items-center gap-1.5"
+                disabled={busy}
+                className="px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Đổi tài khoản

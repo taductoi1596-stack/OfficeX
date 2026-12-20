@@ -8,9 +8,11 @@ import { MobileService } from './mobile.service';
   imports: [
     JwtModule.registerAsync({
       imports: [ConfigModule],
-      useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('jwt.secret') || 'secretKey',
-      }),
+      useFactory: (config: ConfigService) => {
+        const secret = config.get<string>('jwt.secret');
+        if (!secret) throw new Error('JWT_SECRET is required');
+        return { secret };
+      },
       inject: [ConfigService],
     }),
   ],

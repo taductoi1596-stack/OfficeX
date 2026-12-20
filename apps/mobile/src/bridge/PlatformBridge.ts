@@ -16,7 +16,9 @@ import type {
 export const API_BASE_URL = 'https://office-api.downloadtainguyen.com/api/v1';
 export const GOOGLE_ANDROID_CLIENT_ID =
   '27218421232-hj4lvegr4u6bnpot1p9ircilepdhr564.apps.googleusercontent.com';
-export const APP_VERSION = '1.0.0';
+// Set your Google OAuth "Web application" Client ID (same GCP project 27218421232) for Android requestIdToken().
+export const GOOGLE_WEB_CLIENT_ID = '';
+export const APP_VERSION = '1.0.1';
 
 export const DEFAULT_BANK: BankInfo = {
   bankCode: 'VPB',
@@ -37,6 +39,9 @@ const KEY_REFRESH_TOKEN = 'talos_refresh_token';
 const KEY_USER_ID = 'talos_user_id';
 const KEY_RECENT_DOCS = 'talos_recent_docs';
 const KEY_REMEMBER_EMAIL = 'talos_remember_email';
+
+const FETCH_TIMEOUT_MS = 25000;
+let inFlightRefresh: Promise<boolean> | null = null;
 
 async function prefGet(key: string): Promise<string | null> {
   try {
@@ -81,7 +86,29 @@ function unwrapData<T>(json: any): T {
   return json as T;
 }
 
-class ApiError extends Error {
+function extractErrorMessage(json: any, status: number): string {
+  const raw =
+    json?.message ??
+    (typeof json?.error === 'object' && json?.error !== null ? json.error.message : json?.error);
+  if (Array.isArray(raw)) {
+    const joined = raw.map((x) => String(x)).filter(Boolean).join(', ');
+    if (joined) return joined;
+  }
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  return `HTTP ${status}`;
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
     super(message);
@@ -138,7 +165,7 @@ export const PlatformBridge = {
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     }
 
-    const res = await fetch(`${API_BASE_URL}${path}`, {
+    const res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -159,47 +186,60 @@ export const PlatformBridge = {
     }
 
     if (!res.ok) {
-      const msg =
-        (Array.isArray(json?.message) ? json.message.join(', ') : json?.message) ||
-        json?.error ||
-        `HTTP ${res.status}`;
-      throw new ApiError(String(msg), res.status);
+      throw new ApiError(extractErrorMessage(json, res.status), res.status);
     }
 
     return unwrapData<T>(json);
   },
 
   async tryRefreshToken(): Promise<boolean> {
-    const { userId, refreshToken } = await this.getTokens();
-    if (!userId || !refreshToken) return false;
-    try {
-      const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, refreshToken }),
-      });
-      if (!res.ok) {
-        await this.clearTokens();
+    if (inFlightRefresh) return inFlightRefresh;
+    inFlightRefresh = (async () => {
+      const { userId, refreshToken } = await this.getTokens();
+      if (!userId || !refreshToken) return false;
+      try {
+        const res = await fetchWithTimeout(
+          `${API_BASE_URL}/auth/refresh`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId, refreshToken }),
+          },
+          15000,
+        );
+        if (res.status === 401 || res.status === 403) {
+          await this.clearTokens();
+          return false;
+        }
+        if (!res.ok) return false;
+        const data = unwrapData<{ accessToken: string; refreshToken: string }>(await res.json());
+        if (data?.accessToken && data?.refreshToken) {
+          await this.saveTokens(data.accessToken, data.refreshToken, userId);
+          return true;
+        }
         return false;
+      } catch {
+        // Network/timeout: keep stored tokens so offline users stay signed in
+        return false;
+      } finally {
+        inFlightRefresh = null;
       }
-      const data = unwrapData<{ accessToken: string; refreshToken: string }>(await res.json());
-      if (data?.accessToken && data?.refreshToken) {
-        await this.saveTokens(data.accessToken, data.refreshToken, userId);
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
-    }
+    })();
+    return inFlightRefresh;
   },
 
   auth: {
     async loginWithEmail(email: string, password: string): Promise<LicenseStatus> {
-      const data = await PlatformBridge.request<{ accessToken: string; refreshToken: string }>(
-        '/auth/login',
-        { method: 'POST', body: { email: email.trim().toLowerCase(), password }, auth: false },
-      );
-      await PlatformBridge.saveTokens(data.accessToken, data.refreshToken);
+      const data = await PlatformBridge.request<{
+        accessToken: string;
+        refreshToken: string;
+        user?: { id?: string };
+      }>('/auth/login', {
+        method: 'POST',
+        body: { email: email.trim().toLowerCase(), password },
+        auth: false,
+      });
+      await PlatformBridge.saveTokens(data.accessToken, data.refreshToken, data.user?.id);
       const status = await PlatformBridge.license.getStatus();
       await prefSet(KEY_USER_ID, status.user.id);
       return status;
@@ -237,12 +277,14 @@ export const PlatformBridge = {
           );
           return;
         }
+        const clientId = GOOGLE_WEB_CLIENT_ID || GOOGLE_ANDROID_CLIENT_ID;
         const timer = window.setTimeout(() => {
           reject(new Error('Hết thời gian chờ đăng nhập Google.'));
         }, 120000);
 
         window.__onTalosGoogleSignIn = (raw: string) => {
           window.clearTimeout(timer);
+          delete window.__onTalosGoogleSignIn;
           try {
             const parsed = JSON.parse(raw);
             if (parsed.ok && parsed.idToken) {
@@ -256,9 +298,10 @@ export const PlatformBridge = {
         };
 
         try {
-          window.TalosNative.signInWithGoogle(GOOGLE_ANDROID_CLIENT_ID);
+          window.TalosNative.signInWithGoogle(clientId);
         } catch (err: any) {
           window.clearTimeout(timer);
+          delete window.__onTalosGoogleSignIn;
           reject(err);
         }
       });
@@ -315,24 +358,6 @@ export const PlatformBridge = {
         method: 'POST',
       });
     },
-
-    async listAdminPayments() {
-      return PlatformBridge.request<PaymentRequest[]>('/admin/payments', { method: 'GET' });
-    },
-
-    async approveAdminPayment(requestId: string) {
-      return PlatformBridge.request<{ success: boolean; message: string }>(
-        `/admin/payments/${encodeURIComponent(requestId)}/approve`,
-        { method: 'POST' },
-      );
-    },
-
-    async rejectAdminPayment(requestId: string) {
-      return PlatformBridge.request<{ success: boolean; message: string }>(
-        `/admin/payments/${encodeURIComponent(requestId)}/reject`,
-        { method: 'POST' },
-      );
-    },
   },
 
   ai: {
@@ -370,17 +395,32 @@ export const PlatformBridge = {
       const existing = await this.getRecentDocs();
       const updated = existing.filter((d) => d.id !== id);
       await prefSet(KEY_RECENT_DOCS, JSON.stringify(updated));
+      // Clean up orphaned draft file
+      try {
+        if (Capacitor.isNativePlatform()) {
+          await Filesystem.deleteFile({
+            path: `TalosOffice/drafts/${id}.json`,
+            directory: Directory.Data,
+          });
+        } else {
+          await prefRemove(`talos_draft_${id}`);
+        }
+      } catch {
+        // ignore if draft file already gone
+      }
       return updated;
     },
 
     async saveBinaryAndShare(fileName: string, base64Data: string, mimeType: string, share = true) {
       if (Capacitor.isNativePlatform()) {
-        const safeName = fileName.replace(/[^a-zA-Z0-9._-\u00C0-\u024F\u1E00-\u1EFF ]/g, '_');
+        // Put hyphen at end so Vietnamese characters (đ, ơ, ư, Ơ, Ư...) are preserved properly
+        const safeName = fileName.replace(/[^a-zA-Z0-9._\u00C0-\u024F\u1E00-\u1EFF -]/g, '_').trim() || 'TalosDocument';
         const path = `TalosOffice/${safeName}`;
+        // Write to Cache directory (always writable under Android 10-15 Scoped Storage & FileProvider)
         const result = await Filesystem.writeFile({
           path,
           data: base64Data,
-          directory: Directory.Documents,
+          directory: Directory.Cache,
           recursive: true,
         });
         if (share) {

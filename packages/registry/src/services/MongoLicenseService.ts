@@ -60,6 +60,7 @@ interface MongoUserDocument extends Document {
   resetCodeHash?: string;
   resetCodeExpiresAt?: Date | number;
   resetRequestedAt?: Date | number;
+  resetAttempts?: number;
   authProvider?: 'local' | 'google';
   googleId?: string;
   avatarUrl?: string;
@@ -276,8 +277,12 @@ export class MongoLicenseService {
   private writeRegistryTrialMarker(email: string, date: number): void {
     this.cachedRegistryTrialMarker = true;
     try {
-      const { execSync } = require('child_process');
-      execSync('reg add "HKCU\\Software\\WorkplaceSuite" /v TrialClaimed /t REG_SZ /d "' + email + '|' + date + '" /f', { stdio: 'ignore' });
+      const { execFileSync } = require('child_process');
+      execFileSync(
+        'reg',
+        ['add', 'HKCU\\Software\\WorkplaceSuite', '/v', 'TrialClaimed', '/t', 'REG_SZ', '/d', `${email}|${date}`, '/f'],
+        { stdio: 'ignore' },
+      );
     } catch {}
   }
 
@@ -516,14 +521,20 @@ export class MongoLicenseService {
     }
     const account = this.toAccount(document);
     if (account.status === 'blocked' || account.status === 'rejected') {
-      return { success: false, message: 'Tài khoản đã bị khóa hoặc từ chối. Vui lòng liên hệ Quản trị viên.' };
+      return { success: true, message: genericMsg };
+    }
+    const lastReqMs = document.resetRequestedAt instanceof Date
+      ? document.resetRequestedAt.getTime()
+      : Number(document.resetRequestedAt || 0);
+    if (Number.isFinite(lastReqMs) && lastReqMs > 0 && Date.now() - lastReqMs < 60_000) {
+      return { success: true, message: genericMsg };
     }
     const code = String(crypto.randomInt(100000, 1000000));
     const resetCodeHash = crypto.createHash('sha256').update(code).digest('hex');
     const resetCodeExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
     await users.updateOne(
       { _id: document._id },
-      { $set: { resetCodeHash, resetCodeExpiresAt, resetRequestedAt: new Date(), updatedAt: new Date() } },
+      { $set: { resetCodeHash, resetCodeExpiresAt, resetRequestedAt: new Date(), resetAttempts: 0, updatedAt: new Date() } },
     );
 
     if (smtpConfig) {
@@ -540,7 +551,11 @@ export class MongoLicenseService {
       }
     }
 
-    console.warn(`[PasswordReset] SMTP not configured. Code for ${trimmedEmail}: ${code} (expires in 15m)`);
+    if (process.env.TALOS_DEV_LOG_RESET_CODE === 'true') {
+      console.warn(`[PasswordReset] DEV code for ${trimmedEmail}: ${code} (expires in 15m)`);
+    } else {
+      console.warn(`[PasswordReset] SMTP not configured; reset code created for ${trimmedEmail}`);
+    }
     return { success: true, message: genericMsg };
   }
 
@@ -562,6 +577,14 @@ export class MongoLicenseService {
     if (!document || !document.resetCodeHash || !document.resetCodeExpiresAt) {
       return { success: false, message: 'Mã xác nhận không hợp lệ hoặc chưa được yêu cầu.' };
     }
+    const attempts = Number(document.resetAttempts || 0);
+    if (attempts >= 5) {
+      await users.updateOne(
+        { _id: document._id },
+        { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } },
+      );
+      return { success: false, message: 'Đã vượt quá số lần thử sai. Vui lòng yêu cầu mã mới.' };
+    }
     const expiresMs = document.resetCodeExpiresAt instanceof Date
       ? document.resetCodeExpiresAt.getTime()
       : Number(document.resetCodeExpiresAt);
@@ -571,6 +594,13 @@ export class MongoLicenseService {
     const expected = Buffer.from(document.resetCodeHash, 'hex');
     const actual = Buffer.from(crypto.createHash('sha256').update(trimmedCode).digest('hex'), 'hex');
     if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+      const nextAttempts = attempts + 1;
+      await users.updateOne(
+        { _id: document._id },
+        nextAttempts >= 5
+          ? { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } }
+          : { $set: { resetAttempts: nextAttempts } },
+      );
       return { success: false, message: 'Mã xác nhận không chính xác.' };
     }
     const passwordHash = await bcrypt.hash(newPassword, 12);
@@ -578,7 +608,7 @@ export class MongoLicenseService {
       { _id: document._id },
       {
         $set: { passwordHash, updatedAt: new Date() },
-        $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '' },
+        $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' },
       },
     );
     return { success: true, message: 'Đặt lại mật khẩu thành công! Bạn có thể đăng nhập bằng mật khẩu mới.' };
@@ -617,7 +647,6 @@ export class MongoLicenseService {
     const result = updated;
     if (!result) return { success: false, message: 'Không tìm thấy người dùng.' };
     const user = this.toAccount(result);
-    if (plan.id === 'trial_3d') this.recordDeviceTrialClaim(user.email, user.expiresAt);
     return { success: true, message: `Đã phê duyệt ${user.email} với gói ${plan.name}.`, user: publicUser(user) };
   }
 
@@ -701,6 +730,9 @@ export class MongoLicenseService {
     if (!email || !profile.googleId) {
       return { success: false, message: 'Không nhận được thông tin email hợp lệ từ Google.' };
     }
+    if (!profile.emailVerified) {
+      return { success: false, message: 'Email Google chưa được xác minh. Vui lòng xác minh email trước khi đăng nhập.' };
+    }
 
     const users = await getUserCollection();
     const existing = await users.findOne({ email });
@@ -708,8 +740,8 @@ export class MongoLicenseService {
 
     if (existing) {
       const account = this.toAccount(existing);
-      if (account.status === 'blocked') {
-        return { success: false, message: `Tài khoản ${email} đã bị khóa. Vui lòng liên hệ Quản trị viên.` };
+      if (account.status === 'blocked' || account.status === 'rejected') {
+        return { success: false, message: `Tài khoản ${email} đã bị khóa hoặc từ chối. Vui lòng liên hệ Quản trị viên.` };
       }
       const updated = await users.findOneAndUpdate(
         { _id: existing._id },
@@ -868,24 +900,32 @@ export class MongoLicenseService {
     if (existing.status === 'approved') {
       return { success: true, message: 'Đơn thanh toán này đã được duyệt.', request: this.toPaymentRecord(existing) };
     }
+    if (existing.status === 'rejected') {
+      return { success: false, message: 'Đơn thanh toán này đã bị từ chối.', request: this.toPaymentRecord(existing) };
+    }
+    if (existing.status === 'awaiting_approval') {
+      return { success: true, message: `Đơn ${existing._id} đã được gửi tới Quản trị viên, vui lòng chờ đối chiếu.`, request: this.toPaymentRecord(existing) };
+    }
 
     const now = new Date();
     const updated = await col.findOneAndUpdate(
-      { _id: existing._id },
+      { _id: existing._id, status: 'pending' },
       { $set: { status: 'awaiting_approval', confirmedSentAt: now, updatedAt: now } },
       { returnDocument: 'after' },
     );
     const rec = this.toPaymentRecord(updated || existing);
 
     // Notify admin via configured Gmail SMTP (best-effort; never fail the user's request if SMTP hiccups).
-    try {
-      const smtp = await this.resolveSmtpConfig();
-      if (smtp) {
-        const adminEmail = process.env.ADMIN_NOTIFY_EMAIL || smtp.user;
-        await sendPaymentRequestAdminEmail(smtp, adminEmail, rec);
+    if (updated) {
+      try {
+        const smtp = await this.resolveSmtpConfig();
+        if (smtp) {
+          const adminEmail = process.env.ADMIN_NOTIFY_EMAIL || smtp.user;
+          await sendPaymentRequestAdminEmail(smtp, adminEmail, rec);
+        }
+      } catch (err: any) {
+        console.warn('[PaymentRequest] Admin email notify failed:', err?.message || err);
       }
-    } catch (err: any) {
-      console.warn('[PaymentRequest] Admin email notify failed:', err?.message || err);
     }
 
     return {
@@ -907,41 +947,61 @@ export class MongoLicenseService {
   ): Promise<{ success: boolean; message: string }> {
     if (!(await this.isCurrentUserAdmin())) return { success: false, message: 'Chỉ Admin mới được duyệt đơn thanh toán.' };
     const col = await this.getPaymentCollection();
-    const reqDoc = await col.findOne({ _id: String(requestId || '').trim() });
+    const cleanId = String(requestId || '').trim();
+    const reqDoc = await col.findOne({ _id: cleanId });
     if (!reqDoc) return { success: false, message: 'Không tìm thấy đơn thanh toán.' };
     if (reqDoc.status === 'approved') return { success: true, message: 'Đơn này đã được duyệt trước đó.' };
+    if (reqDoc.status === 'rejected') return { success: false, message: 'Đơn này đã bị từ chối.' };
 
     const plan = SUBSCRIPTION_PLANS[reqDoc.planId];
     if (!plan) return { success: false, message: 'Gói bản quyền không hợp lệ.' };
 
-    const users = await getUserCollection();
-    const target = await users.findOne({ _id: reqDoc.userId });
-    if (!target) return { success: false, message: 'Không tìm thấy tài khoản người dùng.' };
-
-    const account = this.toAccount(target);
-    const MAX_DATE_MS = 8640000000000000;
-    const isInfinite = account.role === 'admin' && account.expiresAt >= MAX_DATE_MS;
+    const prevStatus = reqDoc.status;
     const now = new Date();
-    const licenseKey = account.licenseKey || `WPS-2026-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
-    const $set: Record<string, any> = {
-      licenseStatus: 'APPROVED',
-      isActive: true,
-      planId: plan.id,
-      approvedAt: now,
-      licenseKey,
-      updatedAt: now,
-    };
-    if (!isInfinite) {
-      const baseMs = Math.max(Number.isFinite(account.expiresAt) ? account.expiresAt : 0, Date.now());
-      $set.expiresAt = new Date(Math.min(baseMs + plan.durationMs, MAX_DATE_MS));
+    const claimed = await col.findOneAndUpdate(
+      { _id: reqDoc._id, status: { $in: ['pending', 'awaiting_approval'] } },
+      { $set: { status: 'approving', updatedAt: now } },
+      { returnDocument: 'after' },
+    );
+    if (!claimed) {
+      return { success: false, message: `Đơn ${reqDoc._id} đang được xử lý hoặc đã hoàn tất.` };
     }
 
-    await users.updateOne({ _id: target._id }, { $set, $unset: { lastAutoUninstallAt: '' } });
-    await col.updateOne({ _id: reqDoc._id }, { $set: { status: 'approved', resolvedAt: now, updatedAt: now } });
-    return {
-      success: true,
-      message: `Đã duyệt đơn ${reqDoc._id} và kích hoạt ${plan.name} cho ${reqDoc.email}!`,
-    };
+    try {
+      const users = await getUserCollection();
+      const target = await users.findOne({ _id: reqDoc.userId });
+      if (!target) {
+        await col.updateOne({ _id: reqDoc._id, status: 'approving' }, { $set: { status: prevStatus, updatedAt: new Date() } });
+        return { success: false, message: 'Không tìm thấy tài khoản người dùng.' };
+      }
+
+      const account = this.toAccount(target);
+      const MAX_DATE_MS = 8640000000000000;
+      const isInfinite = account.role === 'admin' && account.expiresAt >= MAX_DATE_MS;
+      const licenseKey = account.licenseKey || `WPS-2026-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+      const $set: Record<string, any> = {
+        licenseStatus: 'APPROVED',
+        isActive: true,
+        planId: plan.id,
+        approvedAt: now,
+        licenseKey,
+        updatedAt: now,
+      };
+      if (!isInfinite) {
+        const baseMs = Math.max(Number.isFinite(account.expiresAt) ? account.expiresAt : 0, Date.now());
+        $set.expiresAt = new Date(Math.min(baseMs + plan.durationMs, MAX_DATE_MS));
+      }
+
+      await users.updateOne({ _id: target._id }, { $set, $unset: { lastAutoUninstallAt: '' } });
+      await col.updateOne({ _id: reqDoc._id }, { $set: { status: 'approved', resolvedAt: new Date(), updatedAt: new Date() } });
+      return {
+        success: true,
+        message: `Đã duyệt đơn ${reqDoc._id} và kích hoạt ${plan.name} cho ${reqDoc.email}!`,
+      };
+    } catch (err) {
+      await col.updateOne({ _id: reqDoc._id, status: 'approving' }, { $set: { status: prevStatus, updatedAt: new Date() } }).catch(() => {});
+      throw err;
+    }
   }
 
   public async rejectPaymentRequest(

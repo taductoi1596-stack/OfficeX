@@ -26,6 +26,13 @@ interface PowerPointEditorMobileProps {
 }
 
 const ACCENTS = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#38bdf8'];
+const DEFAULT_SLIDE: SlideItem = {
+  id: 'sl_default_1',
+  title: 'Slide 1',
+  body: 'Nhấn để chỉnh sửa nội dung...',
+  bgColor: '#0f172a',
+  accentColor: '#f97316',
+};
 
 export default function PowerPointEditorMobile({
   title: initialTitle,
@@ -37,18 +44,24 @@ export default function PowerPointEditorMobile({
   onToast,
 }: PowerPointEditorMobileProps) {
   const [title, setTitle] = useState(initialTitle);
-  const [slides, setSlides] = useState<SlideItem[]>(initialSlides);
+  const [slides, setSlides] = useState<SlideItem[]>(
+    initialSlides.length > 0 ? initialSlides : [DEFAULT_SLIDE],
+  );
   const [activeIdx, setActiveIdx] = useState(0);
   const [presenting, setPresenting] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
 
-  const activeSlide = slides[activeIdx] || slides[0];
+  const safeIdx = Math.min(Math.max(0, activeIdx), Math.max(0, slides.length - 1));
+  const activeSlide = slides[safeIdx] || DEFAULT_SLIDE;
 
   const updateSlide = (patch: Partial<SlideItem>) => {
-    setSlides((prev) => prev.map((s, i) => (i === activeIdx ? { ...s, ...patch } : s)));
+    setDirty(true);
+    setSlides((prev) => prev.map((s, i) => (i === safeIdx ? { ...s, ...patch } : s)));
   };
 
   const addSlide = () => {
+    setDirty(true);
     const accent = ACCENTS[slides.length % ACCENTS.length];
     const next: SlideItem = {
       id: `sl_${Date.now()}`,
@@ -66,14 +79,24 @@ export default function PowerPointEditorMobile({
       onToast('Cần ít nhất 1 slide.');
       return;
     }
-    setSlides((prev) => prev.filter((_, i) => i !== activeIdx));
+    setDirty(true);
+    setSlides((prev) => prev.filter((_, i) => i !== safeIdx));
     setActiveIdx((i) => Math.max(0, i - 1));
+  };
+
+  const handleBack = () => {
+    if (dirty) {
+      onSaveDraft(title, slides);
+      onToast('Đã tự động lưu bản nháp bài thuyết trình.');
+    }
+    onBack();
   };
 
   const handleExport = async () => {
     try {
       setBusy(true);
       onSaveDraft(title, slides);
+      setDirty(false);
       const b64 = await exportPptToPptxBase64(slides);
       const outName = fileName.toLowerCase().endsWith('.pptx') ? fileName : `${title || 'TalosSlides'}.pptx`;
       await PlatformBridge.files.saveBinaryAndShare(
@@ -90,7 +113,7 @@ export default function PowerPointEditorMobile({
     }
   };
 
-  if (presenting && activeSlide) {
+  if (presenting) {
     return (
       <div
         className="fixed inset-0 z-50 flex flex-col justify-between p-6 text-white"
@@ -98,7 +121,7 @@ export default function PowerPointEditorMobile({
       >
         <div className="safe-top flex items-center justify-between">
           <span className="text-xs px-3 py-1 rounded-full bg-white/10">
-            Slide {activeIdx + 1} / {slides.length}
+            Slide {safeIdx + 1} / {slides.length}
           </span>
           <button
             onClick={() => setPresenting(false)}
@@ -120,14 +143,14 @@ export default function PowerPointEditorMobile({
 
         <div className="safe-bottom flex items-center justify-center gap-6">
           <button
-            disabled={activeIdx === 0}
+            disabled={safeIdx === 0}
             onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
             className="p-3 rounded-full bg-white/10 disabled:opacity-30"
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
           <button
-            disabled={activeIdx === slides.length - 1}
+            disabled={safeIdx === slides.length - 1}
             onClick={() => setActiveIdx((i) => Math.min(slides.length - 1, i + 1))}
             className="p-3 rounded-full bg-white/10 disabled:opacity-30"
           >
@@ -142,12 +165,15 @@ export default function PowerPointEditorMobile({
     <div className="flex flex-col h-full bg-[#090d16]">
       {/* Header */}
       <div className="safe-top bg-[#111827] border-b border-slate-800 px-3 py-2 flex items-center gap-2">
-        <button onClick={onBack} className="p-2 rounded-xl hover:bg-slate-800 text-slate-200">
+        <button onClick={handleBack} className="p-2 rounded-xl hover:bg-slate-800 text-slate-200">
           <ArrowLeft className="w-5 h-5" />
         </button>
         <input
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setDirty(true);
+            setTitle(e.target.value);
+          }}
           className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-white outline-none truncate"
         />
         <button
@@ -158,7 +184,7 @@ export default function PowerPointEditorMobile({
           <Play className="w-4 h-4" />
         </button>
         <button
-          onClick={() => onOpenAi(`${activeSlide?.title}\n${activeSlide?.body}`)}
+          onClick={() => onOpenAi(`${activeSlide.title}\n${activeSlide.body}`)}
           className="p-2 rounded-xl bg-purple-600/20 text-purple-300 border border-purple-500/30"
         >
           <Sparkles className="w-4 h-4" />
@@ -166,6 +192,7 @@ export default function PowerPointEditorMobile({
         <button
           onClick={() => {
             onSaveDraft(title, slides);
+            setDirty(false);
             onToast('Đã lưu bài thuyết trình.');
           }}
           className="p-2 rounded-xl bg-orange-600/20 text-orange-300 border border-orange-500/30"
@@ -202,7 +229,7 @@ export default function PowerPointEditorMobile({
             className="bg-transparent text-sm text-slate-200 outline-none resize-none leading-relaxed flex-1"
           />
           <span className="absolute bottom-2 right-3 text-[10px] text-slate-400">
-            {activeIdx + 1} / {slides.length}
+            {safeIdx + 1} / {slides.length}
           </span>
         </div>
 
@@ -236,7 +263,7 @@ export default function PowerPointEditorMobile({
             key={sl.id}
             onClick={() => setActiveIdx(i)}
             className={`w-28 aspect-video rounded-lg border-2 p-2 text-left shrink-0 flex flex-col justify-between transition ${
-              i === activeIdx ? 'border-orange-500 scale-[1.03]' : 'border-slate-700 opacity-75'
+              i === safeIdx ? 'border-orange-500 scale-[1.03]' : 'border-slate-700 opacity-75'
             }`}
             style={{ background: sl.bgColor }}
           >

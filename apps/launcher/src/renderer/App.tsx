@@ -18,14 +18,30 @@ import '@officex/theme/dist/index.css';
 
 const getIPC = () => (window as any).ipc || (window as any).electronAPI;
 
-const launchApp = (appId: string, filePath?: string, template?: string) => {
+const launchApp = async (
+  appId: string,
+  filePath?: string,
+  template?: string,
+  onBlocked?: (reason: 'auth' | 'purchase') => void,
+) => {
   const ipc = getIPC();
   if (ipc) {
     const payload = (filePath || template) ? { appId, ...(filePath ? { filePath } : {}), ...(template ? { template } : {}) } : appId;
-    if (typeof ipc.launchApp === 'function') {
-      ipc.launchApp(payload);
-    } else {
-      ipc.invoke('launch-app', payload);
+    try {
+      const res = typeof ipc.launchApp === 'function'
+        ? await ipc.launchApp(payload)
+        : await ipc.invoke('launch-app', payload);
+      if (res && res.success === false) {
+        if (res.requirePurchase) {
+          onBlocked?.('purchase');
+          window.dispatchEvent(new CustomEvent('talos:require-purchase'));
+        } else if (res.requireAuth) {
+          onBlocked?.('auth');
+          window.dispatchEvent(new CustomEvent('talos:require-auth'));
+        }
+      }
+    } catch (err) {
+      console.warn(`Launch ${appId} error:`, err);
     }
   } else {
     console.warn(`Cannot launch ${appId}, IPC not available.`);
@@ -318,7 +334,7 @@ export const App = () => {
   // Admin Management state
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
   const [adminLoading, setAdminLoading] = useState<boolean>(false);
-  const [adminFilter, setAdminFilter] = useState<'all' | 'pending' | 'approved' | 'blocked'>('all');
+  const [adminFilter, setAdminFilter] = useState<'all' | 'pending' | 'unlicensed' | 'approved' | 'blocked'>('all');
   const [adminSubTab, setAdminSubTab] = useState<'users' | 'payments' | 'ai'>('users');
   const [paymentRequests, setPaymentRequests] = useState<any[]>([]);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
@@ -616,6 +632,7 @@ export const App = () => {
           setLicenseStatus(res);
           if (res.isAdmin) {
             fetchAdminUsers();
+            void fetchPaymentRequests();
             if (!aiConfigInitializedRef.current) {
               aiConfigInitializedRef.current = true;
               void fetchAiConfig();
@@ -724,8 +741,22 @@ export const App = () => {
       const unsubRequirePurchase = (window as any).electronAPI?.onRequirePurchase?.(() => {
         ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, true, true));
       });
-      (window as any).__talosUnsubRequireAuth = unsubRequireAuth;
-      (window as any).__talosUnsubRequirePurchase = unsubRequirePurchase;
+      const onLaunchBlockedAuth = () => {
+        ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, true, false));
+      };
+      const onLaunchBlockedPurchase = () => {
+        ipc.invoke('license:getStatus').then((res: any) => openAuthForStatus(res, true, true));
+      };
+      window.addEventListener('talos:require-auth', onLaunchBlockedAuth);
+      window.addEventListener('talos:require-purchase', onLaunchBlockedPurchase);
+      (window as any).__talosUnsubRequireAuth = () => {
+        unsubRequireAuth?.();
+        window.removeEventListener('talos:require-auth', onLaunchBlockedAuth);
+      };
+      (window as any).__talosUnsubRequirePurchase = () => {
+        unsubRequirePurchase?.();
+        window.removeEventListener('talos:require-purchase', onLaunchBlockedPurchase);
+      };
     }
     // Sync license periodically (every 60s) + reactive events instead of 1s heavy polling
     const liveTimer = setInterval(fetchLicense, 60000);
@@ -1102,10 +1133,9 @@ export const App = () => {
                 enc: encRes.value,
               }));
             } else {
-              const encoded = btoa(unescape(encodeURIComponent(loginForm.password)));
+              // Never store plaintext/base64 passwords when OS encryption fails
               localStorage.setItem('talos.saved_credentials', JSON.stringify({
                 email: loginForm.email.trim().toLowerCase(),
-                p: encoded,
               }));
             }
           } else {
@@ -1364,7 +1394,7 @@ export const App = () => {
           </div>
         )}
         {tpl.app === 'excel' && (
-          <div className="w-28 h-16 bg-white rounded-md shadow-sm border border-black/10 overflow-hidden grid grid-cols-4 grid-rows-4 gap-px bg-slate-200">
+          <div className="w-28 h-16 rounded-md shadow-sm border border-black/10 overflow-hidden grid grid-cols-4 grid-rows-4 gap-px bg-slate-200">
             <div style={{ background: color }} className="opacity-85" />
             <div style={{ background: color }} className="opacity-85" />
             <div style={{ background: color }} className="opacity-85" />
@@ -1604,11 +1634,16 @@ export const App = () => {
                 <ShieldCheck size={18} className="text-amber-400" />
                 <span className="font-bold">Quản trị & Duyệt</span>
               </div>
-              {adminUsers.filter((u: any) => u.status === 'pending').length > 0 && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500 text-white font-extrabold animate-pulse">
-                  {adminUsers.filter((u: any) => u.status === 'pending').length} chờ
-                </span>
-              )}
+              {(() => {
+                const pendingUsersCount = adminUsers.filter((u: any) => u.status === 'pending').length;
+                const pendingPaymentsCount = paymentRequests.filter((p: any) => p.status === 'awaiting_approval').length;
+                const totalPending = pendingUsersCount + pendingPaymentsCount;
+                return totalPending > 0 ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500 text-white font-extrabold animate-pulse">
+                    {totalPending} chờ
+                  </span>
+                ) : null;
+              })()}
             </button>
           )}
         </nav>
@@ -1671,7 +1706,7 @@ export const App = () => {
                 </button>
 
                 <div 
-                  onClick={() => { setAuthTab('upgrade'); setShowAuthModal(true); }}
+                  onClick={() => { setActivePaymentOrder(null); setAuthError(null); setAuthSuccess(null); setAuthTab('upgrade'); setShowAuthModal(true); }}
                   className="cursor-pointer px-3 py-1.5 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-700 flex items-center gap-1.5 text-xs transition-all whitespace-nowrap shrink-0"
                   title={`${licenseStatus.user?.planName || ''} • ${licenseStatus.timeRemaining?.formatted || ''}`}
                 >
@@ -1744,7 +1779,7 @@ export const App = () => {
               </span>
             </div>
             <button
-              onClick={() => { setAuthTab('upgrade'); setShowAuthModal(true); }}
+              onClick={() => { setActivePaymentOrder(null); setAuthError(null); setAuthSuccess(null); setAuthTab('upgrade'); setShowAuthModal(true); }}
               className="px-3 py-1 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1"
             >
               <Zap size={12} />
@@ -1889,7 +1924,7 @@ export const App = () => {
                           ) : licenseStatus?.isLoggedIn && licenseStatus?.isExpired && !licenseStatus?.isAdmin ? (
                             // Expired — show upgrade prompt inline
                             <button
-                              onClick={() => { setAuthTab('upgrade'); setShowAuthModal(true); }}
+                              onClick={() => { setActivePaymentOrder(null); setAuthError(null); setAuthSuccess(null); setAuthTab('upgrade'); setShowAuthModal(true); }}
                               className="flex-1 py-1.5 px-2.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-400 text-[11px] font-semibold transition-all border border-red-500/30 flex items-center justify-center gap-1"
                             >
                               <Zap size={12} />
@@ -2124,7 +2159,7 @@ export const App = () => {
                       ) : licenseStatus?.isLoggedIn && licenseStatus?.isExpired && !licenseStatus?.isAdmin ? (
                         // Expired → prompt to renew first
                         <button
-                          onClick={() => { setAuthTab('upgrade'); setShowAuthModal(true); }}
+                          onClick={() => { setActivePaymentOrder(null); setAuthError(null); setAuthSuccess(null); setAuthTab('upgrade'); setShowAuthModal(true); }}
                           className="py-2 px-4 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 text-xs font-bold transition-all border border-red-500/30 flex items-center gap-1.5"
                         >
                           <Zap size={13} />
@@ -2875,8 +2910,8 @@ export const App = () => {
             </div>
 
             {/* Filter Tabs */}
-            <div className="flex gap-2 border-b border-slate-800 pb-3">
-              {(['all', 'pending', 'approved', 'blocked'] as const).map(tab => (
+            <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+              {(['all', 'pending', 'unlicensed', 'approved', 'blocked'] as const).map(tab => (
                 <button
                   key={tab}
                   onClick={() => setAdminFilter(tab)}
@@ -2888,6 +2923,7 @@ export const App = () => {
                 >
                   {tab === 'all' && `Tất cả (${adminUsers.length})`}
                   {tab === 'pending' && `Chờ duyệt (${adminUsers.filter((u: any) => u.status === 'pending').length})`}
+                  {tab === 'unlicensed' && `Chưa mua gói (${adminUsers.filter((u: any) => u.status === 'unlicensed').length})`}
                   {tab === 'approved' && `Đã duyệt (${adminUsers.filter((u: any) => u.status === 'approved').length})`}
                   {tab === 'blocked' && `Bị khóa / Từ chối (${adminUsers.filter((u: any) => u.status === 'blocked' || u.status === 'rejected').length})`}
                 </button>
@@ -2911,12 +2947,14 @@ export const App = () => {
                   {adminUsers
                     .filter((u: any) => {
                       if (adminFilter === 'pending') return u.status === 'pending';
+                      if (adminFilter === 'unlicensed') return u.status === 'unlicensed';
                       if (adminFilter === 'approved') return u.status === 'approved';
                       if (adminFilter === 'blocked') return u.status === 'blocked' || u.status === 'rejected';
                       return true;
                     })
                     .map((u: any) => {
                       const isPending = u.status === 'pending';
+                      const isUnlicensed = u.status === 'unlicensed';
                       const isApproved = u.status === 'approved';
                       const isBlocked = u.status === 'blocked';
                       const isRejected = u.status === 'rejected';
@@ -2962,6 +3000,11 @@ export const App = () => {
                                 <Clock size={11} className="animate-spin" /> Chờ duyệt
                               </span>
                             )}
+                            {isUnlicensed && (
+                              <span className="px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-300 font-bold border border-blue-500/30 text-[10px] flex items-center gap-1 w-fit">
+                                <Sparkles size={11} /> Chưa mua gói
+                              </span>
+                            )}
                             {isApproved && (
                               <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30 text-[10px] flex items-center gap-1 w-fit">
                                 <CheckCircle2 size={11} /> Đã phê duyệt
@@ -2993,8 +3036,8 @@ export const App = () => {
 
                           <td className="py-3.5 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5">
-                              {/* If Pending: Show Approve & Reject buttons */}
-                              {isPending && (
+                              {/* If Pending or Unlicensed: Show Approve & Reject buttons */}
+                              {(isPending || isUnlicensed) && (
                                 <>
                                   <button
                                     onClick={() => handleApproveUser(u.id)}
@@ -3291,6 +3334,7 @@ export const App = () => {
                             onClick={() => {
                               if (isTrialClaimed) {
                                 showToast('Đã hết lượt dùng thử', 'Máy tính này đã từng dùng gói dùng thử 3 ngày. Vui lòng chọn gói bản quyền.', 'info');
+                                return;
                               }
                               setAuthForm({ ...authForm, planId: plan.id as any });
                             }}
@@ -3784,9 +3828,16 @@ export const App = () => {
                       <button
                         onClick={() => {
                           if (licenseStatus?.user?.licenseKey) {
-                            navigator.clipboard.writeText(licenseStatus.user.licenseKey);
-                            setCopiedKey(true);
-                            setTimeout(() => setCopiedKey(false), 2000);
+                            navigator.clipboard?.writeText(licenseStatus.user.licenseKey)
+                              .then(() => {
+                                setCopiedKey(true);
+                                setTimeout(() => setCopiedKey(false), 2000);
+                              })
+                              .catch(() => {
+                                getIPC()?.invoke?.('copy-clipboard', licenseStatus.user.licenseKey)?.catch?.(() => {});
+                                setCopiedKey(true);
+                                setTimeout(() => setCopiedKey(false), 2000);
+                              });
                           }
                         }}
                         className="text-[10px] px-2 py-0.5 rounded bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-300 font-semibold flex items-center gap-1 transition-all"

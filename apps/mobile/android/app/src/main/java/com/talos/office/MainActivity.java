@@ -20,12 +20,16 @@ import com.google.android.gms.tasks.Task;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class MainActivity extends BridgeActivity {
     private static final int MAX_INTENT_BYTES = 15 * 1024 * 1024;
     private GoogleSignInClient googleSignInClient;
     private ActivityResultLauncher<Intent> googleSignInLauncher;
-    private String pendingIntentJson = "";
+    private final AtomicReference<String> pendingIntentJson = new AtomicReference<>("");
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,7 +50,7 @@ public class MainActivity extends BridgeActivity {
                         obj.put("email", account.getEmail() != null ? account.getEmail() : "");
                     } else {
                         obj.put("ok", false);
-                        obj.put("error", "Không nhận được Google ID Token. Vui lòng tạo thêm OAuth Client ID loại Web application trong Google Cloud Console hoặc đăng nhập bằng Email.");
+                        obj.put("error", "Không nhận được Google ID Token. Vui lòng tạo thêm OAuth Client ID loại Web application trong Google Cloud Console và cập nhật GOOGLE_WEB_CLIENT_ID.");
                     }
                     sendJsCallback("__onTalosGoogleSignIn", obj.toString());
                 } catch (ApiException e) {
@@ -83,6 +87,12 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onDestroy() {
+        ioExecutor.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -90,36 +100,55 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void handleIncomingIntent(Intent intent) {
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
-        Uri uri = intent.getData();
+        if (intent == null) return;
+        String action = intent.getAction();
+        Uri uri = null;
+        if (Intent.ACTION_VIEW.equals(action)) {
+            uri = intent.getData();
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        }
         if (uri == null) return;
-        try {
-            String name = resolveFileName(uri);
-            InputStream in = getContentResolver().openInputStream(uri);
-            if (in == null) return;
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int total = 0;
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                total += read;
-                if (total > MAX_INTENT_BYTES) {
-                    in.close();
-                    return;
+
+        final Uri targetUri = uri;
+        ioExecutor.execute(() -> {
+            try (InputStream in = getContentResolver().openInputStream(targetUri)) {
+                if (in == null) return;
+                String name = resolveFileName(targetUri);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int total = 0;
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    total += read;
+                    if (total > MAX_INTENT_BYTES) {
+                        return;
+                    }
+                    out.write(buf, 0, read);
                 }
-                out.write(buf, 0, read);
-            }
-            in.close();
-            JSONObject obj = new JSONObject();
-            obj.put("name", name);
-            obj.put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
-            pendingIntentJson = obj.toString();
-            sendJsCallback("__onTalosOpenFileIntent", pendingIntentJson);
-        } catch (Exception ignored) {}
+                JSONObject obj = new JSONObject();
+                obj.put("name", name);
+                obj.put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+                String json = obj.toString();
+                pendingIntentJson.set(json);
+                sendJsCallback("__onTalosOpenFileIntent", json);
+            } catch (Exception ignored) {}
+        });
     }
 
     private String resolveFileName(Uri uri) {
-        String name = "document.docx";
+        String ext = ".docx";
+        try {
+            String mime = getContentResolver().getType(uri);
+            if (mime != null) {
+                if (mime.contains("spreadsheetml")) ext = ".xlsx";
+                else if (mime.contains("presentationml")) ext = ".pptx";
+                else if (mime.contains("csv")) ext = ".csv";
+                else if (mime.contains("text/plain")) ext = ".txt";
+            }
+        } catch (Exception ignored) {}
+
+        String name = "document" + ext;
         try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
@@ -168,16 +197,22 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void signOutGoogle() {
-            if (googleSignInClient != null) {
-                runOnUiThread(() -> googleSignInClient.signOut());
-            }
+            runOnUiThread(() -> {
+                try {
+                    if (googleSignInClient == null) {
+                        GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                            .requestEmail()
+                            .build();
+                        googleSignInClient = GoogleSignIn.getClient(MainActivity.this, gso);
+                    }
+                    googleSignInClient.signOut();
+                } catch (Exception ignored) {}
+            });
         }
 
         @JavascriptInterface
         public String getPendingIntentFile() {
-            String out = pendingIntentJson;
-            pendingIntentJson = "";
-            return out;
+            return pendingIntentJson.getAndSet("");
         }
     }
 }

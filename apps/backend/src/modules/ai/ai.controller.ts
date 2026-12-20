@@ -2,9 +2,10 @@ import { Controller, Post, Body, UseGuards } from '@nestjs/common';
 import { AiService } from './ai.service';
 import { AiSummarizeDto, AiTranslateDto, AiSuggestDto } from './dto/ai-request.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { LicenseGuard } from '../auth/guards/license.guard';
 
 @Controller('ai')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, LicenseGuard)
 export class AiController {
   constructor(private readonly aiService: AiService) {}
 

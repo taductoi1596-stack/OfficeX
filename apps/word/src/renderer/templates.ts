@@ -115,7 +115,8 @@ export function buildWordTemplateDocJson(templateId: string): string | null {
       { text: '• [Thành tích 1 có số liệu đo lường]' },
       { text: '• [Thành tích 2 phù hợp với mô tả công việc]' },
       { text: 'Tôi rất mong có cơ hội trao đổi thêm trong buổi phỏng vấn gần nhất.' },
-      { text: 'Trân trọng,\n[Họ và tên]  |  [Số điện thoại]  |  [Email]' },
+      { text: 'Trân trọng,' },
+      { text: '[Họ và tên]  |  [Số điện thoại]  |  [Email]' },
     ],
     w_lesson: [
       { text: 'GIÁO ÁN / KẾ HOẠCH BÀI GIẢNG', opts: { bold: true, size: 20, color: '#1e3a8a', style: 'Heading1' } },
@@ -168,7 +169,7 @@ export function buildWordTemplateDocJson(templateId: string): string | null {
         ...(l.opts?.color ? { color: l.opts.color } : {}),
       },
     }],
-    fmt: l.opts?.style ? { style: l.opts.style } : {},
+    fmt: l.opts?.style ? { styleId: l.opts.style } : {},
   }));
 
   return JSON.stringify({ paras });

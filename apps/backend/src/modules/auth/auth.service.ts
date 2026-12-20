@@ -16,8 +16,9 @@ export class AuthService {
   ) {}
 
   async register(dto: RegisterDto) {
+    const email = String(dto.email || '').trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email },
     });
 
     if (existing) {
@@ -27,15 +28,23 @@ export class AuthService {
     const salt = await bcrypt.genSalt();
     const passwordHash = await bcrypt.hash(dto.password, salt);
 
-    const user = await this.prisma.user.create({
-      data: {
-        email: dto.email,
-        passwordHash,
-        displayName: dto.displayName,
-        licenseStatus: 'PENDING',
-        planId: 'trial_3d',
-      },
-    });
+    let user: any;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          passwordHash,
+          displayName: dto.displayName.trim(),
+          licenseStatus: 'PENDING',
+          planId: 'trial_3d',
+        },
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new BadRequestException('Email already in use');
+      }
+      throw err;
+    }
 
     return {
       pending: true,
@@ -50,16 +59,25 @@ export class AuthService {
   }
 
   async login(dto: LoginDto) {
+    const email = String(dto.email || '').trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email },
     });
 
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    if (user.licenseStatus && user.licenseStatus !== 'APPROVED') {
+    const status = String(user.licenseStatus || '').toUpperCase();
+    if (status === 'BLOCKED' || status === 'REJECTED') {
+      throw new UnauthorizedException('Tài khoản đã bị khóa hoặc từ chối.');
+    }
+    if (status && status !== 'APPROVED' && status !== 'UNLICENSED') {
       throw new UnauthorizedException('Account is awaiting license approval');
+    }
+
+    if (!user.passwordHash) {
+      throw new UnauthorizedException('Tài khoản này đăng nhập bằng Google.');
     }
 
     const isMatch = await bcrypt.compare(dto.password, user.passwordHash);
@@ -116,8 +134,9 @@ export class AuthService {
 
     const refreshToken = uuidv4();
     const refreshExpiry = new Date();
-    // Simple logic: add 7 days (assuming refreshExpiry config is '7d', handled simply here)
-    refreshExpiry.setDate(refreshExpiry.getDate() + 7);
+    const rawRefresh = String(this.configService.get<string>('jwt.refreshExpiry') || '7d');
+    const daysMatch = rawRefresh.match(/^(\d+)d$/i);
+    refreshExpiry.setDate(refreshExpiry.getDate() + (daysMatch ? Math.max(1, parseInt(daysMatch[1], 10)) : 7));
 
     // Save session in DB (In real world, maybe Redis)
     await this.prisma.session.create({

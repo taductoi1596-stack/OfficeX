@@ -12,7 +12,7 @@ export default () => ({
     password: process.env.REDIS_PASSWORD || '',
   },
   jwt: {
-    secret: process.env.JWT_SECRET || 'secretKey',
+    secret: process.env.JWT_SECRET,
     accessExpiry: process.env.JWT_ACCESS_EXPIRY || '15m',
     refreshExpiry: process.env.JWT_REFRESH_EXPIRY || '7d',
   },
@@ -28,7 +28,7 @@ export default () => ({
     },
   },
   cors: {
-    origins: (process.env.CORS_ORIGINS || '').split(',').filter(Boolean),
+    origins: (process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
   },
   throttle: {
     ttl: parseInt(process.env.THROTTLE_TTL || '60', 10),

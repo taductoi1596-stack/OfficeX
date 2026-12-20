@@ -7,7 +7,7 @@ import { WindowsAppInstallerService, WORKPLACE_APPS } from './WindowsAppInstalle
 
 export type UserRole = 'admin' | 'user';
 export type UserAccountStatus = 'unlicensed' | 'pending' | 'approved' | 'rejected' | 'blocked';
-export type PaymentRequestStatus = 'pending' | 'awaiting_approval' | 'approved' | 'rejected';
+export type PaymentRequestStatus = 'pending' | 'awaiting_approval' | 'approving' | 'approved' | 'rejected';
 
 export const VIETQR_BANK_CONFIG = {
   bankCode: 'VPB',

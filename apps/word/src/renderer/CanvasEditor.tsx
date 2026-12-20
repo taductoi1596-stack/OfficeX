@@ -1724,7 +1724,13 @@ export function CanvasEditor() {
           try {
             const parsed = JSON.parse(textOrJson);
             if (parsed && Array.isArray(parsed.paras)) {
-              newDoc = parsed;
+              newDoc = {
+                ...parsed,
+                sections:
+                  Array.isArray(parsed.sections) && parsed.sections.length > 0
+                    ? parsed.sections
+                    : doc.sections,
+              };
             }
           } catch {}
         }

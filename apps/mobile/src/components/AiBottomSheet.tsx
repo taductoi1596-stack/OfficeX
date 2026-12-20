@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Send, Sparkles, X } from 'lucide-react';
 import { PlatformBridge } from '../bridge/PlatformBridge';
 
@@ -13,7 +13,15 @@ interface AiBottomSheetProps {
 interface ChatMsg {
   role: 'user' | 'assistant';
   content: string;
+  isError?: boolean;
+  isWelcome?: boolean;
 }
+
+const WELCOME_MSG: ChatMsg = {
+  role: 'assistant',
+  content: 'Xin chào! Tôi là Talos AI. Bạn cần soạn thảo, tóm tắt, dịch thuật hay phân tích dữ liệu gì?',
+  isWelcome: true,
+};
 
 const QUICK_PROMPTS = [
   'Tóm tắt nội dung ngắn gọn',
@@ -29,14 +37,24 @@ export default function AiBottomSheet({
   onClose,
   onRequireLicense,
 }: AiBottomSheetProps) {
-  const [messages, setMessages] = useState<ChatMsg[]>([
-    {
-      role: 'assistant',
-      content: 'Xin chào! Tôi là Talos AI. Bạn cần soạn thảo, tóm tắt, dịch thuật hay phân tích dữ liệu gì?',
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMsg[]>([WELCOME_MSG]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const reqGenRef = useRef(0);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      reqGenRef.current += 1;
+      setLoading(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [open, messages, loading]);
 
   if (!open) return null;
 
@@ -44,23 +62,30 @@ export default function AiBottomSheet({
     const clean = text.trim();
     if (!clean || loading) return;
 
+    const gen = ++reqGenRef.current;
     const fullUserMsg = contextText
       ? `${clean}\n\n---\nNgữ cảnh hiện tại:\n${contextText.slice(0, 1500)}`
       : clean;
 
-    const nextHistory: ChatMsg[] = [...messages, { role: 'user', content: clean }];
-    setMessages(nextHistory);
+    const historyForApi = messages
+      .filter((m) => !m.isError && !m.isWelcome)
+      .slice(-6)
+      .map(({ role, content }) => ({ role, content }));
+
+    setMessages((prev) => [...prev, { role: 'user', content: clean }]);
     setInput('');
     setLoading(true);
 
     try {
       const res = await PlatformBridge.ai.chat(appId, [
         { role: 'system', content: 'Bạn là trợ lý văn phòng Talos AI. Trả lời rõ ràng, ngắn gọn bằng tiếng Việt.' },
-        ...messages.slice(-4),
+        ...historyForApi,
         { role: 'user', content: fullUserMsg },
       ]);
-      setMessages((prev) => [...prev, { role: 'assistant', content: res.reply }]);
+      if (gen !== reqGenRef.current) return;
+      setMessages((prev) => [...prev, { role: 'assistant', content: res.reply || '(Không có phản hồi)' }]);
     } catch (err: any) {
+      if (gen !== reqGenRef.current) return;
       if (String(err?.message || '').includes('LICENSE_REQUIRED') || err?.status === 403) {
         onClose();
         onRequireLicense();
@@ -68,10 +93,10 @@ export default function AiBottomSheet({
       }
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: `Không thể kết nối AI server: ${err?.message || 'Thử lại sau.'}` },
+        { role: 'assistant', content: `Không thể kết nối AI server: ${err?.message || 'Thử lại sau.'}`, isError: true },
       ]);
     } finally {
-      setLoading(false);
+      if (gen === reqGenRef.current) setLoading(false);
     }
   };
 
@@ -115,11 +140,13 @@ export default function AiBottomSheet({
                 className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
                   m.role === 'user'
                     ? 'bg-blue-600 text-white rounded-br-sm'
-                    : 'bg-slate-800 text-slate-100 rounded-bl-sm border border-slate-700/60'
+                    : m.isError
+                      ? 'bg-red-500/15 text-red-200 rounded-bl-sm border border-red-500/30'
+                      : 'bg-slate-800 text-slate-100 rounded-bl-sm border border-slate-700/60'
                 }`}
               >
                 {m.role === 'assistant' && (
-                  <div className="flex items-center gap-1 text-[10px] text-purple-300 mb-1 font-semibold">
+                  <div className={`flex items-center gap-1 text-[10px] mb-1 font-semibold ${m.isError ? 'text-red-300' : 'text-purple-300'}`}>
                     <Bot className="w-3 h-3" /> Talos AI
                   </div>
                 )}
@@ -134,6 +161,7 @@ export default function AiBottomSheet({
               </div>
             </div>
           )}
+          <div ref={bottomRef} />
         </div>
 
         {/* Input */}

@@ -794,8 +794,8 @@ async function saveCredentials(remember: boolean, email: string, password: strin
       localStorage.setItem(SAVED_CREDENTIALS_KEY, JSON.stringify({ email: email.trim().toLowerCase(), enc: encRes.value }));
       return;
     }
-    const encoded = btoa(unescape(encodeURIComponent(password)));
-    localStorage.setItem(SAVED_CREDENTIALS_KEY, JSON.stringify({ email: email.trim().toLowerCase(), p: encoded }));
+    // Never store plaintext/base64 passwords when OS encryption is unavailable
+    localStorage.setItem(SAVED_CREDENTIALS_KEY, JSON.stringify({ email: email.trim().toLowerCase() }));
   } catch {}
 }
 

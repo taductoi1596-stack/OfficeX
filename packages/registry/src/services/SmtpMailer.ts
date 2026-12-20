@@ -132,25 +132,49 @@ function buildMimeMessage(from: string, opts: SmtpMailOptions): string {
   return [...headers, '', wrapBase64(opts.text), ''].join('\r\n');
 }
 
+function escHtml(s: unknown): string {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const SMTP_EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+
 class SmtpLineReader {
   private buffer = '';
   private waiters: Array<{ resolve: (res: { code: number; text: string }) => void; reject: (err: Error) => void }> = [];
   private lines: string[] = [];
   private closedErr: Error | null = null;
+  private onDataFn = (chunk: Buffer | string) => this.onData(chunk);
+  private onErrorFn = (err: Error) => this.failAll(err);
+  private onCloseFn = () => this.failAll(new Error('SMTP connection closed unexpectedly'));
 
   constructor(private socket: net.Socket | tls.TLSSocket) {
-    socket.on('data', (chunk) => this.onData(chunk));
-    socket.on('error', (err) => this.failAll(err));
-    socket.on('close', () => this.failAll(new Error('SMTP connection closed unexpectedly')));
+    this.attach(socket);
+  }
+
+  private attach(sock: net.Socket | tls.TLSSocket) {
+    sock.on('data', this.onDataFn);
+    sock.on('error', this.onErrorFn);
+    sock.on('close', this.onCloseFn);
+  }
+
+  private detach(sock: net.Socket | tls.TLSSocket) {
+    sock.removeListener('data', this.onDataFn);
+    sock.removeListener('error', this.onErrorFn);
+    sock.removeListener('close', this.onCloseFn);
   }
 
   public switchSocket(nextSocket: tls.TLSSocket) {
+    this.detach(this.socket);
     this.socket = nextSocket;
     this.buffer = '';
     this.lines = [];
-    nextSocket.on('data', (chunk) => this.onData(chunk));
-    nextSocket.on('error', (err) => this.failAll(err));
-    nextSocket.on('close', () => this.failAll(new Error('SMTP TLS connection closed unexpectedly')));
+    this.closedErr = null;
+    this.attach(nextSocket);
   }
 
   private onData(chunk: Buffer | string) {
@@ -218,15 +242,25 @@ export async function sendSmtpMail(config: SmtpConfig, opts: SmtpMailOptions): P
   });
 
   const reader = new SmtpLineReader(socket);
+  const cleanTo = String(opts.to || '').trim();
+  if (!SMTP_EMAIL_RE.test(cleanTo) || /[\r\n]/.test(cleanTo)) {
+    socket.destroy();
+    throw new Error('Địa chỉ email người nhận không hợp lệ.');
+  }
+  let succeeded = false;
   try {
     const greeting = await reader.readResponse();
     if (greeting.code !== 220) {
       throw new Error(`SMTP greeting error (${greeting.code}): ${greeting.text}`);
     }
 
-    await reader.command('EHLO talos-office.local', [250]);
+    const ehlo = await reader.command('EHLO talos-office.local', [250]);
 
-    if (!config.secure && config.port === 587) {
+    if (!config.secure) {
+      const hasStartTls = /STARTTLS/i.test(ehlo.text);
+      if (!hasStartTls && config.port !== 587) {
+        throw new Error('SMTP server không hỗ trợ STARTTLS; từ chối gửi mật khẩu dạng plaintext.');
+      }
       await reader.command('STARTTLS', [220]);
       const tlsSocket = tls.connect({ socket, servername: config.host, rejectUnauthorized: true });
       tlsSocket.setTimeout(timeoutMs, () => {
@@ -246,11 +280,14 @@ export async function sendSmtpMail(config: SmtpConfig, opts: SmtpMailOptions): P
     await reader.command(Buffer.from(config.pass, 'utf-8').toString('base64'), [235]);
 
     const envelopeFrom = extractEmailAddress(config.from || config.user);
+    if (!SMTP_EMAIL_RE.test(envelopeFrom) || /[\r\n]/.test(envelopeFrom)) {
+      throw new Error('Địa chỉ SMTP_FROM không hợp lệ.');
+    }
     await reader.command(`MAIL FROM:<${envelopeFrom}>`, [250]);
-    await reader.command(`RCPT TO:<${opts.to}>`, [250, 251]);
+    await reader.command(`RCPT TO:<${cleanTo}>`, [250, 251]);
     await reader.command('DATA', [354]);
 
-    const mime = dotStuff(buildMimeMessage(config.from || config.user, opts));
+    const mime = dotStuff(buildMimeMessage(config.from || config.user, { ...opts, to: cleanTo }));
     socket.write(`${mime}\r\n.\r\n`);
     const dataRes = await reader.readResponse();
     if (dataRes.code !== 250) {
@@ -258,8 +295,12 @@ export async function sendSmtpMail(config: SmtpConfig, opts: SmtpMailOptions): P
     }
 
     try { await reader.command('QUIT', [221]); } catch {}
+    succeeded = true;
   } finally {
-    try { socket.end(); } catch {}
+    try {
+      if (succeeded) socket.end();
+      else socket.destroy();
+    } catch {}
   }
 }
 
@@ -290,10 +331,10 @@ export async function sendPasswordResetEmail(config: SmtpConfig, to: string, cod
     <div style="padding:24px;">
       <p style="margin:0 0 12px;font-size:14px;">Xin chào,</p>
       <p style="margin:0 0 18px;font-size:14px;line-height:1.5;color:#334155;">
-        Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản <strong>${to}</strong>. Nhập mã xác nhận 6 chữ số bên dưới vào ứng dụng:
+        Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản <strong>${escHtml(to)}</strong>. Nhập mã xác nhận 6 chữ số bên dưới vào ứng dụng:
       </p>
       <div style="text-align:center;margin:20px 0;padding:16px;background:#eff6ff;border:1px dashed #60a5fa;border-radius:10px;">
-        <span style="font-size:30px;font-weight:800;letter-spacing:10px;color:#1d4ed8;font-family:'Courier New',monospace;">${code}</span>
+        <span style="font-size:30px;font-weight:800;letter-spacing:10px;color:#1d4ed8;font-family:'Courier New',monospace;">${escHtml(code)}</span>
       </div>
       <p style="margin:0 0 8px;font-size:12px;color:#64748b;">
         • Mã xác nhận có hiệu lực trong <strong>15 phút</strong>.
@@ -349,11 +390,11 @@ export async function sendPaymentRequestAdminEmail(
     </div>
     <div style="padding:22px 24px;font-size:13px;line-height:1.6;">
       <table style="width:100%;border-collapse:collapse;">
-        <tr><td style="padding:6px 0;color:#64748b;">Mã đơn</td><td style="padding:6px 0;font-weight:700;text-align:right;">${req.id}</td></tr>
-        <tr><td style="padding:6px 0;color:#64748b;">Tài khoản</td><td style="padding:6px 0;text-align:right;"><strong>${req.fullName}</strong> (${req.email})</td></tr>
-        <tr><td style="padding:6px 0;color:#64748b;">Gói bản quyền</td><td style="padding:6px 0;font-weight:700;text-align:right;color:#2563eb;">${req.planName}</td></tr>
-        <tr><td style="padding:6px 0;color:#64748b;">Số tiền</td><td style="padding:6px 0;font-weight:800;text-align:right;color:#059669;font-size:15px;">${amountFmt}</td></tr>
-        <tr><td style="padding:6px 0;color:#64748b;">Nội dung CK</td><td style="padding:6px 0;font-family:'Courier New',monospace;font-weight:700;text-align:right;">${req.transferContent}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Mã đơn</td><td style="padding:6px 0;font-weight:700;text-align:right;">${escHtml(req.id)}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Tài khoản</td><td style="padding:6px 0;text-align:right;"><strong>${escHtml(req.fullName)}</strong> (${escHtml(req.email)})</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Gói bản quyền</td><td style="padding:6px 0;font-weight:700;text-align:right;color:#2563eb;">${escHtml(req.planName)}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Số tiền</td><td style="padding:6px 0;font-weight:800;text-align:right;color:#059669;font-size:15px;">${escHtml(amountFmt)}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Nội dung CK</td><td style="padding:6px 0;font-family:'Courier New',monospace;font-weight:700;text-align:right;">${escHtml(req.transferContent)}</td></tr>
       </table>
       <p style="margin:18px 0 0;font-size:12px;color:#475569;">
         Vui lòng đối chiếu sao kê ngân hàng rồi mở <strong>Talos Office → Quản trị &amp; Duyệt → Đơn thanh toán</strong> để kích hoạt gói cho khách hàng.

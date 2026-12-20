@@ -1,5 +1,6 @@
 # Build Talos Office Android debug APK (sideload)
 param(
+  [string]$Version = '1.0.1',
   [switch]$SkipWebBuild
 )
 
@@ -9,14 +10,28 @@ $mobileDir = Join-Path $root 'apps\mobile'
 $androidDir = Join-Path $mobileDir 'android'
 $releaseDir = Join-Path $root 'release'
 
-# Pin JDK 21 (required by Capacitor 7 / Android Gradle Plugin 8.x)
-$jdk21 = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot'
-if (-not (Test-Path $jdk21)) {
-  $jbr = 'C:\Program Files\Android\Android Studio\jbr'
-  if (Test-Path $jbr) { $jdk21 = $jbr } else { throw 'JDK 21 not found!' }
+# Respect existing JDK 21 JAVA_HOME, otherwise fall back to installed Adoptium / Android Studio JBR
+$selectedJdk = $null
+if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {
+  $prevPref = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $jv = & (Join-Path $env:JAVA_HOME 'bin\java.exe') -version 2>&1 | Out-String
+  $ErrorActionPreference = $prevPref
+  if ($jv -match '"21\.') { $selectedJdk = $env:JAVA_HOME }
 }
-$env:JAVA_HOME = $jdk21
-$env:PATH = "$jdk21\bin;$env:PATH"
+if (-not $selectedJdk) {
+  $candidates = @(
+    'C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot',
+    'C:\Program Files\Android\Android Studio\jbr'
+  )
+  $adoptium = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($adoptium) { $candidates = @($adoptium.FullName) + $candidates }
+  $selectedJdk = $candidates | Where-Object { Test-Path (Join-Path $_ 'bin\java.exe') } | Select-Object -First 1
+}
+if (-not $selectedJdk) { throw 'JDK 21 not found! Set JAVA_HOME to a JDK 21 installation.' }
+
+$env:JAVA_HOME = $selectedJdk
+$env:PATH = "$selectedJdk\bin;$env:PATH"
 
 $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 if (-not (Test-Path $sdk)) { throw "Android SDK not found at $sdk" }
@@ -50,7 +65,7 @@ $builtApk = Join-Path $androidDir 'app\build\outputs\apk\debug\app-debug.apk'
 if (-not (Test-Path $builtApk)) { throw "APK not found at $builtApk" }
 
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
-$destApk = Join-Path $releaseDir 'Talos-Office-v1.0.0-debug.apk'
+$destApk = Join-Path $releaseDir "Talos-Office-v$Version-debug.apk"
 Copy-Item -Path $builtApk -Destination $destApk -Force
 
 $sizeMb = [Math]::Round((Get-Item $destApk).Length / 1MB, 2)

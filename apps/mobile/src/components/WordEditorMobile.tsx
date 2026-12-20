@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -30,6 +30,26 @@ interface WordEditorMobileProps {
   onToast: (msg: string) => void;
 }
 
+function sanitizeHtml(raw: string): string {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(raw || '', 'text/html');
+    doc.querySelectorAll('script, iframe, object, embed, link, meta, style').forEach((el) => el.remove());
+    doc.querySelectorAll('*').forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        const val = attr.value.toLowerCase().trim();
+        if (name.startsWith('on') || ((name === 'href' || name === 'src') && val.startsWith('javascript:'))) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    });
+    return doc.body.innerHTML;
+  } catch {
+    return '';
+  }
+}
+
 export default function WordEditorMobile({
   title: initialTitle,
   fileName,
@@ -42,10 +62,13 @@ export default function WordEditorMobile({
   const editorRef = useRef<HTMLDivElement>(null);
   const [title, setTitle] = useState(initialTitle);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const safeInitialHtml = useMemo(() => sanitizeHtml(initialHtml), [initialHtml]);
 
   const exec = (cmd: string, val?: string) => {
     editorRef.current?.focus();
     document.execCommand(cmd, false, val);
+    setDirty(true);
   };
 
   const insertTable = () => {
@@ -55,18 +78,29 @@ export default function WordEditorMobile({
   };
 
   const handleSave = (share = false) => {
-    const html = editorRef.current?.innerHTML || '';
+    const html = sanitizeHtml(editorRef.current?.innerHTML || '');
     onSaveDraft(title, html);
+    setDirty(false);
     if (!share) {
       onToast('Đã lưu bản nháp vào máy.');
     }
   };
 
+  const handleBack = () => {
+    if (dirty) {
+      const html = sanitizeHtml(editorRef.current?.innerHTML || '');
+      onSaveDraft(title, html);
+      onToast('Đã tự động lưu bản nháp.');
+    }
+    onBack();
+  };
+
   const handleExport = async () => {
     try {
       setBusy(true);
-      const html = editorRef.current?.innerHTML || '';
+      const html = sanitizeHtml(editorRef.current?.innerHTML || '');
       onSaveDraft(title, html);
+      setDirty(false);
       const b64 = await exportWordToDocxBase64(title, html);
       const outName = fileName.toLowerCase().endsWith('.docx') ? fileName : `${title || 'TalosDocument'}.docx`;
       await PlatformBridge.files.saveBinaryAndShare(
@@ -87,12 +121,15 @@ export default function WordEditorMobile({
     <div className="flex flex-col h-full bg-[#090d16]">
       {/* Top bar */}
       <div className="safe-top bg-[#111827] border-b border-slate-800 px-3 py-2 flex items-center gap-2">
-        <button onClick={onBack} className="p-2 rounded-xl hover:bg-slate-800 text-slate-200">
+        <button onClick={handleBack} className="p-2 rounded-xl hover:bg-slate-800 text-slate-200">
           <ArrowLeft className="w-5 h-5" />
         </button>
         <input
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setDirty(true);
+            setTitle(e.target.value);
+          }}
           className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-white outline-none truncate"
           placeholder="Tên tài liệu..."
         />
@@ -145,8 +182,9 @@ export default function WordEditorMobile({
             ref={editorRef}
             contentEditable
             suppressContentEditableWarning
+            onInput={() => setDirty(true)}
             className="talos-doc-editor min-h-[60vh] outline-none text-[15px] leading-relaxed"
-            dangerouslySetInnerHTML={{ __html: initialHtml }}
+            dangerouslySetInnerHTML={{ __html: safeInitialHtml }}
           />
         </div>
       </div>
@@ -158,6 +196,7 @@ function ToolBtn({ icon, onClick }: { icon: React.ReactNode; onClick: () => void
   return (
     <button
       type="button"
+      onPointerDown={(e) => e.preventDefault()}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       className="p-2 rounded-lg text-slate-200 hover:bg-slate-800 active:bg-blue-600/30 shrink-0"

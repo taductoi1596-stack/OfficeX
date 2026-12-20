@@ -125,14 +125,25 @@ function httpsRequestJson(
   });
 }
 
+function escHtml(s: string): string {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function buildResultHtml(ok: boolean, message: string): string {
   const color = ok ? '#10b981' : '#ef4444';
   const title = ok ? 'Đăng nhập Google thành công' : 'Đăng nhập Google thất bại';
+  const safeTitle = escHtml(title);
+  const safeMsg = escHtml(message);
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
-  <title>${title} — Talos Office</title>
+  <title>${safeTitle} — Talos Office</title>
   <style>
     body { margin:0; font-family:'Segoe UI',Arial,sans-serif; background:#0f172a; color:#f8fafc; display:flex; align-items:center; justify-content:center; height:100vh; }
     .card { background:#1e293b; border:1px solid #334155; border-radius:16px; padding:32px 36px; max-width:420px; text-align:center; box-shadow:0 16px 40px rgba(0,0,0,0.4); }
@@ -144,8 +155,8 @@ function buildResultHtml(ok: boolean, message: string): string {
 <body>
   <div class="card">
     <div class="badge">${ok ? '✓' : '✕'}</div>
-    <h1>${title}</h1>
-    <p>${message}</p>
+    <h1>${safeTitle}</h1>
+    <p>${safeMsg}</p>
   </div>
   ${ok ? '<script>setTimeout(function(){try{window.close();}catch(e){}},1800);</script>' : ''}
 </body>

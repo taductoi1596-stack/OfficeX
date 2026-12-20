@@ -29,6 +29,12 @@ model User {
   registeredDeviceFingerprint String?
   registeredIp   String?
   lastAutoUninstallAt DateTime?
+  authProvider   String?
+  googleId       String?
+  resetCodeHash  String?
+  resetCodeExpiresAt DateTime?
+  resetRequestedAt DateTime?
+  resetAttempts  Int?      @default(0)
   mfaEnabled     Boolean   @default(false)
   mfaSecret      String?
 

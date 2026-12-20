@@ -13,17 +13,36 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ? exception.getStatus()
         : HttpStatus.INTERNAL_SERVER_ERROR;
 
-    const message =
+    const rawResponse =
       exception instanceof HttpException
         ? exception.getResponse()
         : 'Internal server error';
+
+    let message: string | string[] = 'Internal server error';
+    let errorLabel: string = HttpStatus[status] || 'Error';
+
+    if (typeof rawResponse === 'string') {
+      message = rawResponse;
+      errorLabel = rawResponse;
+    } else if (rawResponse && typeof rawResponse === 'object') {
+      const obj = rawResponse as Record<string, any>;
+      if (typeof obj.message === 'string' || Array.isArray(obj.message)) {
+        message = obj.message;
+      } else if (typeof obj.error === 'string') {
+        message = obj.error;
+      }
+      if (typeof obj.error === 'string') {
+        errorLabel = obj.error;
+      }
+    }
 
     response.status(status).json({
       success: false,
       statusCode: status,
       timestamp: new Date().toISOString(),
       path: request.url,
-      error: message,
+      message,
+      error: errorLabel,
     });
   }
 }

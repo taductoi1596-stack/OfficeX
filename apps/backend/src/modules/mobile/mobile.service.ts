@@ -1,7 +1,9 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   ServiceUnavailableException,
@@ -71,6 +73,56 @@ export const VIETQR_BANK = {
   accountName: 'TA DUC TOI',
 };
 
+const MAX_DATE_MS = 8640000000000000;
+const RESET_COOLDOWN_MS = 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+const DEFAULT_RELEASED_AT = '2026-12-20T00:00:00.000Z';
+
+function escHtml(s: unknown): string {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function toEpochMs(val: any): number {
+  if (!val) return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (val instanceof Date) return Number.isFinite(val.getTime()) ? val.getTime() : 0;
+  if (typeof val === 'object' && val.$date) {
+    const parsed = Date.parse(String(val.$date));
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const parsed = Date.parse(String(val));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function normalizePaymentDoc(doc: any) {
+  return {
+    ...doc,
+    id: String(doc._id || doc.id || ''),
+    createdAt: toEpochMs(doc.createdAt),
+    updatedAt: toEpochMs(doc.updatedAt),
+    ...(doc.confirmedSentAt ? { confirmedSentAt: toEpochMs(doc.confirmedSentAt) } : {}),
+    ...(doc.resolvedAt ? { resolvedAt: toEpochMs(doc.resolvedAt) } : {}),
+  };
+}
+
+function isAdminRole(role: unknown): boolean {
+  const r = String(role || '').toUpperCase();
+  return r === 'ADMIN' || r === 'SUPER_ADMIN';
+}
+
+function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
 export function buildVietQrUrl(amountVnd: number, addInfo: string): string {
   const params = new URLSearchParams({
     amount: String(Math.max(0, Math.round(amountVnd))),
@@ -79,8 +131,6 @@ export function buildVietQrUrl(amountVnd: number, addInfo: string): string {
   });
   return `https://img.vietqr.io/image/${VIETQR_BANK.bankCode}-${VIETQR_BANK.accountNumber}-compact2.png?${params.toString()}`;
 }
-
-const MAX_DATE_MS = 8640000000000000;
 
 @Injectable()
 export class MobileService {
@@ -93,14 +143,20 @@ export class MobileService {
   ) {}
 
   private async issueTokens(user: any) {
+    const secret = this.configService.get<string>('jwt.secret');
+    if (!secret) {
+      throw new InternalServerErrorException('JWT_SECRET is not configured');
+    }
     const payload = { sub: user.id, email: user.email, role: user.role };
     const accessToken = this.jwtService.sign(payload, {
       expiresIn: this.configService.get<string>('jwt.accessExpiry') || '15m',
-      secret: this.configService.get<string>('jwt.secret') || 'secretKey',
+      secret,
     });
     const refreshToken = uuidv4();
+    const rawRefresh = String(this.configService.get<string>('jwt.refreshExpiry') || '30d');
+    const daysMatch = rawRefresh.match(/^(\d+)d$/i);
     const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 30);
+    expiresAt.setDate(expiresAt.getDate() + (daysMatch ? Math.max(1, parseInt(daysMatch[1], 10)) : 30));
 
     await this.prisma.session.create({
       data: {
@@ -115,13 +171,10 @@ export class MobileService {
   }
 
   public formatLicenseStatus(user: any) {
-    const isAdmin = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN';
+    const isAdmin = isAdminRole(user.role);
     const status = String(user.licenseStatus || (isAdmin ? 'APPROVED' : 'UNLICENSED')).toLowerCase();
-    const expiresMs = user.expiresAt instanceof Date
-      ? user.expiresAt.getTime()
-      : typeof user.expiresAt === 'number'
-        ? user.expiresAt
-        : isAdmin ? MAX_DATE_MS : 0;
+    const rawExp = toEpochMs(user.expiresAt);
+    const expiresMs = rawExp > 0 ? rawExp : isAdmin ? MAX_DATE_MS : 0;
     const isApproved = status === 'approved' || isAdmin;
     const isExpired = !isApproved || (!isAdmin && Date.now() >= expiresMs);
     const canAccessApps = isAdmin || (isApproved && !isExpired);
@@ -187,9 +240,18 @@ export class MobileService {
     }
   }
 
-  private httpJson(urlStr: string, opts: { method: 'GET' | 'POST'; headers?: Record<string, string>; body?: string }): Promise<any> {
+  private httpJson(
+    urlStr: string,
+    opts: { method: 'GET' | 'POST'; headers?: Record<string, string>; body?: string; timeoutMs?: number },
+  ): Promise<any> {
     return new Promise((resolve, reject) => {
-      const u = new URL(urlStr);
+      let u: URL;
+      try {
+        u = new URL(urlStr);
+      } catch (e) {
+        reject(new Error(`Invalid URL: ${urlStr}`));
+        return;
+      }
       const lib = u.protocol === 'https:' ? https : http;
       const req = lib.request(
         {
@@ -198,7 +260,7 @@ export class MobileService {
           path: `${u.pathname}${u.search}`,
           method: opts.method,
           headers: opts.headers || {},
-          timeout: 25000,
+          timeout: opts.timeoutMs || 25000,
         },
         (res) => {
           let raw = '';
@@ -208,12 +270,22 @@ export class MobileService {
             try {
               const parsed = JSON.parse(raw || '{}');
               if ((res.statusCode || 500) >= 400) {
-                reject(new Error(parsed?.error_description || parsed?.error?.message || parsed?.error || `HTTP ${res.statusCode}`));
+                reject(
+                  Object.assign(
+                    new Error(
+                      parsed?.error_description ||
+                        parsed?.error?.message ||
+                        parsed?.error ||
+                        `HTTP ${res.statusCode}`,
+                    ),
+                    { statusCode: res.statusCode },
+                  ),
+                );
               } else {
                 resolve(parsed);
               }
             } catch {
-              reject(new Error(`Invalid JSON response (HTTP ${res.statusCode})`));
+              reject(Object.assign(new Error(`Invalid JSON response (HTTP ${res.statusCode})`), { statusCode: res.statusCode }));
             }
           });
         },
@@ -225,28 +297,55 @@ export class MobileService {
     });
   }
 
-  private async sendSmtpEmail(to: string, subject: string, html: string, text: string): Promise<boolean> {
+  private async resolveSmtpConfig() {
+    const envHost = String(process.env.SMTP_HOST || '').trim();
+    const envUser = String(process.env.SMTP_USER || '').trim();
+    const envPass = String(process.env.SMTP_PASS || '').trim();
+    if (envHost && envUser && envPass) {
+      const port = Number(String(process.env.SMTP_PORT || '465').trim()) || 465;
+      const rawSec = String(process.env.SMTP_SECURE || '').trim().toLowerCase();
+      const secure = rawSec ? rawSec === 'true' || rawSec === '1' : port === 465;
+      const from = String(process.env.SMTP_FROM || `Talos Office <${envUser}>`).trim();
+      return { host: envHost, user: envUser, pass: envPass, port, secure, from };
+    }
+
     const dbCfg = await this.getSystemConfigDoc('smtp_config');
-    const host = process.env.SMTP_HOST || dbCfg?.host;
-    const user = process.env.SMTP_USER || dbCfg?.user;
-    const pass = process.env.SMTP_PASS || dbCfg?.pass;
-    const port = Number(process.env.SMTP_PORT || dbCfg?.port || 465);
-    const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : (dbCfg?.secure ?? port === 465);
-    const from = process.env.SMTP_FROM || dbCfg?.from || `Talos Office <${user}>`;
-    if (!host || !user || !pass) return false;
+    const host = String(dbCfg?.host || '').trim();
+    const user = String(dbCfg?.user || '').trim();
+    const pass = String(dbCfg?.pass || '').trim();
+    if (!host || !user || !pass) return null;
+    const port = Number(dbCfg?.port || 465) || 465;
+    const secure = typeof dbCfg?.secure === 'boolean' ? dbCfg.secure : port === 465;
+    const from = String(dbCfg?.from || `Talos Office <${user}>`).trim();
+    return { host, user, pass, port, secure, from };
+  }
+
+  private async sendSmtpEmail(to: string, subject: string, html: string, text: string): Promise<boolean> {
+    const cfg = await this.resolveSmtpConfig();
+    if (!cfg) return false;
+
+    const cleanTo = String(to || '').trim();
+    if (!EMAIL_RE.test(cleanTo) || /[\r\n]/.test(cleanTo) || /[\r\n]/.test(cfg.from)) {
+      throw new Error('Invalid email address header');
+    }
 
     const extractAddr = (s: string) => (s.match(/<([^>]+)>/)?.[1] || s).trim();
-    const encWord = (s: string) => `=?UTF-8?B?${Buffer.from(s, 'utf-8').toString('base64')}?=`;
+    const mailFrom = extractAddr(cfg.from);
+    if (!EMAIL_RE.test(mailFrom) || /[\r\n]/.test(mailFrom)) {
+      throw new Error('Invalid SMTP_FROM address');
+    }
+
+    const encWord = (s: string) => `=?UTF-8?B?${Buffer.from(s.replace(/[\r\n]+/g, ' '), 'utf-8').toString('base64')}?=`;
     const encFrom = (s: string) => {
       const m = s.match(/^(.*)<([^>]+)>$/);
       if (!m) return s.trim();
       return `${encWord(m[1].trim().replace(/^"|"$/g, ''))} <${m[2].trim()}>`;
     };
     const b64Wrap = (s: string) => (Buffer.from(s, 'utf-8').toString('base64').match(/.{1,76}/g) || []).join('\r\n');
-    const boundary = `----=_TalosMob_${Date.now()}`;
+    const boundary = `----=_TalosMob_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const mime = [
-      `From: ${encFrom(from)}`,
-      `To: <${to}>`,
+      `From: ${encFrom(cfg.from)}`,
+      `To: <${cleanTo}>`,
       `Subject: ${encWord(subject)}`,
       `Date: ${new Date().toUTCString()}`,
       `MIME-Version: 1.0`,
@@ -268,20 +367,15 @@ export class MobileService {
       '',
     ].join('\r\n').replace(/^\./gm, '..');
 
-    const socket: net.Socket | tls.TLSSocket = secure
-      ? tls.connect({ host, port, servername: host, rejectUnauthorized: true })
-      : net.connect({ host, port });
-
-    await new Promise<void>((res, rej) => {
-      socket.once(secure ? 'secureConnect' : 'connect', () => res());
-      socket.once('error', rej);
-      socket.setTimeout(15000, () => socket.destroy(new Error('SMTP timeout')));
-    });
+    let socket: net.Socket | tls.TLSSocket = cfg.secure
+      ? tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host, rejectUnauthorized: true })
+      : net.connect({ host: cfg.host, port: cfg.port });
 
     let buf = '';
     let lines: string[] = [];
     const waiters: Array<{ res: (v: { code: number; text: string }) => void; rej: (e: Error) => void }> = [];
-    socket.on('data', (chunk) => {
+
+    const onData = (chunk: Buffer) => {
       buf += chunk.toString('utf-8');
       let idx: number;
       while ((idx = buf.indexOf('\n')) >= 0) {
@@ -296,8 +390,31 @@ export class MobileService {
           waiters.shift()?.res(out);
         }
       }
+    };
+    const onError = (e: Error) => {
+      while (waiters.length) waiters.shift()?.rej(e);
+    };
+    const onClose = () => {
+      while (waiters.length) waiters.shift()?.rej(new Error('SMTP connection closed unexpectedly'));
+    };
+
+    const attachSocket = (sock: net.Socket | tls.TLSSocket) => {
+      sock.on('data', onData);
+      sock.on('error', onError);
+      sock.on('close', onClose);
+    };
+    const detachSocket = (sock: net.Socket | tls.TLSSocket) => {
+      sock.removeListener('data', onData);
+      sock.removeListener('error', onError);
+      sock.removeListener('close', onClose);
+    };
+
+    attachSocket(socket);
+    await new Promise<void>((res, rej) => {
+      socket.once(cfg.secure ? 'secureConnect' : 'connect', () => res());
+      socket.once('error', rej);
+      socket.setTimeout(15000, () => socket.destroy(new Error('SMTP timeout')));
     });
-    socket.on('error', (e) => { while (waiters.length) waiters.shift()?.rej(e); });
 
     const wait = () => new Promise<{ code: number; text: string }>((res, rej) => waiters.push({ res, rej }));
     const cmd = async (line: string, codes: number[]) => {
@@ -307,30 +424,70 @@ export class MobileService {
       return r;
     };
 
+    let succeeded = false;
     try {
       const g = await wait();
       if (g.code !== 220) throw new Error(`SMTP greeting ${g.code}`);
-      await cmd('EHLO talos-office.local', [250]);
+      let ehlo = await cmd('EHLO talos-office.local', [250]);
+
+      if (!cfg.secure) {
+        if (!/STARTTLS/i.test(ehlo.text) && cfg.port !== 587) {
+          throw new Error('SMTP server does not advertise STARTTLS; refusing plaintext AUTH');
+        }
+        await cmd('STARTTLS', [220]);
+        detachSocket(socket);
+        const tlsSock = tls.connect({ socket, servername: cfg.host, rejectUnauthorized: true });
+        await new Promise<void>((res, rej) => {
+          tlsSock.once('secureConnect', () => res());
+          tlsSock.once('error', rej);
+          tlsSock.setTimeout(15000, () => tlsSock.destroy(new Error('SMTP STARTTLS timeout')));
+        });
+        socket = tlsSock;
+        buf = '';
+        lines = [];
+        attachSocket(socket);
+        ehlo = await cmd('EHLO talos-office.local', [250]);
+      }
+
       await cmd('AUTH LOGIN', [334]);
-      await cmd(Buffer.from(user).toString('base64'), [334]);
-      await cmd(Buffer.from(pass).toString('base64'), [235]);
-      await cmd(`MAIL FROM:<${extractAddr(from)}>`, [250]);
-      await cmd(`RCPT TO:<${to}>`, [250, 251]);
+      await cmd(Buffer.from(cfg.user).toString('base64'), [334]);
+      await cmd(Buffer.from(cfg.pass).toString('base64'), [235]);
+      await cmd(`MAIL FROM:<${mailFrom}>`, [250]);
+      await cmd(`RCPT TO:<${cleanTo}>`, [250, 251]);
       await cmd('DATA', [354]);
       socket.write(`${mime}\r\n.\r\n`);
       const dr = await wait();
       if (dr.code !== 250) throw new Error(`SMTP DATA ${dr.code}`);
       try { await cmd('QUIT', [221]); } catch {}
+      succeeded = true;
       return true;
     } finally {
-      try { socket.end(); } catch {}
+      try {
+        if (succeeded) socket.end();
+        else socket.destroy();
+      } catch {}
     }
+  }
+
+  private getAllowedGoogleClientIds(): string[] {
+    return [
+      process.env.GOOGLE_ANDROID_CLIENT_ID,
+      process.env.GOOGLE_WEB_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_ID,
+    ]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
   }
 
   // ── Google Sign-In Verification (Android / Desktop ID Token) ───────────────
   async loginWithGoogleIdToken(idToken: string) {
     if (!idToken || typeof idToken !== 'string') {
       throw new BadRequestException('idToken is required');
+    }
+
+    const allowedClientIds = this.getAllowedGoogleClientIds();
+    if (allowedClientIds.length === 0) {
+      throw new InternalServerErrorException('Google OAuth client IDs are not configured on server');
     }
 
     const tokenInfo = await this.httpJson(
@@ -343,23 +500,24 @@ export class MobileService {
     const email = String(tokenInfo?.email || '').trim().toLowerCase();
     const googleId = String(tokenInfo?.sub || '').trim();
     const aud = String(tokenInfo?.aud || '').trim();
-    const allowedPrefixes = [
-      process.env.GOOGLE_ANDROID_CLIENT_ID,
-      process.env.GOOGLE_CLIENT_ID,
-    ].filter(Boolean) as string[];
+    const iss = String(tokenInfo?.iss || '').trim();
 
     if (!email || !googleId || String(tokenInfo?.email_verified) !== 'true') {
       throw new UnauthorizedException('Google account email is not verified');
     }
-    if (allowedPrefixes.length > 0 && !allowedPrefixes.includes(aud) && !aud.startsWith('27218421232-')) {
+    if (iss && iss !== 'accounts.google.com' && iss !== 'https://accounts.google.com') {
+      throw new UnauthorizedException('Google token issuer mismatch');
+    }
+    if (!allowedClientIds.includes(aud)) {
       throw new UnauthorizedException('Google token audience mismatch');
     }
 
     let user = await this.prisma.user.findUnique({ where: { email } });
     const now = new Date();
     if (user) {
-      if (!user.isActive || user.licenseStatus === 'BLOCKED') {
-        throw new ForbiddenException('Tài khoản đã bị khóa.');
+      const status = String(user.licenseStatus || '').toUpperCase();
+      if (!user.isActive || status === 'BLOCKED' || status === 'REJECTED') {
+        throw new ForbiddenException('Tài khoản đã bị khóa hoặc từ chối.');
       }
       user = await this.prisma.user.update({
         where: { id: user.id },
@@ -369,6 +527,14 @@ export class MobileService {
           lastLoginAt: now,
         },
       });
+      // Store googleId / authProvider cleanly via raw command in case client wasn't regenerated
+      await (this.prisma as any).$runCommandRaw({
+        update: 'User',
+        updates: [{
+          q: { _id: user.id },
+          u: { $set: { googleId, authProvider: 'google' } },
+        }],
+      }).catch(() => {});
     } else {
       user = await this.prisma.user.create({
         data: {
@@ -384,6 +550,13 @@ export class MobileService {
           lastLoginAt: now,
         },
       });
+      await (this.prisma as any).$runCommandRaw({
+        update: 'User',
+        updates: [{
+          q: { _id: user.id },
+          u: { $set: { googleId, authProvider: 'google' } },
+        }],
+      }).catch(() => {});
     }
 
     const tokens = await this.issueTokens(user);
@@ -396,41 +569,73 @@ export class MobileService {
   // ── Password Reset (6-digit SHA-256 code via Gmail SMTP) ───────────────────
   async requestPasswordReset(email: string) {
     const clean = String(email || '').trim().toLowerCase();
-    if (!clean || !clean.includes('@')) {
+    if (!clean || !EMAIL_RE.test(clean)) {
       throw new BadRequestException('Vui lòng nhập email hợp lệ.');
     }
     const generic = {
       success: true,
       message: 'Nếu email tồn tại, mã xác nhận 6 số đã được gửi tới hộp thư (hiệu lực 15 phút).',
     };
-    const user = await this.prisma.user.findUnique({ where: { email: clean } });
-    if (!user) return generic;
+
+    const res: any = await (this.prisma as any).$runCommandRaw({
+      find: 'User',
+      filter: { email: clean },
+      limit: 1,
+    });
+    const rawUser = res?.cursor?.firstBatch?.[0];
+    if (!rawUser) return generic;
+
+    const status = String(rawUser.licenseStatus || '').toUpperCase();
+    if (rawUser.isActive === false || status === 'BLOCKED' || status === 'REJECTED') {
+      return generic;
+    }
+
+    const lastReqMs = toEpochMs(rawUser.resetRequestedAt);
+    if (lastReqMs > 0 && Date.now() - lastReqMs < RESET_COOLDOWN_MS) {
+      return generic;
+    }
 
     const code = String(crypto.randomInt(100000, 1000000));
     const resetCodeHash = crypto.createHash('sha256').update(code).digest('hex');
-    const resetCodeExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    const nowIso = new Date().toISOString();
+    const resetCodeExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
     await (this.prisma as any).$runCommandRaw({
       update: 'User',
       updates: [{
-        q: { _id: user.id },
-        u: { $set: { resetCodeHash, resetCodeExpiresAt: { $date: resetCodeExpiresAt.toISOString() }, updatedAt: { $date: new Date().toISOString() } } },
+        q: { _id: rawUser._id },
+        u: {
+          $set: {
+            resetCodeHash,
+            resetCodeExpiresAt: { $date: resetCodeExpiresAt },
+            resetRequestedAt: { $date: nowIso },
+            resetAttempts: 0,
+            updatedAt: { $date: nowIso },
+          },
+        },
       }],
     });
 
-    await this.sendSmtpEmail(
-      clean,
-      `[Talos Office] Mã xác nhận đặt lại mật khẩu: ${code}`,
-      `<div style="font-family:Arial,sans-serif;padding:20px"><h2>Talos Office</h2><p>Mã xác nhận 6 số đặt lại mật khẩu của bạn là:</p><div style="font-size:28px;font-weight:800;letter-spacing:8px;color:#2563eb;padding:12px 0">${code}</div><p>Mã có hiệu lực trong 15 phút.</p></div>`,
-      `Ma xac nhan dat lai mat khau Talos Office: ${code} (hieu luc 15 phut).`,
-    );
+    try {
+      const sent = await this.sendSmtpEmail(
+        clean,
+        `[Talos Office] Mã xác nhận đặt lại mật khẩu: ${code}`,
+        `<div style="font-family:Arial,sans-serif;padding:20px"><h2>Talos Office</h2><p>Mã xác nhận 6 số đặt lại mật khẩu của bạn là:</p><div style="font-size:28px;font-weight:800;letter-spacing:8px;color:#2563eb;padding:12px 0">${escHtml(code)}</div><p>Mã có hiệu lực trong 15 phút.</p></div>`,
+        `Ma xac nhan dat lai mat khau Talos Office: ${code} (hieu luc 15 phut).`,
+      );
+      if (!sent) {
+        this.logger.warn(`SMTP not configured; password reset email skipped for ${clean}`);
+      }
+    } catch (err: any) {
+      this.logger.error(`Password reset email failed for ${clean}: ${err?.message || err}`);
+    }
     return generic;
   }
 
   async resetPasswordWithCode(email: string, code: string, newPassword: string) {
     const clean = String(email || '').trim().toLowerCase();
     const cleanCode = String(code || '').trim();
-    if (!clean || !/^\d{6}$/.test(cleanCode) || !newPassword || newPassword.length < 6) {
+    if (!EMAIL_RE.test(clean) || !/^\d{6}$/.test(cleanCode) || !newPassword || newPassword.length < 6) {
       throw new BadRequestException('Email, mã 6 số hoặc mật khẩu mới (≥6 ký tự) không hợp lệ.');
     }
 
@@ -443,14 +648,35 @@ export class MobileService {
     if (!rawUser?.resetCodeHash || !rawUser?.resetCodeExpiresAt) {
       throw new BadRequestException('Mã xác nhận không hợp lệ hoặc chưa được yêu cầu.');
     }
-    const expRaw = rawUser.resetCodeExpiresAt;
-    const expMs = typeof expRaw === 'object' && expRaw.$date ? Date.parse(expRaw.$date) : new Date(expRaw).getTime();
+    const attempts = Number(rawUser.resetAttempts || 0);
+    if (attempts >= RESET_MAX_ATTEMPTS) {
+      await (this.prisma as any).$runCommandRaw({
+        update: 'User',
+        updates: [{
+          q: { _id: rawUser._id },
+          u: { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } },
+        }],
+      });
+      throw new BadRequestException('Đã vượt quá số lần thử sai. Vui lòng yêu cầu mã mới.');
+    }
+
+    const expMs = toEpochMs(rawUser.resetCodeExpiresAt);
     if (!Number.isFinite(expMs) || expMs < Date.now()) {
       throw new BadRequestException('Mã xác nhận đã hết hạn.');
     }
     const expected = Buffer.from(String(rawUser.resetCodeHash), 'hex');
     const actual = Buffer.from(crypto.createHash('sha256').update(cleanCode).digest('hex'), 'hex');
     if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+      const nextAttempts = attempts + 1;
+      await (this.prisma as any).$runCommandRaw({
+        update: 'User',
+        updates: [{
+          q: { _id: rawUser._id },
+          u: nextAttempts >= RESET_MAX_ATTEMPTS
+            ? { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } }
+            : { $set: { resetAttempts: nextAttempts } },
+        }],
+      });
       throw new BadRequestException('Mã xác nhận không chính xác.');
     }
 
@@ -461,7 +687,7 @@ export class MobileService {
         q: { _id: rawUser._id },
         u: {
           $set: { passwordHash, updatedAt: { $date: new Date().toISOString() } },
-          $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '' },
+          $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' },
         },
       }],
     });
@@ -483,6 +709,10 @@ export class MobileService {
   async createPaymentRequest(userId: string, planId: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new UnauthorizedException('User not found');
+    const uStatus = String(user.licenseStatus || '').toUpperCase();
+    if (!user.isActive || uStatus === 'BLOCKED' || uStatus === 'REJECTED') {
+      throw new ForbiddenException('Tài khoản đang bị khóa hoặc từ chối.');
+    }
     const plan = MOBILE_PLANS[planId];
     if (!plan) throw new BadRequestException('Gói bản quyền không hợp lệ.');
 
@@ -515,50 +745,69 @@ export class MobileService {
 
     return {
       success: true,
-      request: { ...doc, id, createdAt: Date.now(), updatedAt: Date.now() },
+      request: normalizePaymentDoc(doc),
     };
   }
 
   async confirmPaymentSent(userId: string, requestId: string) {
+    const cleanId = String(requestId || '').trim();
     const res: any = await (this.prisma as any).$runCommandRaw({
       find: 'PaymentRequests',
-      filter: { _id: String(requestId || '').trim() },
+      filter: { _id: cleanId },
       limit: 1,
     });
     const doc = res?.cursor?.firstBatch?.[0];
     if (!doc || doc.userId !== userId) {
       throw new NotFoundException('Không tìm thấy đơn thanh toán.');
     }
+    if (doc.status === 'approved') {
+      throw new ConflictException('Đơn thanh toán này đã được duyệt.');
+    }
+    if (doc.status === 'rejected') {
+      throw new ConflictException('Đơn thanh toán này đã bị từ chối.');
+    }
+    if (doc.status === 'awaiting_approval') {
+      return {
+        success: true,
+        message: `Đơn ${doc._id} đã được gửi tới Admin, vui lòng chờ duyệt.`,
+        request: normalizePaymentDoc(doc),
+      };
+    }
+
     const nowIso = new Date().toISOString();
-    await (this.prisma as any).$runCommandRaw({
+    const upd: any = await (this.prisma as any).$runCommandRaw({
       update: 'PaymentRequests',
       updates: [{
-        q: { _id: doc._id },
+        q: { _id: doc._id, status: 'pending' },
         u: { $set: { status: 'awaiting_approval', confirmedSentAt: { $date: nowIso }, updatedAt: { $date: nowIso } } },
       }],
     });
 
-    try {
-      const adminEmail = process.env.ADMIN_NOTIFY_EMAIL || process.env.SMTP_USER || 'taductoi1596@gmail.com';
-      await this.sendSmtpEmail(
-        adminEmail,
-        `[Talos Office] Yêu cầu duyệt thanh toán ${doc.transferContent}`,
-        `<div style="font-family:Arial,sans-serif;padding:20px"><h3>Đơn thanh toán mới (Mobile Android)</h3><p><b>Mã đơn:</b> ${doc._id}</p><p><b>Tài khoản:</b> ${doc.fullName} (${doc.email})</p><p><b>Gói:</b> ${doc.planName}</p><p><b>Số tiền:</b> ${Number(doc.amountVnd).toLocaleString('vi-VN')} VNĐ</p><p>Mở Talos Office Desktop → Quản trị & Duyệt → Đơn thanh toán để kích hoạt.</p></div>`,
-        `Don thanh toan ${doc._id} - ${doc.email} - ${doc.planName} - ${doc.amountVnd} VND`,
-      );
-    } catch (err: any) {
-      this.logger.warn(`Admin payment email failed: ${err?.message || err}`);
+    if ((upd?.nModified ?? upd?.n ?? 0) === 1) {
+      try {
+        const adminEmail = String(process.env.ADMIN_NOTIFY_EMAIL || process.env.SMTP_USER || '').trim();
+        if (adminEmail && EMAIL_RE.test(adminEmail)) {
+          await this.sendSmtpEmail(
+            adminEmail,
+            `[Talos Office] Yêu cầu duyệt thanh toán ${doc.transferContent}`,
+            `<div style="font-family:Arial,sans-serif;padding:20px"><h3>Đơn thanh toán mới (Mobile Android)</h3><p><b>Mã đơn:</b> ${escHtml(doc._id)}</p><p><b>Tài khoản:</b> ${escHtml(doc.fullName)} (${escHtml(doc.email)})</p><p><b>Gói:</b> ${escHtml(doc.planName)}</p><p><b>Số tiền:</b> ${escHtml(Number(doc.amountVnd).toLocaleString('vi-VN'))} VNĐ</p><p>Mở Talos Office Desktop → Quản trị & Duyệt → Đơn thanh toán để kích hoạt.</p></div>`,
+            `Don thanh toan ${doc._id} - ${doc.email} - ${doc.planName} - ${doc.amountVnd} VND`,
+          );
+        }
+      } catch (err: any) {
+        this.logger.warn(`Admin payment email failed: ${err?.message || err}`);
+      }
     }
 
     return {
       success: true,
       message: `Đã gửi yêu cầu xác nhận đơn ${doc._id} tới Admin.`,
-      request: { ...doc, id: doc._id, status: 'awaiting_approval' },
+      request: normalizePaymentDoc({ ...doc, status: 'awaiting_approval', confirmedSentAt: { $date: nowIso }, updatedAt: { $date: nowIso } }),
     };
   }
 
   async listAdminPayments(role: string) {
-    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+    if (!isAdminRole(role)) {
       throw new ForbiddenException('Chỉ Admin mới có quyền.');
     }
     const res: any = await (this.prisma as any).$runCommandRaw({
@@ -566,67 +815,124 @@ export class MobileService {
       sort: { createdAt: -1 },
       limit: 200,
     });
-    return (res?.cursor?.firstBatch || []).map((d: any) => ({ ...d, id: d._id }));
+    return (res?.cursor?.firstBatch || []).map(normalizePaymentDoc);
   }
 
   async approveAdminPayment(role: string, requestId: string) {
-    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+    if (!isAdminRole(role)) {
       throw new ForbiddenException('Chỉ Admin mới có quyền.');
     }
+    const cleanId = String(requestId || '').trim();
     const res: any = await (this.prisma as any).$runCommandRaw({
       find: 'PaymentRequests',
-      filter: { _id: String(requestId || '').trim() },
+      filter: { _id: cleanId },
       limit: 1,
     });
     const doc = res?.cursor?.firstBatch?.[0];
     if (!doc) throw new NotFoundException('Không tìm thấy đơn thanh toán.');
+    if (doc.status === 'approved') {
+      throw new ConflictException(`Đơn ${doc._id} đã được duyệt trước đó.`);
+    }
+    if (doc.status === 'rejected') {
+      throw new ConflictException(`Đơn ${doc._id} đã bị từ chối.`);
+    }
+
     const plan = MOBILE_PLANS[doc.planId];
     if (!plan) throw new BadRequestException('Gói không hợp lệ.');
-    const target = await this.prisma.user.findUnique({ where: { id: doc.userId } });
-    if (!target) throw new NotFoundException('Không tìm thấy user.');
 
-    const baseMs = Math.max(target.expiresAt?.getTime() || 0, Date.now());
-    const nextExp = new Date(Math.min(baseMs + plan.durationMs, MAX_DATE_MS));
-    const isAdmin = target.role === 'ADMIN' || target.role === 'SUPER_ADMIN';
-    await this.prisma.user.update({
-      where: { id: target.id },
-      data: {
-        licenseStatus: 'APPROVED',
-        isActive: true,
-        planId: plan.id,
-        approvedAt: new Date(),
-        ...(isAdmin ? {} : { expiresAt: nextExp }),
-        licenseKey: target.licenseKey || `WPS-2026-${crypto.randomBytes(8).toString('hex').toUpperCase()}`,
-      },
-    });
+    // Atomically claim the payment request so concurrent calls cannot double-credit
     const nowIso = new Date().toISOString();
-    await (this.prisma as any).$runCommandRaw({
+    const claim: any = await (this.prisma as any).$runCommandRaw({
       update: 'PaymentRequests',
       updates: [{
-        q: { _id: doc._id },
-        u: { $set: { status: 'approved', resolvedAt: { $date: nowIso }, updatedAt: { $date: nowIso } } },
+        q: { _id: doc._id, status: { $in: ['pending', 'awaiting_approval'] } },
+        u: { $set: { status: 'approving', updatedAt: { $date: nowIso } } },
       }],
     });
-    return { success: true, message: `Đã duyệt đơn ${doc._id} cho ${doc.email}.` };
+    const claimed = Number(claim?.nModified ?? claim?.n ?? 0);
+    if (claimed !== 1) {
+      throw new ConflictException(`Đơn ${doc._id} đang được xử lý hoặc đã hoàn tất.`);
+    }
+
+    try {
+      const target = await this.prisma.user.findUnique({ where: { id: doc.userId } });
+      if (!target) throw new NotFoundException('Không tìm thấy user.');
+
+      const rawExpMs = target.expiresAt instanceof Date ? target.expiresAt.getTime() : 0;
+      const safeExpMs = Number.isFinite(rawExpMs) ? rawExpMs : 0;
+      const baseMs = Math.max(safeExpMs, Date.now());
+      const nextExp = new Date(Math.min(baseMs + plan.durationMs, MAX_DATE_MS));
+      const isAdmin = isAdminRole(target.role);
+
+      await this.prisma.user.update({
+        where: { id: target.id },
+        data: {
+          licenseStatus: 'APPROVED',
+          isActive: true,
+          planId: plan.id,
+          approvedAt: new Date(),
+          ...(isAdmin ? {} : { expiresAt: nextExp }),
+          licenseKey: target.licenseKey || `WPS-2026-${crypto.randomBytes(8).toString('hex').toUpperCase()}`,
+        },
+      });
+      await (this.prisma as any).$runCommandRaw({
+        update: 'User',
+        updates: [{ q: { _id: target.id }, u: { $unset: { lastAutoUninstallAt: '' } } }],
+      }).catch(() => {});
+
+      await (this.prisma as any).$runCommandRaw({
+        update: 'PaymentRequests',
+        updates: [{
+          q: { _id: doc._id },
+          u: { $set: { status: 'approved', resolvedAt: { $date: new Date().toISOString() }, updatedAt: { $date: new Date().toISOString() } } },
+        }],
+      });
+      return { success: true, message: `Đã duyệt đơn ${doc._id} cho ${doc.email}.` };
+    } catch (err) {
+      // Roll back claim so Admin can retry
+      await (this.prisma as any).$runCommandRaw({
+        update: 'PaymentRequests',
+        updates: [{
+          q: { _id: doc._id, status: 'approving' },
+          u: { $set: { status: doc.status || 'awaiting_approval', updatedAt: { $date: new Date().toISOString() } } },
+        }],
+      }).catch(() => {});
+      throw err;
+    }
   }
 
   async rejectAdminPayment(role: string, requestId: string) {
-    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+    if (!isAdminRole(role)) {
       throw new ForbiddenException('Chỉ Admin mới có quyền.');
     }
+    const cleanId = String(requestId || '').trim();
+    const res: any = await (this.prisma as any).$runCommandRaw({
+      find: 'PaymentRequests',
+      filter: { _id: cleanId },
+      limit: 1,
+    });
+    const doc = res?.cursor?.firstBatch?.[0];
+    if (!doc) throw new NotFoundException('Không tìm thấy đơn thanh toán.');
+    if (doc.status === 'approved') {
+      throw new ConflictException('Không thể từ chối đơn đã được duyệt.');
+    }
+
     const nowIso = new Date().toISOString();
     await (this.prisma as any).$runCommandRaw({
       update: 'PaymentRequests',
       updates: [{
-        q: { _id: String(requestId || '').trim() },
+        q: { _id: doc._id, status: { $in: ['pending', 'awaiting_approval'] } },
         u: { $set: { status: 'rejected', resolvedAt: { $date: nowIso }, updatedAt: { $date: nowIso } } },
       }],
     });
-    return { success: true, message: `Đã từ chối đơn ${requestId}.` };
+    return { success: true, message: `Đã từ chối đơn ${cleanId}.` };
   }
 
   // ── Central AI Proxy (uses MongoDB SystemConfig.ai_config) ────────────────
-  async aiChatProxy(userId: string, body: { appId?: string; messages: Array<{ role: string; content: string }>; model?: string; temperature?: number }) {
+  async aiChatProxy(
+    userId: string,
+    body: { appId?: string; messages: Array<{ role: string; content: string }>; model?: string; temperature?: number },
+  ) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new UnauthorizedException('User not found');
     const lic = this.formatLicenseStatus(user);
@@ -634,36 +940,63 @@ export class MobileService {
       throw new ForbiddenException('LICENSE_REQUIRED');
     }
 
+    if (!Array.isArray(body?.messages) || body.messages.length === 0) {
+      throw new BadRequestException('messages must be a non-empty array');
+    }
+
     const aiCfg = await this.getSystemConfigDoc('ai_config');
     const appKey = body.appId && ['word', 'excel', 'ai', 'powerpoint'].includes(body.appId) ? body.appId : 'ai';
-    const model = body.model || aiCfg?.models?.[appKey] || 'Qwen3:8b';
-    const temperature = typeof body.temperature === 'number' ? body.temperature : (aiCfg?.temperatures?.[appKey] ?? 0.7);
-    const token = aiCfg?.accessToken ? String(aiCfg.accessToken).trim() : '';
-    const urls = [aiCfg?.fallbackOllamaUrl || 'http://127.0.0.1:11434', aiCfg?.publicOllamaUrl].filter(Boolean) as string[];
+    const availableModels: string[] = Array.isArray(aiCfg?.availableModels) ? aiCfg.availableModels : [];
+    const defaultModel = aiCfg?.models?.[appKey] || 'Qwen3:8b';
+    const model =
+      body.model && (availableModels.length === 0 || availableModels.includes(body.model))
+        ? body.model
+        : defaultModel;
+    const rawTemp = typeof body.temperature === 'number' ? body.temperature : (aiCfg?.temperatures?.[appKey] ?? 0.7);
+    const temperature = Math.max(0, Math.min(2, Number.isFinite(rawTemp) ? rawTemp : 0.7));
+    const publicToken = aiCfg?.accessToken ? String(aiCfg.accessToken).trim() : '';
+
+    // Try public URL first (with token), then fallback URL (WITHOUT leaking token)
+    const candidates: Array<{ url: string; token: string }> = [];
+    const pub = aiCfg?.publicOllamaUrl ? normalizeBaseUrl(String(aiCfg.publicOllamaUrl)) : '';
+    const fb = aiCfg?.fallbackOllamaUrl ? normalizeBaseUrl(String(aiCfg.fallbackOllamaUrl)) : 'http://127.0.0.1:11434';
+    if (pub) candidates.push({ url: pub, token: publicToken });
+    if (fb && fb !== pub) candidates.push({ url: fb, token: '' });
 
     let lastErr: any = null;
-    for (const rawBase of urls) {
-      const base = rawBase.replace(/\/+$/, '');
-      const isOpenAiCompat = /\/v1$/i.test(base);
-      const endpoint = isOpenAiCompat ? `${base}/chat/completions` : `${base}/api/chat`;
-      try {
-        const payload = isOpenAiCompat
-          ? { model, messages: body.messages, temperature, stream: false }
-          : { model, messages: body.messages, stream: false, options: { temperature } };
-        const res = await this.httpJson(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(payload),
-        });
-        const reply = res?.choices?.[0]?.message?.content ?? res?.message?.content ?? res?.response ?? '';
-        if (typeof reply === 'string' && reply) {
-          return { model, reply };
+    for (const candidate of candidates) {
+      const base = candidate.url;
+      const isOpenAiCompat = /\/v1(?:beta\/openai)?$/i.test(base);
+      const primaryEndpoint = isOpenAiCompat ? `${base}/chat/completions` : `${base}/api/chat`;
+      const attempts = isOpenAiCompat
+        ? [{ endpoint: primaryEndpoint, openAi: true }]
+        : [
+            { endpoint: primaryEndpoint, openAi: false },
+            { endpoint: `${base}/v1/chat/completions`, openAi: true },
+          ];
+
+      for (const att of attempts) {
+        try {
+          const payload = att.openAi
+            ? { model, messages: body.messages, temperature, stream: false }
+            : { model, messages: body.messages, stream: false, options: { temperature } };
+          const res = await this.httpJson(att.endpoint, {
+            method: 'POST',
+            timeoutMs: 25000,
+            headers: {
+              'Content-Type': 'application/json',
+              ...(candidate.token ? { Authorization: `Bearer ${candidate.token}` } : {}),
+            },
+            body: JSON.stringify(payload),
+          });
+          const reply = res?.choices?.[0]?.message?.content ?? res?.message?.content ?? res?.response;
+          if (typeof reply === 'string') {
+            return { model, reply };
+          }
+        } catch (err: any) {
+          lastErr = err;
+          if (![404, 405, 500].includes(err?.statusCode)) break;
         }
-      } catch (err) {
-        lastErr = err;
       }
     }
     throw new ServiceUnavailableException(`Không thể kết nối AI server: ${lastErr?.message || 'offline'}`);
@@ -671,11 +1004,11 @@ export class MobileService {
 
   getMobileVersionInfo() {
     return {
-      version: '1.0.0',
-      minVersion: '1.0.0',
-      releasedAt: new Date().toISOString(),
-      downloadUrl: 'https://github.com/taductoi1596-stack/OfficeX/releases/latest',
-      notes: 'Talos Office Android v1.0.0 — Word, Excel, PowerPoint, 36 mẫu Việt hóa, Talos AI, Google OAuth & VietQR VPBank.',
+      version: process.env.MOBILE_APP_VERSION || '1.0.1',
+      minVersion: process.env.MOBILE_MIN_VERSION || '1.0.0',
+      releasedAt: process.env.MOBILE_RELEASED_AT || DEFAULT_RELEASED_AT,
+      downloadUrl: process.env.MOBILE_DOWNLOAD_URL || 'https://github.com/taductoi1596-stack/OfficeX/releases/latest',
+      notes: 'Talos Office Android v1.0.1 — Vá lỗi bảo mật, xuất PPTX/XLSX/DOCX chuẩn OOXML, sửa tên file tiếng Việt & hỗ trợ nút Back Android.',
     };
   }
 }

@@ -1,7 +1,94 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+const ALLOWED_INVOKE_CHANNELS = new Set([
+  'ipc-invoke',
+  'api:auth:login',
+  'api:documents:list',
+  'auth:encryptSecret',
+  'auth:decryptSecret',
+  'app:getDesktopPath',
+  'app:getUserFolders',
+  'app-manager:install',
+  'app-manager:uninstall',
+  'app-manager:reinstall',
+  'app-manager:getStatus',
+  'app-manager:openControlPanel',
+  'app-manager:downloadInstaller',
+  'ai:getConfig',
+  'ai:saveConfig',
+  'ai:testExternal',
+  'ai:testModel',
+  'ai:chat',
+  'ai:streamStart',
+  'ai:streamCancel',
+  'check-update',
+  'update:getStatus',
+  'update:setFeedUrl',
+  'updater:ready',
+  'quit-and-install',
+  'copy-clipboard',
+  'read-clipboard-image',
+  'clipboard:read-all',
+  'dialog:getPrinters',
+  'dialog:print',
+  'dialog:showOpenDialog',
+  'dialog:showSaveDialog',
+  'fs:exists',
+  'fs:readFile',
+  'fs:writeFile',
+  'get-recovery-items',
+  'resolve-recovery',
+  'simulate-crash',
+  'launch-app',
+  'open-settings',
+  'request-shutdown',
+  'show-dialog',
+  'show-notification',
+  'shell:openExternal',
+  'shell:showItemInFolder',
+  'pdf:exportHtml',
+  'pdf:extractText',
+  'recent-documents:list',
+  'recent-documents:add',
+  'recent-documents:remove',
+  'recent-documents:clear',
+  'license:getStatus',
+  'license:getPlans',
+  'license:register',
+  'license:login',
+  'license:loginWithGoogle',
+  'license:requestPasswordReset',
+  'license:resetPassword',
+  'license:upgrade',
+  'license:createPaymentRequest',
+  'license:confirmPaymentSent',
+  'license:logout',
+  'license:checkAndEnforce',
+  'license:canInstall',
+  'license:resetInstallBlock',
+  'license:admin:getUsers',
+  'license:admin:approveUser',
+  'license:admin:rejectUser',
+  'license:admin:blockUser',
+  'license:admin:deleteUser',
+  'license:admin:extendUser',
+  'license:admin:getPaymentRequests',
+  'license:admin:approvePaymentRequest',
+  'license:admin:rejectPaymentRequest',
+  'window-close',
+  'window-minimize',
+  'window-maximize',
+]);
+
+function safeInvoke(channel: string, ...args: any[]) {
+  if (!ALLOWED_INVOKE_CHANNELS.has(channel)) {
+    return Promise.reject(new Error(`Blocked IPC channel: ${channel}`));
+  }
+  return ipcRenderer.invoke(channel, ...args);
+}
+
 contextBridge.exposeInMainWorld('ipc', {
-  invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args),
+  invoke: safeInvoke,
   on: (channel: string, callback: (...args: any[]) => void) => {
     const subscription = (_event: any, ...args: any[]) => callback(...args);
     ipcRenderer.on(channel, subscription);
@@ -10,7 +97,7 @@ contextBridge.exposeInMainWorld('ipc', {
 });
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args),
+  invoke: safeInvoke,
   invokeRaw: (request: any) => ipcRenderer.invoke('ipc-invoke', request),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   onRequestClose: (callback: () => void) => {
