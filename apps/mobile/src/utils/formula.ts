@@ -236,7 +236,7 @@ function roundHalfAwayFromZero(v: number, digits: number): number {
   const d = Math.max(-10, Math.min(10, Math.trunc(digits)));
   const factor = Math.pow(10, d);
   const sign = v < 0 ? -1 : 1;
-  const scaled = Number((Math.abs(v) * factor).toPrecision(12));
+  const scaled = Number((Math.abs(v) * factor).toPrecision(15));
   const rounded = (sign * Math.round(scaled)) / factor;
   return Object.is(rounded, -0) ? 0 : rounded;
 }
@@ -311,7 +311,11 @@ function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>
 
   const num = evalArithmetic(sub.expr);
   if (typeof num === 'string') return num;
-  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(4)));
+  if (Number.isInteger(num)) return String(num);
+  // Preserve small scientific values like 1e-7 while stripping floating-point noise
+  const absNum = Math.abs(num);
+  if (absNum > 0 && absNum < 1e-6) return String(Number(num.toPrecision(12)));
+  return String(Number(num.toFixed(10)));
 }
 
 export function evaluateCellValue(

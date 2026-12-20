@@ -164,7 +164,7 @@ class FileStorageEngineImpl {
         if (ipc && typeof ipc.invoke === 'function') {
           const ok = isBinaryPayload
             ? await ipc.invoke('fs:writeFile', { path: fullPath, base64: content.base64, isBinary: true })
-            : await ipc.invoke('fs:writeFile', { path: fullPath, content: typeof content === 'string' ? content : JSON.stringify(content) }, typeof content === 'string' ? content : JSON.stringify(content));
+            : await ipc.invoke('fs:writeFile', { path: fullPath, content: typeof content === 'string' ? content : JSON.stringify(content) });
           if (ok === false) {
             return { success: false, error: 'Failed to write file to disk.' };
           }

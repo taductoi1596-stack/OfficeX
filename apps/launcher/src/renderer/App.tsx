@@ -427,6 +427,8 @@ export const App = () => {
       if (res && res.success) {
         showToast('Đã từ chối', res.message, 'info');
         await fetchAdminUsers();
+      } else {
+        showToast('Lỗi', res?.message || 'Từ chối tài khoản thất bại.', 'error');
       }
     } catch (err: any) {
       showToast('Lỗi', err?.message || String(err), 'error');
@@ -441,6 +443,8 @@ export const App = () => {
       if (res && res.success) {
         showToast('Đã khóa tài khoản', res.message, 'info');
         await fetchAdminUsers();
+      } else {
+        showToast('Lỗi', res?.message || 'Khóa tài khoản thất bại.', 'error');
       }
     } catch (err: any) {
       showToast('Lỗi', err?.message || String(err), 'error');
@@ -455,6 +459,8 @@ export const App = () => {
       if (res && res.success) {
         showToast('Đã xóa', res.message, 'info');
         await fetchAdminUsers();
+      } else {
+        showToast('Lỗi', res?.message || 'Xóa tài khoản thất bại.', 'error');
       }
     } catch (err: any) {
       showToast('Lỗi', err?.message || String(err), 'error');
@@ -469,6 +475,8 @@ export const App = () => {
       if (res && res.success) {
         showToast('Gia hạn thành công', res.message, 'success');
         await fetchAdminUsers();
+      } else {
+        showToast('Lỗi', res?.message || 'Gia hạn tài khoản thất bại.', 'error');
       }
     } catch (err: any) {
       showToast('Lỗi', err?.message || String(err), 'error');

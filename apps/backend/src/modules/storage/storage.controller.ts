@@ -18,9 +18,15 @@ export class StorageController {
     if (!filename || typeof filename !== 'string' || !filename.trim()) {
       throw new BadRequestException('filename query parameter is required');
     }
+    const ALLOWED_EXTS = new Set([
+      'docx', 'doc', 'xlsx', 'xls', 'csv', 'pptx', 'ppt', 'pdf',
+      'txt', 'md', 'rtf', 'odt', 'ods', 'odp', 'oxdoc', 'zip',
+      'png', 'jpg', 'jpeg', 'webp', 'gif',
+    ]);
     const cleanName = filename.trim();
     const dotIdx = cleanName.lastIndexOf('.');
-    const extension = dotIdx > 0 ? cleanName.slice(dotIdx + 1).replace(/[^a-zA-Z0-9]/g, '') || 'bin' : 'bin';
+    const rawExt = dotIdx > 0 ? cleanName.slice(dotIdx + 1).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : '';
+    const extension = rawExt && ALLOWED_EXTS.has(rawExt) ? rawExt : 'bin';
     const objectKey = `user-${userId}/${uuidv4()}.${extension}`;
     const url = await this.storageService.getPresignedUploadUrl(objectKey);
     

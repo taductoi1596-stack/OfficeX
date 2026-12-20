@@ -47,6 +47,7 @@ export default function AuthLicenseModal({
   const [qrFailed, setQrFailed] = useState(false);
 
   const reqGenRef = useRef(0);
+  const pollActiveRef = useRef(false);
   const emailRef = useRef(email);
   emailRef.current = email;
   const baselineLicenseRef = useRef<{ canAccess: boolean; expiresAt: number }>({
@@ -68,8 +69,10 @@ export default function AuthLicenseModal({
         if (saved && !emailRef.current) setEmail(saved);
       });
     } else {
-      // Reset transient sensitive fields & stale payment UI when modal closes
+      // Reset transient sensitive fields, busy flag & stale payment UI when modal closes
       reqGenRef.current += 1;
+      pollActiveRef.current = false;
+      setBusy(false);
       setPassword('');
       setResetCode('');
       setNewPassword('');
@@ -86,19 +89,23 @@ export default function AuthLicenseModal({
   // Auto-poll activation status every 8 seconds while awaiting Admin approval
   // Compares against baseline snapshot so already-VIP users renewing don't falsely auto-close!
   useEffect(() => {
-    if (!open || !paymentReq || paymentReq.status !== 'awaiting_approval') return;
-    const gen = reqGenRef.current;
+    if (!open || !paymentReq || paymentReq.status !== 'awaiting_approval') {
+      pollActiveRef.current = false;
+      return;
+    }
+    pollActiveRef.current = true;
     const timer = window.setInterval(async () => {
-      if (pollInFlightRef.current) return;
+      if (!pollActiveRef.current || pollInFlightRef.current) return;
       pollInFlightRef.current = true;
       try {
         const status = await PlatformBridge.license.getStatus();
-        if (gen !== reqGenRef.current) return;
+        if (!pollActiveRef.current) return;
         onAuthChange(status);
         const base = baselineLicenseRef.current;
         const newlyActivated = !base.canAccess && status.canAccessApps;
         const extended = Number(status.user?.expiresAt || 0) > base.expiresAt;
         if (newlyActivated || extended) {
+          pollActiveRef.current = false;
           onToast(extended ? 'Đã gia hạn bản quyền thành công!' : 'Bản quyền đã được Admin kích hoạt!');
           setPaymentReq(null);
           onClose();
@@ -109,7 +116,10 @@ export default function AuthLicenseModal({
         pollInFlightRef.current = false;
       }
     }, 8000);
-    return () => window.clearInterval(timer);
+    return () => {
+      pollActiveRef.current = false;
+      window.clearInterval(timer);
+    };
   }, [open, paymentReq?.status, paymentReq?.id]);
 
   if (!open) return null;

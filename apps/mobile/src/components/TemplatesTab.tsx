@@ -5,6 +5,7 @@ import type { AppKind, TemplateItem } from '../types';
 
 interface TemplatesTabProps {
   onUseTemplate: (tpl: TemplateItem) => void;
+  onRegisterBackHandler?: (fn: (() => void) | null) => void;
 }
 
 const APP_FILTERS: Array<{ id: 'all' | AppKind; label: string }> = [
@@ -14,13 +15,22 @@ const APP_FILTERS: Array<{ id: 'all' | AppKind; label: string }> = [
   { id: 'powerpoint', label: 'PPT (12)' },
 ];
 
-export default function TemplatesTab({ onUseTemplate }: TemplatesTabProps) {
+export default function TemplatesTab({ onUseTemplate, onRegisterBackHandler }: TemplatesTabProps) {
   const [appFilter, setAppFilter] = useState<'all' | AppKind>('all');
   const [topic, setTopic] = useState('Tất cả');
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(8);
   const [page, setPage] = useState(1);
   const [previewTpl, setPreviewTpl] = useState<TemplateItem | null>(null);
+
+  React.useEffect(() => {
+    if (!previewTpl) {
+      onRegisterBackHandler?.(null);
+      return;
+    }
+    onRegisterBackHandler?.(() => setPreviewTpl(null));
+    return () => onRegisterBackHandler?.(null);
+  }, [previewTpl, onRegisterBackHandler]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

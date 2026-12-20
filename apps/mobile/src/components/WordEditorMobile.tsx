@@ -54,11 +54,13 @@ function sanitizeHtml(raw: string): string {
         return;
       }
       if (!SAFE_HTML_TAGS.has(tag)) {
-        // Unwrap unknown container tags keeping safe text children
+        // Sanitize moved children so XSS payloads inside unknown wrappers cannot escape
         const parent = el.parentNode;
         if (parent) {
-          while (el.firstChild) parent.insertBefore(el.firstChild, el);
+          const moved = Array.from(el.childNodes);
+          moved.forEach((child) => parent.insertBefore(child, el));
           parent.removeChild(el);
+          moved.forEach(cleanNode);
         }
         return;
       }

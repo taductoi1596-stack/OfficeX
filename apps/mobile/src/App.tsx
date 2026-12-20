@@ -71,8 +71,22 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const openFileRef = useRef<(name: string, buffer: ArrayBuffer) => Promise<void>>(async () => {});
   const editorBackHandlerRef = useRef<(() => void) | null>(null);
+  const overlayBackHandlerRef = useRef<(() => void) | null>(null);
   const authReadyRef = useRef(false);
   const pendingIntentFileRef = useRef<{ name: string; buffer: ArrayBuffer } | null>(null);
+  const licenseStatusRef = useRef<LicenseStatus | null>(null);
+  licenseStatusRef.current = licenseStatus;
+
+  // Drain any pending intent file once user logs in / obtains an active license
+  useEffect(() => {
+    if (!licenseStatus?.canAccessApps) return;
+    const queued = pendingIntentFileRef.current;
+    if (!queued) return;
+    pendingIntentFileRef.current = null;
+    openFileRef.current(queued.name, queued.buffer).catch((err: any) => {
+      showToast(`Không mở được tệp: ${err?.message || err}`);
+    });
+  }, [licenseStatus?.canAccessApps]);
   const uiStateRef = useRef({ authModalOpen: false, aiOpen: false, hasEditor: false, tab: 'home' as TabId });
   uiStateRef.current = { authModalOpen, aiOpen, hasEditor: Boolean(activeEditor), tab };
 
@@ -109,6 +123,8 @@ export default function App() {
           } else {
             setActiveEditor(null);
           }
+        } else if (overlayBackHandlerRef.current) {
+          overlayBackHandlerRef.current();
         } else if (st.tab !== 'home') {
           setTab('home');
         } else {
@@ -142,11 +158,18 @@ export default function App() {
 
       PlatformBridge.shell.checkVersion().then(setVersionInfo).catch(() => {});
       authReadyRef.current = true;
-      // Drain buffered cold-start intent file after startup license check completes
+      // Drain buffered cold-start intent file only if license allows opening; otherwise keep buffered until login/purchase
       const queued = pendingIntentFileRef.current;
       if (queued) {
-        pendingIntentFileRef.current = null;
-        await openFileRef.current(queued.name, queued.buffer);
+        try {
+          if (licenseStatusRef.current?.canAccessApps) {
+            pendingIntentFileRef.current = null;
+            await openFileRef.current(queued.name, queued.buffer);
+          }
+        } catch (err: any) {
+          pendingIntentFileRef.current = null;
+          showToast(`Không mở được tệp: ${err?.message || err}`);
+        }
       }
     })();
 
@@ -665,7 +688,12 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'templates' && <TemplatesTab onUseTemplate={openTemplate} />}
+        {tab === 'templates' && (
+          <TemplatesTab
+            onUseTemplate={openTemplate}
+            onRegisterBackHandler={(fn) => { overlayBackHandlerRef.current = fn; }}
+          />
+        )}
 
         {tab === 'open' && (
           <div className="p-5 pb-24 space-y-4">

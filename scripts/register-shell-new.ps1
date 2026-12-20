@@ -84,10 +84,12 @@ if ($Action -eq "register") {
         if (-not (Test-Path $IconKey)) { New-Item -Path $IconKey -Force | Out-Null }
         Set-ItemProperty -Path $IconKey -Name "(default)" -Value "$Icon,0"
 
-        # Shell Open Command (0% black console screen)
+        # Shell Open Command (only set if missing so direct native command from install-app.ps1 is preserved)
         $CmdKey = "$ProgIdKey\shell\open\command"
-        if (-not (Test-Path $CmdKey)) { New-Item -Path $CmdKey -Force | Out-Null }
-        Set-ItemProperty -Path $CmdKey -Name "(default)" -Value $OpenCmd
+        if (-not (Test-Path $CmdKey)) {
+            New-Item -Path $CmdKey -Force | Out-Null
+            Set-ItemProperty -Path $CmdKey -Name "(default)" -Value $OpenCmd
+        }
 
         # 2. Map Extension -> ProgId
         $ExtKey = "HKCU:\Software\Classes\$Ext"

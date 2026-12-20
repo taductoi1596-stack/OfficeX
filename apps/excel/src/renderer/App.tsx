@@ -639,34 +639,53 @@ const ExcelApp = () => {
         }
       }
 
-      const escPrint = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const escPrint = (s: string) =>
+        String(s ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      const safePrintCss = (v: unknown) => {
+        const clean = String(v ?? '').replace(/[;"'<>\\]/g, '').trim();
+        return clean && !/url\s*\(|expression\s*\(|javascript:/i.test(clean) ? clean : '';
+      };
       let html = '<table style="border-collapse: collapse; font-family: Calibri, sans-serif; font-size: 11pt; table-layout: fixed;">';
       for (let r = minR; r <= maxR; r++) {
         if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) continue;
-        const height = rowHeights[r] ?? 24;
+        const height = Math.max(0, Number(rowHeights[r] ?? 24) || 24);
         html += `<tr style="height: ${height}px">`;
         for (let c = minC; c <= maxC; c++) {
           if (colWidths[c] === 0) continue;
           const mergedArea = (activeSheet.mergedCells || []).find(m => r >= m.start.row && r <= m.end.row && c >= m.start.col && c <= m.end.col);
           if (mergedArea && (mergedArea.start.row !== r || mergedArea.start.col !== c)) continue;
-          const rowSpan = mergedArea ? mergedArea.end.row - mergedArea.start.row + 1 : 1;
-          const colSpan = mergedArea ? mergedArea.end.col - mergedArea.start.col + 1 : 1;
+          const rowSpan = mergedArea ? Math.max(1, Number(mergedArea.end.row - mergedArea.start.row + 1) || 1) : 1;
+          const colSpan = mergedArea ? Math.max(1, Number(mergedArea.end.col - mergedArea.start.col + 1) || 1) : 1;
           let width = 0;
-          for (let i = c; i < c + colSpan; i++) width += (colWidths[i] ?? 96);
+          for (let i = c; i < c + colSpan; i++) width += Math.max(0, Number(colWidths[i] ?? 96) || 96);
           const cell = activeSheet.getCell(r, c);
           const val = escPrint(formatCellDisplay(cell.value, cell.format));
           const wrapCss = cell.format?.whiteSpace === 'normal' ? 'white-space: normal; word-wrap: break-word;' : 'white-space: nowrap; overflow: hidden;';
           let styleStr = `border: 1px solid #cbd5e1; padding: 4px; width: ${width}px; min-width: ${width}px; max-width: ${width}px; ${wrapCss}`;
           if (cell.format) {
-            if (cell.format.fontWeight) styleStr += ` font-weight: ${cell.format.fontWeight};`;
-            if (cell.format.fontStyle) styleStr += ` font-style: ${cell.format.fontStyle};`;
-            if (cell.format.textDecoration) styleStr += ` text-decoration: ${cell.format.textDecoration};`;
-            if (cell.format.textAlign) styleStr += ` text-align: ${cell.format.textAlign};`;
-            if (cell.format.verticalAlign) styleStr += ` vertical-align: ${cell.format.verticalAlign};`;
-            if (cell.format.fontFamily) styleStr += ` font-family: ${cell.format.fontFamily};`;
-            if (cell.format.fontSize) styleStr += ` font-size: ${cell.format.fontSize}pt;`;
-            if (cell.format.color) styleStr += ` color: ${cell.format.color};`;
-            if (cell.format.backgroundColor && cell.format.backgroundColor !== 'transparent') styleStr += ` background-color: ${cell.format.backgroundColor};`;
+            const fw = safePrintCss(cell.format.fontWeight);
+            const fs = safePrintCss(cell.format.fontStyle);
+            const td = safePrintCss(cell.format.textDecoration);
+            const ta = safePrintCss(cell.format.textAlign);
+            const va = safePrintCss(cell.format.verticalAlign);
+            const ff = safePrintCss(cell.format.fontFamily);
+            const fsz = Number(cell.format.fontSize);
+            const col = safePrintCss(cell.format.color);
+            const bg = safePrintCss(cell.format.backgroundColor);
+            if (fw) styleStr += ` font-weight: ${fw};`;
+            if (fs) styleStr += ` font-style: ${fs};`;
+            if (td) styleStr += ` text-decoration: ${td};`;
+            if (ta) styleStr += ` text-align: ${ta};`;
+            if (va) styleStr += ` vertical-align: ${va};`;
+            if (ff) styleStr += ` font-family: ${ff};`;
+            if (Number.isFinite(fsz) && fsz > 0) styleStr += ` font-size: ${fsz}pt;`;
+            if (col) styleStr += ` color: ${col};`;
+            if (bg && bg !== 'transparent') styleStr += ` background-color: ${bg};`;
           }
           const spanAttrs = `${rowSpan > 1 ? ` rowspan="${rowSpan}"` : ''}${colSpan > 1 ? ` colspan="${colSpan}"` : ''}`;
           html += `<td${spanAttrs} style="${styleStr}">${val}</td>`;

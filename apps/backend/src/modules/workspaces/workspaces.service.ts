@@ -77,12 +77,19 @@ export class WorkspacesService {
       throw new ConflictException('User is already a member of this workspace');
     }
 
-    return this.prisma.workspaceMember.create({
-      data: {
-        workspaceId,
-        userId: dto.userId,
-        role: dto.role,
-      },
-    });
+    try {
+      return await this.prisma.workspaceMember.create({
+        data: {
+          workspaceId,
+          userId: dto.userId,
+          role: dto.role,
+        },
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new ConflictException('User is already a member of this workspace');
+      }
+      throw err;
+    }
   }
 }

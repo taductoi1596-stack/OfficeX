@@ -66,11 +66,12 @@ export function buildWordTemplateHtml(templateId: string): string {
     const parsed = JSON.parse(raw) as {
       paras?: Array<{
         runs?: Array<{ text?: string; fmt?: { bold?: boolean; italic?: boolean; fontSize?: number; color?: string } }>;
-        fmt?: { style?: string };
+        fmt?: { style?: string; styleId?: string };
       }>;
     };
     const blocks = (parsed.paras || []).map((p) => {
-      const styleTag = p.fmt?.style === 'Heading1' ? 'h1' : p.fmt?.style === 'Heading2' ? 'h2' : 'p';
+      const pStyle = p.fmt?.style || p.fmt?.styleId || '';
+      const styleTag = pStyle === 'Heading1' ? 'h1' : pStyle === 'Heading2' ? 'h2' : 'p';
       const inner = (p.runs || [])
         .map((r) => {
           const text = escapeHtml(r.text || '').replace(/\n/g, '<br/>');

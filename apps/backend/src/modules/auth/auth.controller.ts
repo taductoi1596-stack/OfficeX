@@ -1,11 +1,31 @@
 import { BadRequestException, Controller, Post, Body, UseGuards, Req, HttpCode, HttpStatus } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+
+export class LogoutDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(256)
+  refreshToken!: string;
+}
+
+export class RefreshTokenDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  userId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(256)
+  refreshToken!: string;
+}
 
 @Controller('auth')
 export class AuthController {
@@ -31,21 +51,18 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   async logout(
     @CurrentUser('id') userId: string,
-    @Body('refreshToken') refreshToken: string,
+    @Body() dto: LogoutDto,
   ) {
-    return this.authService.logout(userId, refreshToken);
+    return this.authService.logout(userId, dto.refreshToken);
   }
 
   @Public()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(
-    @Body('userId') userId: string,
-    @Body('refreshToken') refreshToken: string,
-  ) {
-    if (!userId || typeof userId !== 'string' || !refreshToken || typeof refreshToken !== 'string') {
+  async refresh(@Body() dto: RefreshTokenDto) {
+    if (!dto?.userId || !dto?.refreshToken) {
       throw new BadRequestException('userId and refreshToken are required');
     }
-    return this.authService.refreshTokens(userId, refreshToken);
+    return this.authService.refreshTokens(dto.userId, dto.refreshToken);
   }
 }

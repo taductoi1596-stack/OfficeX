@@ -757,7 +757,20 @@ lifecycle.bootstrap(async () => {
 
         ipcMain.handle('ai:streamStart', async (event: any, payload: any) => {
           const requestId = String(payload?.requestId || `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+          const prevCancel = activeAiStreams.get(requestId);
+          if (prevCancel) {
+            try { prevCancel(); } catch {}
+            activeAiStreams.delete(requestId);
+          }
           const sender = event.sender;
+          let onSenderDestroyed: (() => void) | null = null;
+          const cleanupStream = () => {
+            activeAiStreams.delete(requestId);
+            if (onSenderDestroyed) {
+              try { sender.removeListener('destroyed', onSenderDestroyed); } catch {}
+              onSenderDestroyed = null;
+            }
+          };
           const cancelFn = aiConfigService.streamChat(
             {
               appId: payload?.appId || 'word',
@@ -772,19 +785,27 @@ lifecycle.bootstrap(async () => {
               } catch {}
             },
             (fullText) => {
-              activeAiStreams.delete(requestId);
+              cleanupStream();
               try {
                 if (!sender.isDestroyed()) sender.send('ai:streamData', { requestId, done: true, fullText });
               } catch {}
             },
             (err) => {
-              activeAiStreams.delete(requestId);
+              cleanupStream();
               try {
                 if (!sender.isDestroyed()) sender.send('ai:streamData', { requestId, done: true, error: err.message });
               } catch {}
             }
           );
-          activeAiStreams.set(requestId, cancelFn);
+          onSenderDestroyed = () => {
+            try { cancelFn(); } catch {}
+            activeAiStreams.delete(requestId);
+          };
+          sender.once('destroyed', onSenderDestroyed);
+          activeAiStreams.set(requestId, () => {
+            try { cancelFn(); } catch {}
+            cleanupStream();
+          });
           return { requestId };
         });
 
@@ -1147,6 +1168,16 @@ lifecycle.bootstrap(async () => {
         });
 
         registerBoth('check-update', async () => {
+          if (updaterReadyResolve) {
+            // Update check already launching — just focus existing updater window
+            const prev = updaterReadyResolve;
+            updaterReadyResolve = null;
+            prev();
+          }
+          const win = windowFactory.create({ type: 'updater', url: resolveAppUrl('updater'), width: 520, height: 440, frame: false });
+          if (lastUpdaterWin && lastUpdaterWin.id === win.id && lastUpdateProgress) {
+            try { if (!win.isDestroyed()) win.webContents.send('update-progress', lastUpdateProgress); } catch {}
+          }
           const readyPromise = new Promise<void>((resolve) => {
             updaterReadyResolve = resolve;
             setTimeout(() => {
@@ -1156,7 +1187,6 @@ lifecycle.bootstrap(async () => {
               }
             }, 1500);
           });
-          const win = windowFactory.create({ type: 'updater', url: resolveAppUrl('updater'), width: 520, height: 440, frame: false });
           lastUpdaterWin = win;
           lastUpdateProgress = null;
           const sendProgress = (progressData: any) => {
@@ -1387,10 +1417,10 @@ lifecycle.bootstrap(async () => {
               let decompressed: Buffer | null = null;
               const rawData = Buffer.from(m[1], 'binary');
               try {
-                decompressed = zlib.inflateSync(rawData);
+                decompressed = zlib.inflateSync(rawData, { maxOutputLength: 16 * 1024 * 1024 });
               } catch {
                 try {
-                  decompressed = zlib.inflateRawSync(rawData);
+                  decompressed = zlib.inflateRawSync(rawData, { maxOutputLength: 16 * 1024 * 1024 });
                 } catch {
                   decompressed = rawData;
                 }

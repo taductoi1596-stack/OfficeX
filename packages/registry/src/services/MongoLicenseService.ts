@@ -88,9 +88,16 @@ function getUserCollection(): Promise<Collection<MongoUserDocument>> {
   return userCollectionPromise;
 }
 
-function toEpoch(value: Date | number | undefined, fallback = 0): number {
-  if (value instanceof Date) return value.getTime();
-  return typeof value === 'number' ? value : fallback;
+function toEpoch(value: any, fallback = 0): number {
+  if (!value) return fallback;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : fallback;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+  if (typeof value === 'object' && value.$date) {
+    const ms = Date.parse(String(value.$date));
+    return Number.isFinite(ms) ? ms : fallback;
+  }
+  const ms = Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : fallback;
 }
 
 function publicUser(user: UserAccount): Omit<UserAccount, 'passwordHash'> {
@@ -646,9 +653,23 @@ export class MongoLicenseService {
     if (!document) return { success: false, message: 'Không tìm thấy người dùng.' };
     const plan = SUBSCRIPTION_PLANS[customPlanId || document.planId || 'trial_3d'] || SUBSCRIPTION_PLANS.trial_3d;
     const now = new Date();
+    const existingAccount = this.toAccount(document);
+    const MAX_DATE_MS = 8640000000000000;
+    const isInfiniteAdmin = existingAccount.role === 'admin' && existingAccount.expiresAt >= MAX_DATE_MS;
+    const $set: Record<string, any> = {
+      licenseStatus: 'APPROVED',
+      isActive: true,
+      planId: plan.id,
+      approvedAt: now,
+      updatedAt: now,
+    };
+    if (!isInfiniteAdmin) {
+      const baseMs = Math.max(Number.isFinite(existingAccount.expiresAt) ? existingAccount.expiresAt : 0, now.getTime());
+      $set.expiresAt = new Date(Math.min(baseMs + plan.durationMs, MAX_DATE_MS));
+    }
     const updated = await users.findOneAndUpdate(
       { _id: userId },
-      { $set: { licenseStatus: 'APPROVED', isActive: true, planId: plan.id, approvedAt: now, expiresAt: new Date(now.getTime() + plan.durationMs), updatedAt: now } },
+      { $set, $unset: { lastAutoUninstallAt: '' } },
       { returnDocument: 'after' },
     );
     const result = updated;
@@ -970,7 +991,7 @@ export class MongoLicenseService {
     const now = new Date();
     const claimed = await col.findOneAndUpdate(
       { _id: reqDoc._id, status: { $in: ['pending', 'awaiting_approval'] } },
-      { $set: { status: 'approving', updatedAt: now } },
+      { $set: { status: 'approving', approvingAt: now, updatedAt: now } },
       { returnDocument: 'after' },
     );
     if (!claimed) {

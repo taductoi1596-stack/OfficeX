@@ -177,19 +177,14 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {}
     }
 
-    // Consume pendingIntentJson atomically inside UI thread runnable to prevent double delivery
+    // Peek non-destructively: JS pulls atomically inside the callback ONLY if mounted & ready
     private void deliverPendingIntentToJs() {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView == null) return;
-        webView.post(() -> {
-            String json = pendingIntentJson.getAndSet("");
-            if (json == null || json.isEmpty()) return;
-            String quoted = JSONObject.quote(json);
-            webView.evaluateJavascript(
-                "if (window.__onTalosOpenFileIntent) { window.__onTalosOpenFileIntent(" + quoted + "); }",
-                null
-            );
-        });
+        webView.post(() -> webView.evaluateJavascript(
+            "if (window.__onTalosOpenFileIntent && window.TalosNative) { var __f = window.TalosNative.getPendingIntentFile(); if (__f) window.__onTalosOpenFileIntent(__f); }",
+            null
+        ));
     }
 
     private long resolveFileSize(Uri uri) {
@@ -221,7 +216,9 @@ public class MainActivity extends BridgeActivity {
                 int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                 if (idx >= 0) {
                     String found = cursor.getString(idx);
-                    if (found != null && !found.isEmpty()) name = found;
+                    if (found != null && !found.isEmpty()) {
+                        name = (!ext.isEmpty() && !isSupportedFileName(found)) ? found + ext : found;
+                    }
                 }
             }
         } catch (Exception ignored) {}

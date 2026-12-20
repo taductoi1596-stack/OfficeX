@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Action = "install",
     [string]$AppId = "word"
 )
@@ -156,6 +156,10 @@ if ($Action -eq "install") {
         $ElectronExe = Join-Path $WorkspaceRoot "apps\desktop\node_modules\electron\dist\electron.exe"
         if (-not (Test-Path $ElectronExe)) {
             $ElectronExe = Join-Path $WorkspaceRoot "node_modules\electron\dist\electron.exe"
+        }
+        if (-not (Test-Path $ElectronExe)) {
+            Write-Error "Khong tim thay electron.exe de cai dat $DisplayName o che do dev."
+            exit 1
         }
         $AppEntry    = Join-Path $WorkspaceRoot "apps\desktop"
         $ShortcutArgs = "`"$AppEntry`" $CliArg"
@@ -355,11 +359,17 @@ if ($Action -eq "install") {
     foreach ($Ext in $Extensions) {
         $ExtKey = "HKCU:\Software\Classes\$Ext"
         if (Test-Path $ExtKey) {
+            Remove-ItemProperty -Path "$ExtKey\OpenWithProgids" -Name $ProgId -ErrorAction SilentlyContinue | Out-Null
             $curDef = (Get-ItemProperty -Path $ExtKey -Name "(default)" -ErrorAction SilentlyContinue).'(default)'
             if ($curDef -eq $ProgId) {
                 cmd /c reg delete "HKCU\Software\Classes\$Ext" /ve /f 2>$null | Out-Null
                 cmd /c reg delete "HKCU\Software\Classes\$Ext\ShellNew" /f 2>$null | Out-Null
             }
+        }
+    }
+    foreach ($genFile in @($VbsLauncher, $LauncherCmd, $UninstallerCmd)) {
+        if ($genFile -and (Test-Path $genFile)) {
+            Remove-Item -Path $genFile -Force -ErrorAction SilentlyContinue | Out-Null
         }
     }
 

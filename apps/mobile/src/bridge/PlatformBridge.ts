@@ -18,7 +18,7 @@ export const GOOGLE_ANDROID_CLIENT_ID =
   '27218421232-hj4lvegr4u6bnpot1p9ircilepdhr564.apps.googleusercontent.com';
 // Set your Google OAuth "Web application" Client ID (same GCP project 27218421232) for Android requestIdToken().
 export const GOOGLE_WEB_CLIENT_ID = '';
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.0.3';
 
 export const DEFAULT_BANK: BankInfo = {
   bankCode: 'VPB',
