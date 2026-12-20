@@ -154,4 +154,10 @@ export class MobileController {
   getMobileVersion() {
     return this.mobileService.getMobileVersionInfo();
   }
+
+  @Public()
+  @Get('releases/latest/:platform')
+  getLatestRelease(@Param('platform') platform: string) {
+    return this.mobileService.getLatestReleaseInfo(platform);
+  }
 }

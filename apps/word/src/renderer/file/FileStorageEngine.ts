@@ -219,7 +219,7 @@ class FileStorageEngineImpl {
         const [handle] = await (window as any).showOpenFilePicker({
           types: [{
             description: 'Word Documents',
-            accept: { 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx', '.doc', '.pdf', '.txt'] }
+            accept: { 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx', '.doc', '.oxdoc', '.pdf', '.txt'] }
           }]
         });
         if (handle && handle.name) {

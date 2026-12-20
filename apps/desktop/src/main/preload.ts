@@ -2,10 +2,16 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const ALLOWED_INVOKE_CHANNELS = new Set([
   'api:auth:login',
+  'api:auth:status',
+  'api:auth:logout',
   'api:documents:list',
   'api:documents:create',
   'api:documents:get',
+  'api:documents:update',
   'api:documents:delete',
+  'api:documents:collaborators',
+  'api:documents:share',
+  'api:documents:removeCollaborator',
   'preferences:get',
   'preferences:set',
   'auth:encryptSecret',
@@ -90,10 +96,16 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
 const IPC_HANDLE_ONLY_CHANNELS = new Set([
   'ipc-invoke',
   'api:auth:login',
+  'api:auth:status',
+  'api:auth:logout',
   'api:documents:list',
   'api:documents:create',
   'api:documents:get',
+  'api:documents:update',
   'api:documents:delete',
+  'api:documents:collaborators',
+  'api:documents:share',
+  'api:documents:removeCollaborator',
   'ai:streamStart',
   'fs:exists',
   'preferences:get',
@@ -148,12 +160,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   api: {
     auth: {
       login: (email: string, password: string) => ipcRenderer.invoke('api:auth:login', { email, password }),
+      status: () => ipcRenderer.invoke('api:auth:status'),
+      logout: () => ipcRenderer.invoke('api:auth:logout'),
     },
     documents: {
       list: () => ipcRenderer.invoke('api:documents:list'),
       create: (data: any) => ipcRenderer.invoke('api:documents:create', data),
       get: (id: string) => ipcRenderer.invoke('api:documents:get', id),
+      update: (id: string, data: any) => ipcRenderer.invoke('api:documents:update', { id, ...data }),
       delete: (id: string) => ipcRenderer.invoke('api:documents:delete', id),
+      collaborators: (id: string) => ipcRenderer.invoke('api:documents:collaborators', id),
+      share: (id: string, email: string, role: 'VIEWER' | 'EDITOR' = 'VIEWER') =>
+        ipcRenderer.invoke('api:documents:share', { id, email, role }),
+      removeCollaborator: (id: string, targetUserId: string) =>
+        ipcRenderer.invoke('api:documents:removeCollaborator', { id, targetUserId }),
     }
   },
 

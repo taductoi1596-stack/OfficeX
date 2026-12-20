@@ -1059,6 +1059,7 @@ const updateService = ServiceContainer.resolve<UpdateService>(UpdateService);
 const notificationService = ServiceContainer.resolve<NotificationService>(NotificationService);
 const dialogService = ServiceContainer.resolve<DialogService>(DialogService);
 const clipboardService = ServiceContainer.resolve<ClipboardService>(ClipboardService);
+const apiGatewayService = ServiceContainer.resolve<ApiGatewayService>(ApiGatewayService);
 const apiIpcHandler = ServiceContainer.resolve<ApiIpcHandler>(ApiIpcHandler);
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1309,6 +1310,18 @@ lifecycle.bootstrap(async () => {
           if (result.success) {
             notificationService.show('Đăng nhập thành công', result.message);
             broadcastLicenseChanged();
+            // Best-effort sync Cloud API JWT session without blocking offline desktop login
+            if (payload?.email && payload?.password) {
+              apiGatewayService.api.auth
+                .login(String(payload.email).trim(), String(payload.password))
+                .then((res: any) => {
+                  const data = res && typeof res === 'object' && 'data' in res ? res.data : res;
+                  if (data?.accessToken && data?.refreshToken) {
+                    apiGatewayService.setTokens(data.accessToken, data.refreshToken);
+                  }
+                })
+                .catch(() => {});
+            }
           }
           return result;
         });
@@ -1382,6 +1395,11 @@ lifecycle.bootstrap(async () => {
         });
 
         registerBoth('license:logout', async () => {
+          const rt = apiGatewayService.getRefreshToken();
+          if (rt) {
+            apiGatewayService.api.auth.logout(rt).catch(() => {});
+          }
+          apiGatewayService.clearTokens();
           const result = await licenseService.logout();
           broadcastLicenseChanged();
           return result;

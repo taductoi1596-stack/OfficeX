@@ -19,10 +19,11 @@ import { EditorAPI } from '../editorApi';
 import { ReviewEngine } from '../review/ReviewEngine';
 import { inspectDocumentIssues } from '../review/ReviewPanel';
 import { DesignEngine } from '../design/DesignEngine';
+import { CloudPanel } from './CloudPanel';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type ActiveSection =
-  | 'info' | 'new' | 'open' | 'recent'
+  | 'info' | 'new' | 'open' | 'cloud' | 'recent'
   | 'save' | 'saveas' | 'autosave' | 'history'
   | 'export' | 'share' | 'print' | 'close'
   | 'account' | 'settings' | 'feedback' | 'help' | 'exit';
@@ -228,7 +229,10 @@ function InfoPanel({ info, onUpdate }: { info: FileInfo; onUpdate: () => void })
 
   // Protection state
   const [passInput, setPassInput] = useState('');
-  const [isProtected, setIsProtected] = useState(info.isProtected);
+  const [passConfirm, setPassConfirm] = useState('');
+  const [passError, setPassError] = useState<string | null>(null);
+  const [passStatus, setPassStatus] = useState<string | null>(null);
+  const [isProtected, setIsProtected] = useState(FileEngine.hasProtectionPassword() || info.isProtected);
   const [isFinal, setIsFinal] = useState(false);
 
   // Inspector state
@@ -253,9 +257,30 @@ function InfoPanel({ info, onUpdate }: { info: FileInfo; onUpdate: () => void })
   };
 
   const handleProtectToggle = () => {
-    const next = !isProtected;
-    setIsProtected(next);
-    FileEngine.setProtected(next);
+    setPassError(null);
+    setPassStatus(null);
+    if (isProtected) {
+      FileEngine.setProtectionPassword(null);
+      setIsProtected(false);
+      setPassInput('');
+      setPassConfirm('');
+      setPassStatus('Đã gỡ mật khẩu bảo vệ khỏi tài liệu hiện tại.');
+      onUpdate();
+      return;
+    }
+    if (!passInput || passInput.length < 4) {
+      setPassError('Mật khẩu phải có ít nhất 4 ký tự.');
+      return;
+    }
+    if (passConfirm && passConfirm !== passInput) {
+      setPassError('Mật khẩu xác nhận không khớp.');
+      return;
+    }
+    FileEngine.setProtectionPassword(passInput);
+    setIsProtected(true);
+    setPassInput('');
+    setPassConfirm('');
+    setPassStatus('Đã bật mã hóa AES-GCM 256-bit (PBKDF2 100,000 vòng). Hãy lưu tệp dưới định dạng .oxdoc để áp dụng.');
     onUpdate();
   };
 
@@ -391,38 +416,74 @@ function InfoPanel({ info, onUpdate }: { info: FileInfo; onUpdate: () => void })
       {/* ── 1. PROTECT MODAL ────────────────────────────────────────────────── */}
       {showProtectModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div style={{ width: 440, background: '#fff', borderRadius: 12, padding: 24, boxShadow: '0 10px 30px rgba(0,0,0,0.2)', border: '1px solid #E1DFDD' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div style={{ fontSize: 16, fontWeight: 700, color: '#1A1A1A' }}>🔒 Protect Document</div>
+          <div style={{ width: 460, background: '#fff', borderRadius: 12, padding: 24, boxShadow: '0 10px 30px rgba(0,0,0,0.2)', border: '1px solid #E1DFDD' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#1A1A1A' }}>🔒 Bảo vệ tài liệu (AES-GCM 256-bit)</div>
               <button onClick={() => setShowProtectModal(false)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 16 }}>✕</button>
             </div>
             
-            <div style={{ fontSize: 12, color: '#666', marginBottom: 16 }}>
-              Control what types of changes users can make to this document.
+            <div style={{ fontSize: 12, color: '#666', marginBottom: 14 }}>
+              Mã hóa nội dung bằng Web Crypto API (<b>PBKDF2 SHA-256 100,000 vòng + AES-GCM 256-bit</b>) khi lưu dưới dạng <b>.oxdoc</b>. Mật khẩu chỉ giữ trong bộ nhớ phiên hiện tại, không bao giờ lưu dạng rõ.
             </div>
 
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#333', marginBottom: 6 }}>Set Password Protection:</label>
-              <input
-                type="password"
-                placeholder="Enter password..."
-                value={passInput}
-                onChange={e => setPassInput(e.target.value)}
-                style={{ width: '100%', padding: '8px 12px', border: '1px solid #CCC', borderRadius: 6, fontSize: 13, outline: 'none' }}
-              />
-            </div>
+            {!isProtected && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#333', marginBottom: 4 }}>Mật khẩu bảo vệ (tối thiểu 4 ký tự):</label>
+                  <input
+                    type="password"
+                    placeholder="Nhập mật khẩu..."
+                    value={passInput}
+                    onChange={e => setPassInput(e.target.value)}
+                    style={{ width: '100%', padding: '8px 12px', border: '1px solid #CCC', borderRadius: 6, fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#333', marginBottom: 4 }}>Xác nhận mật khẩu (tùy chọn):</label>
+                  <input
+                    type="password"
+                    placeholder="Nhập lại mật khẩu..."
+                    value={passConfirm}
+                    onChange={e => setPassConfirm(e.target.value)}
+                    style={{ width: '100%', padding: '8px 12px', border: '1px solid #CCC', borderRadius: 6, fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+            )}
 
-            <div style={{ display: 'flex', gap: 10, flexDirection: 'column', marginBottom: 20 }}>
+            {passError && (
+              <div style={{ padding: '8px 12px', background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: 6, fontSize: 12, color: '#B91C1C', marginBottom: 12 }}>
+                {passError}
+              </div>
+            )}
+            {passStatus && (
+              <div style={{ padding: '8px 12px', background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 6, fontSize: 12, color: '#166534', marginBottom: 12 }}>
+                {passStatus}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 10, flexDirection: 'column', marginBottom: 16 }}>
               <button onClick={handleProtectToggle} style={{ padding: '10px 16px', background: isProtected ? '#DC2626' : '#107C41', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>
-                {isProtected ? 'Remove Protection' : 'Encrypt with Password'}
+                {isProtected ? 'Gỡ mật khẩu bảo vệ' : 'Mã hóa bằng mật khẩu'}
               </button>
-              <button onClick={() => { setIsFinal(!isFinal); }} style={{ padding: '8px 16px', background: '#F3F2F1', color: '#333', border: '1px solid #E1DFDD', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>
-                {isFinal ? '✓ Marked as Final (Read-Only)' : 'Mark as Final (Read-Only)'}
+              {isProtected && (
+                <button
+                  onClick={async () => {
+                    const ok = await FileEngine.saveAsFormat('oxdoc');
+                    if (ok) setPassStatus('Đã lưu tệp .oxdoc được mã hóa thành công.');
+                  }}
+                  style={{ padding: '9px 16px', background: '#2B579A', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
+                >
+                  💾 Lưu ngay dưới dạng .oxdoc (Encrypted)
+                </button>
+              )}
+              <button onClick={() => { setIsFinal(!isFinal); ReviewEngine.setReadOnly(!isFinal); }} style={{ padding: '8px 16px', background: '#F3F2F1', color: '#333', border: '1px solid #E1DFDD', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>
+                {isFinal ? '✓ Đã đánh dấu Hoàn tất (Chỉ đọc)' : 'Đánh dấu Hoàn tất (Chỉ đọc)'}
               </button>
             </div>
 
             <div style={{ textAlign: 'right' }}>
-              <button onClick={() => setShowProtectModal(false)} style={{ padding: '6px 16px', background: '#2B579A', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>Close</button>
+              <button onClick={() => setShowProtectModal(false)} style={{ padding: '6px 16px', background: '#F3F2F1', color: '#333', border: '1px solid #E1DFDD', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>Đóng</button>
             </div>
           </div>
         </div>
@@ -1213,14 +1274,15 @@ function SaveAsPanel({ onClose }: { onClose: () => void }) {
   ];
 
   const formats = [
-    { ext: 'DOCX', label: 'Word Document',     cmd: 'WORD.FILE.SAVE_AS.DOCX',     primary: true },
-    { ext: 'DOC',  label: 'Word 97-2003',      cmd: 'WORD.FILE.SAVE_AS.DOC' },
-    { ext: 'PDF',  label: 'PDF Document',      cmd: 'WORD.FILE.SAVE_AS.PDF' },
-    { ext: 'ODT',  label: 'OpenDocument Text', cmd: 'WORD.FILE.SAVE_AS.ODT' },
-    { ext: 'RTF',  label: 'Rich Text Format',  cmd: 'WORD.FILE.SAVE_AS.RTF' },
-    { ext: 'TXT',  label: 'Plain Text',        cmd: 'WORD.FILE.SAVE_AS.TEXT' },
-    { ext: 'HTML', label: 'Web Page',          cmd: 'WORD.FILE.SAVE_AS.HTML' },
-    { ext: 'MD',   label: 'Markdown',          cmd: 'WORD.FILE.SAVE_AS.MARKDOWN' },
+    { ext: 'DOCX',  label: 'Word Document',            cmd: 'WORD.FILE.SAVE_AS.DOCX',     primary: true },
+    { ext: 'OXDOC', label: 'OfficeX Encrypted',        cmd: 'WORD.FILE.SAVE_AS.OXDOC' },
+    { ext: 'DOC',   label: 'Word 97-2003',             cmd: 'WORD.FILE.SAVE_AS.DOC' },
+    { ext: 'PDF',   label: 'PDF Document',             cmd: 'WORD.FILE.SAVE_AS.PDF' },
+    { ext: 'ODT',   label: 'OpenDocument Text',        cmd: 'WORD.FILE.SAVE_AS.ODT' },
+    { ext: 'RTF',   label: 'Rich Text Format',         cmd: 'WORD.FILE.SAVE_AS.RTF' },
+    { ext: 'TXT',   label: 'Plain Text',               cmd: 'WORD.FILE.SAVE_AS.TEXT' },
+    { ext: 'HTML',  label: 'Web Page',                 cmd: 'WORD.FILE.SAVE_AS.HTML' },
+    { ext: 'MD',    label: 'Markdown',                 cmd: 'WORD.FILE.SAVE_AS.MARKDOWN' },
   ];
 
   return (
@@ -2226,6 +2288,7 @@ export function FileMenu({ onClose, initialSection = 'new' }: { onClose: () => v
     { id: 'info',    icon: 'ℹ️',  label: 'Info' },
     { id: 'new',     icon: '📄', label: 'New' },
     { id: 'open',    icon: '📂', label: 'Open' },
+    { id: 'cloud',   icon: '☁️', label: 'Cloud' },
     { id: 'recent',  icon: '🕐', label: 'Recent' },
     { id: 'save',    icon: '💾', label: 'Save' },
     { id: 'saveas',  icon: '📋', label: 'Save As' },
@@ -2245,7 +2308,7 @@ export function FileMenu({ onClose, initialSection = 'new' }: { onClose: () => v
   ];
 
   const sectionLabel: Record<ActiveSection, string> = {
-    info: 'Document Info', new: 'New', open: 'Open', recent: 'Recent Files',
+    info: 'Document Info', new: 'New', open: 'Open', cloud: 'OfficeX Cloud', recent: 'Recent Files',
     save: 'Save', saveas: 'Save As', autosave: 'Auto Save', history: 'Version History',
     export: 'Export', share: 'Share', print: 'Print', close: 'Close',
     account: 'Account', settings: 'Settings', feedback: 'Feedback', help: 'Help', exit: 'Exit',
@@ -2255,6 +2318,7 @@ export function FileMenu({ onClose, initialSection = 'new' }: { onClose: () => v
     info: 'View and edit document properties',
     new: 'Create a new document or choose a template',
     open: 'Open a document from a file or cloud storage',
+    cloud: 'Lưu, mở và chia sẻ tài liệu trên OfficeX Cloud',
     recent: 'Quickly access recently opened documents',
     saveas: 'Choose location and format to save',
     autosave: 'Configure automatic recovery and backup',
@@ -2367,6 +2431,7 @@ export function FileMenu({ onClose, initialSection = 'new' }: { onClose: () => v
           {activeSection === 'info'     && fileInfo && <InfoPanel     info={fileInfo} onUpdate={rerender} />}
           {activeSection === 'new'      && <NewPanel      onClose={onClose} />}
           {activeSection === 'open'     && <OpenPanel     onClose={onClose} />}
+          {activeSection === 'cloud'    && <CloudPanel    onClose={onClose} />}
           {activeSection === 'recent'   && <RecentPanel   onClose={onClose} />}
           {activeSection === 'save'     && <SavePanel     autoSave={autoSave} onToggleAutoSave={handleToggleAutoSave} onClose={onClose} />}
           {activeSection === 'saveas'   && <SaveAsPanel   onClose={onClose} />}

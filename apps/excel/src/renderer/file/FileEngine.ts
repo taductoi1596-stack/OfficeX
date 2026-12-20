@@ -32,6 +32,8 @@ export interface FileInfo {
   company: string;
   category: string;
   tags: string[];
+  cloudDocId?: string | null;
+  cloudUpdatedAt?: string | null;
 }
 
 export type FileEvent =
@@ -890,9 +892,48 @@ class FileEngineImpl {
 
   // ── Properties ──────────────────────────────────────────────────────
 
-  updateProperties(props: Partial<Pick<FileInfo, 'title' | 'author' | 'subject' | 'keyExcels' | 'company' | 'category' | 'tags' | 'path' | 'name'>>) {
+  updateProperties(props: Partial<Pick<FileInfo, 'title' | 'author' | 'subject' | 'keyExcels' | 'company' | 'category' | 'tags' | 'path' | 'name' | 'cloudDocId' | 'cloudUpdatedAt'>>) {
     if (this.currentFile) {
       Object.assign(this.currentFile, props);
+      this.emit('file:renamed', this.currentFile);
+    }
+  }
+
+  setCloudMeta(cloudDocId: string | null, cloudUpdatedAt: string | null = null, title?: string) {
+    if (!this.currentFile) {
+      this.newWorkbook('blank');
+    }
+    if (this.currentFile) {
+      this.currentFile.cloudDocId = cloudDocId;
+      this.currentFile.cloudUpdatedAt = cloudUpdatedAt;
+      if (title) {
+        this.currentFile.name = title;
+        this.currentFile.title = title;
+      }
+      if (cloudDocId) {
+        this.currentFile.isModified = false;
+        this.currentFile.modified = new Date();
+      }
+      this.emit('file:saved', this.currentFile);
+      this.emit('file:renamed', this.currentFile);
+    }
+  }
+
+  async loadCloudWorkbook(content: string, title: string, cloudDocId: string, cloudUpdatedAt: string | null): Promise<void> {
+    if (!this.currentFile) {
+      this.newWorkbook('blank');
+    }
+    if (this._onLoad) {
+      await this._onLoad(content);
+    }
+    if (this.currentFile) {
+      this.currentFile.name = title;
+      this.currentFile.title = title;
+      this.currentFile.cloudDocId = cloudDocId;
+      this.currentFile.cloudUpdatedAt = cloudUpdatedAt;
+      this.currentFile.isModified = false;
+      this.currentFile.modified = cloudUpdatedAt ? new Date(cloudUpdatedAt) : new Date();
+      this.emit('file:opened', this.currentFile);
       this.emit('file:renamed', this.currentFile);
     }
   }

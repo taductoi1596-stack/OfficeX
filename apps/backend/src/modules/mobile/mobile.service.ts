@@ -1310,4 +1310,43 @@ export class MobileService {
       notes: 'Talos Office Android v1.1.0 — Nâng cấp AI Assistant thực tế, chia sẻ tài liệu & cộng tác, cập nhật hồ sơ, đăng nhập Google native và tự động xác nhận VietQR.',
     };
   }
+
+  getLatestReleaseInfo(platformRaw: string) {
+    const platform = String(platformRaw || '').trim().toLowerCase();
+    const repoReleases = 'https://github.com/taductoi1596-stack/OfficeX/releases/latest';
+    if (platform === 'android') {
+      return { platform: 'android', ...this.getMobileVersionInfo() };
+    }
+    if (platform === 'win' || platform === 'windows') {
+      let version = '1.2.15';
+      let releasedAt = DEFAULT_RELEASED_AT;
+      let notes = 'Talos Office Windows Desktop';
+      try {
+        const m = this.getOtaManifest();
+        if (m?.version) version = String(m.version);
+        if (m?.releasedAt) releasedAt = String(m.releasedAt);
+        if (m?.notes) notes = String(m.notes);
+      } catch {
+        // fallback defaults
+      }
+      return {
+        platform: 'win',
+        version,
+        releasedAt,
+        downloadUrl: process.env.DESKTOP_WIN_DOWNLOAD_URL || repoReleases,
+        otaManifestUrl: '/api/v1/ota/manifest',
+        notes,
+      };
+    }
+    if (platform === 'mac' || platform === 'macos' || platform === 'linux') {
+      return {
+        platform: platform === 'macos' ? 'mac' : platform,
+        version: '1.2.15',
+        available: false,
+        downloadUrl: repoReleases,
+        notes: 'Cấu hình build đã sẵn sàng trong electron-builder.yml (cần build trên CI/máy gốc).',
+      };
+    }
+    throw new NotFoundException(`Unsupported platform: ${platform}`);
+  }
 }

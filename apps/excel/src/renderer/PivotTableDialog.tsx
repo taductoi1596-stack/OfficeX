@@ -9,6 +9,7 @@ export interface PivotTableConfig {
   locationType: 'new' | 'existing';
   location: string;
   rowColIndex: number;
+  colColIndex: number | null;
   valueColIndex: number;
   agg: PivotAgg;
 }
@@ -32,6 +33,7 @@ export function PivotTableDialog({
   const [locationType, setLocationType] = useState<'new' | 'existing'>('new');
   const [location, setLocation] = useState(defaultLocation);
   const [rowColIndex, setRowColIndex] = useState(0);
+  const [colColIndex, setColColIndex] = useState<number | null>(null);
   const [valueColIndex, setValueColIndex] = useState(headers.length > 1 ? 1 : 0);
   const [agg, setAgg] = useState<PivotAgg>('sum');
 
@@ -71,6 +73,19 @@ export function PivotTableDialog({
                   onChange={(e) => setRowColIndex(Number(e.target.value))}
                   className="flex-1 border border-slate-400 outline-none px-2 py-1 text-[12px] bg-white rounded-sm"
                 >
+                  {headers.map((h, i) => (
+                    <option key={i} value={i}>{h || `Cột ${i + 1}`}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="min-w-[85px] text-right text-[12px]">Cột ngang:</label>
+                <select
+                  value={colColIndex === null ? '' : String(colColIndex)}
+                  onChange={(e) => setColColIndex(e.target.value === '' ? null : Number(e.target.value))}
+                  className="flex-1 border border-slate-400 outline-none px-2 py-1 text-[12px] bg-white rounded-sm"
+                >
+                  <option value="">(Không tách cột)</option>
                   {headers.map((h, i) => (
                     <option key={i} value={i}>{h || `Cột ${i + 1}`}</option>
                   ))}
@@ -145,7 +160,7 @@ export function PivotTableDialog({
           <Button
             className="bg-[#0078d4] hover:bg-[#106ebe] text-white border border-[#0078d4] font-normal rounded-sm px-6 h-7 text-[13px]"
             onClick={() => {
-              onCreate?.({ range, locationType, location, rowColIndex, valueColIndex, agg });
+              onCreate?.({ range, locationType, location, rowColIndex, colColIndex, valueColIndex, agg });
               onClose();
             }}
           >

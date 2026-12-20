@@ -22,4 +22,18 @@ export class DocumentsApi {
   async delete(id: string) {
     return this.client.delete(`/documents/${id}`);
   }
+
+  async getCollaborators(id: string) {
+    return this.client.get(`/documents/${encodeURIComponent(id)}/collaborators`);
+  }
+
+  async share(id: string, payload: { email: string; role: 'VIEWER' | 'EDITOR' }) {
+    return this.client.post(`/documents/${encodeURIComponent(id)}/share`, payload);
+  }
+
+  async removeCollaborator(id: string, targetUserId: string) {
+    return this.client.delete(
+      `/documents/${encodeURIComponent(id)}/collaborators/${encodeURIComponent(targetUserId)}`
+    );
+  }
 }

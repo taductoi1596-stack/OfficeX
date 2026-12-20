@@ -35,6 +35,18 @@ export class ApiGatewayService {
     this.refreshToken = refreshToken;
   }
 
+  public getAccessToken(): string | null {
+    return this.accessToken;
+  }
+
+  public getRefreshToken(): string | null {
+    return this.refreshToken;
+  }
+
+  public hasSession(): boolean {
+    return Boolean(this.accessToken && this.refreshToken);
+  }
+
   public clearTokens() {
     this.accessToken = null;
     this.refreshToken = null;

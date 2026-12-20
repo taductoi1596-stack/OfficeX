@@ -85,6 +85,8 @@ import { ReviewCommandRegistry } from './review/reviewCommands';
 import { ReviewEngine, ReviewState } from './review/ReviewEngine';
 import { ReviewRibbon } from './review/ReviewRibbon';
 import { ReviewPanel } from './review/ReviewPanel';
+import { CompareDocsModal } from './review/CompareDocsModal';
+import { DrawStore } from './draw/DrawStore';
 import { ViewCommandRegistry } from './view/viewCommands';
 import { ViewEngine, ViewState } from './view/ViewEngine';
 import { ViewRibbon } from './view/ViewRibbon';
@@ -171,6 +173,7 @@ const ribbonTabs = [
   { id: 'file', label: 'File' },
   { id: 'home', label: 'Home' },
   { id: 'insert', label: 'Insert' },
+  { id: 'draw', label: 'Draw' },
   { id: 'layout', label: 'Layout' },
   { id: 'design', label: 'Design' },
   { id: 'references', label: 'References' },
@@ -207,6 +210,13 @@ function WordEditor() {
   const [showEquationPanel, setShowEquationPanel] = useState(false);
   const [showOnlineImageModal, setShowOnlineImageModal] = useState(false);
   const [showSourcesModal, setShowSourcesModal] = useState(false);
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [decryptPrompt, setDecryptPrompt] = useState<{
+    fileName: string;
+    errorMessage?: string;
+    resolve: (pwd: string | null) => void;
+  } | null>(null);
+  const [decryptInput, setDecryptInput] = useState('');
   const [sourcesList, setSourcesList] = useState<CitationSource[]>(() => ReferenceEngine.getSources());
   const [newSourceDraft, setNewSourceDraft] = useState({ author: '', title: '', year: String(new Date().getFullYear()), publisher: '' });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -740,6 +750,23 @@ function WordEditor() {
     const unsubTranslateReq = ReviewEngine.on('TranslateRequested', () => {
       AIPanelManager.openPanel('translate');
     });
+    const unsubCompareReq = ReviewEngine.on('CompareRequested', () => {
+      setShowCompareModal(true);
+    });
+    const unsubReviewToast = ReviewEngine.on('Toast', (e: any) => {
+      if (e?.message) showToast(String(e.message));
+    });
+    const unsubDocReverted = ReviewEngine.on('DocumentReverted', (e: any) => {
+      if (typeof e?.text === 'string') {
+        lastTrackedTextRef.current = e.text;
+      }
+    });
+    FileEngine.setDecryptPasswordPrompter(({ fileName, errorMessage }) => {
+      return new Promise<string | null>((resolve) => {
+        setDecryptInput('');
+        setDecryptPrompt({ fileName, errorMessage, resolve });
+      });
+    });
     const unsubAiView = ViewEngine.on('AIViewOpened', () => {
       AIPanelManager.openPanel('chat');
     });
@@ -917,7 +944,7 @@ function WordEditor() {
         ViewEngine.SyncZoomFromEditor(st.zoom);
       }
       setDocVersion(v => v + 1);
-      if (ReviewEngine.getState().trackChanges) {
+      if (ReviewEngine.getState().trackChanges && !ReviewEngine.isTrackingSuppressed()) {
         const nowText = FileEngine.getFullDocumentText();
         const prevText = lastTrackedTextRef.current;
         if (nowText !== prevText) {
@@ -932,8 +959,22 @@ function WordEditor() {
           }
           const deleted = prevText.slice(start, prevEnd);
           const inserted = nowText.slice(start, nowEnd);
-          if (deleted.trim()) ReviewEngine.recordChange('delete', deleted);
-          if (inserted.trim()) ReviewEngine.recordChange('insert', inserted);
+          if (deleted.trim()) {
+            ReviewEngine.recordChange('delete', deleted, 'Talos User', {
+              beforeText: deleted,
+              afterText: '',
+              rangeStart: start,
+              rangeEnd: start,
+            });
+          }
+          if (inserted.trim()) {
+            ReviewEngine.recordChange('insert', inserted, 'Talos User', {
+              beforeText: '',
+              afterText: inserted,
+              rangeStart: start,
+              rangeEnd: nowEnd,
+            });
+          }
           lastTrackedTextRef.current = nowText;
         }
       }
@@ -942,7 +983,8 @@ function WordEditor() {
     return () => {
       prefsDisposed = true;
       unsubView(); unsubZoom(); unsubDesign(); unsubReview();
-      unsubTranslateReq(); unsubAiView();
+      unsubTranslateReq(); unsubCompareReq(); unsubReviewToast(); unsubDocReverted(); unsubAiView();
+      FileEngine.setDecryptPasswordPrompter(null);
       unsubImgModal(); unsubImgErr();
       window.removeEventListener('officex:open-online-image-modal', onImgModalEvt);
       unsubToc(); unsubTocUpd(); unsubFootnote(); unsubEndnote();
@@ -954,8 +996,16 @@ function WordEditor() {
   }, [showToast]);
 
   useEffect(() => {
-    ReviewEngine.setDocumentKey(docPath || docName || 'default');
+    const key = docPath || docName || 'default';
+    ReviewEngine.setDocumentKey(key);
+    DrawStore.setDocKey(key);
   }, [docPath, docName]);
+
+  useEffect(() => {
+    if (activeTab !== 'draw' && DrawStore.getState().tool !== 'select') {
+      DrawStore.setTool('select');
+    }
+  }, [activeTab]);
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden font-sans">
@@ -1354,6 +1404,67 @@ function WordEditor() {
 
       {/* Online Image URL Modal */}
       <OnlineImageModal isOpen={showOnlineImageModal} onClose={() => setShowOnlineImageModal(false)} />
+
+      {/* Compare 2 Documents Modal */}
+      <CompareDocsModal isOpen={showCompareModal} onClose={() => setShowCompareModal(false)} />
+
+      {/* Decrypt Password Prompt Modal (.oxdoc) */}
+      {decryptPrompt && (
+        <div className="fixed inset-0 z-[10001] bg-black/50 flex items-center justify-center p-4 no-print">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl w-full max-w-md p-5">
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 mb-1">
+              🔒 Mở tệp được mã hóa
+            </h3>
+            <p className="text-xs text-slate-500 mb-3">
+              Tệp <b>{decryptPrompt.fileName}</b> được bảo vệ bằng mật khẩu (AES-GCM 256-bit). Nhập mật khẩu để giải mã:
+            </p>
+            {decryptPrompt.errorMessage && (
+              <div className="mb-3 px-3 py-2 rounded border border-red-200 bg-red-50 text-red-700 text-xs">
+                {decryptPrompt.errorMessage}
+              </div>
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const res = decryptPrompt.resolve;
+                const val = decryptInput;
+                setDecryptPrompt(null);
+                setDecryptInput('');
+                res(val);
+              }}
+            >
+              <input
+                autoFocus
+                type="password"
+                value={decryptInput}
+                onChange={(e) => setDecryptInput(e.target.value)}
+                placeholder="Nhập mật khẩu..."
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 mb-4"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = decryptPrompt.resolve;
+                    setDecryptPrompt(null);
+                    setDecryptInput('');
+                    res(null);
+                  }}
+                  className="px-3 py-1.5 text-xs rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 text-xs rounded bg-blue-600 text-white font-semibold hover:bg-blue-700"
+                >
+                  Giải mã & Mở
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Sources Manager Modal */}
       {showSourcesModal && (

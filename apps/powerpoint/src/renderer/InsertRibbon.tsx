@@ -13,6 +13,7 @@ import {
 } from '@officex/icons';
 import { ShapeType, SlideLayout } from '@officex/presentation-core';
 import { ALL_SHAPE_SECTIONS } from './ribbons/DrawingGroup';
+import { sanitizeMediaUrl } from './mediaSecurity';
 
 interface InsertRibbonProps {
   onNewSlide: (layout?: SlideLayout) => void;
@@ -127,8 +128,13 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
   const [showVideoMenu, setShowVideoMenu] = useState(false);
   const [showOnlineVideoModal, setShowOnlineVideoModal] = useState(false);
   const [onlineVideoInput, setOnlineVideoInput] = useState('');
+  const [onlineVideoError, setOnlineVideoError] = useState<string | null>(null);
   
   const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [showOnlineAudioModal, setShowOnlineAudioModal] = useState(false);
+  const [onlineAudioInput, setOnlineAudioInput] = useState('');
+  const [onlineAudioTitle, setOnlineAudioTitle] = useState('');
+  const [onlineAudioError, setOnlineAudioError] = useState<string | null>(null);
   const [showRecordAudioModal, setShowRecordAudioModal] = useState(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordDuration, setRecordDuration] = useState(0);
@@ -165,7 +171,13 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
       if (audioRef.current && !audioRef.current.contains(e.target as Node)) setShowAudioMenu(false);
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try { mediaRecorderRef.current.stop(); } catch {}
+      }
+    };
   }, []);
 
   const handleImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -183,11 +195,14 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
 
   const handleVideoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) {
       if (file.size <= 25 * 1024 * 1024) {
         const reader = new FileReader();
         reader.onload = () => {
-          onInsertVideo(typeof reader.result === 'string' ? reader.result : URL.createObjectURL(file));
+          const url = typeof reader.result === 'string' ? reader.result : URL.createObjectURL(file);
+          const safe = sanitizeMediaUrl(url, 'video');
+          if (safe) onInsertVideo(safe);
         };
         reader.readAsDataURL(file);
       } else {
@@ -199,11 +214,14 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
 
   const handleAudioFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) {
       if (file.size <= 25 * 1024 * 1024) {
         const reader = new FileReader();
         reader.onload = () => {
-          onInsertAudio(typeof reader.result === 'string' ? reader.result : URL.createObjectURL(file), file.name);
+          const url = typeof reader.result === 'string' ? reader.result : URL.createObjectURL(file);
+          const safe = sanitizeMediaUrl(url, 'audio');
+          if (safe) onInsertAudio(safe, file.name);
         };
         reader.readAsDataURL(file);
       } else {
@@ -954,6 +972,22 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
                   </div>
                 </button>
 
+                {/* Online Audio URL */}
+                <button
+                  className="w-full p-2 text-left rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/50 flex items-center gap-2.5 transition-colors group"
+                  onClick={() => {
+                    setShowAudioMenu(false);
+                    setOnlineAudioError(null);
+                    setShowOnlineAudioModal(true);
+                  }}
+                >
+                  <span className="text-lg leading-none">🌐</span>
+                  <div>
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200 group-hover:text-indigo-600">Âm thanh từ URL (http/https)...</div>
+                    <div className="text-[10px] text-muted-foreground">Nhập liên kết MP3, WAV, OGG trực tuyến</div>
+                  </div>
+                </button>
+
                 {/* Record Audio */}
                 <button
                   className="w-full p-2 text-left rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/50 flex items-center gap-2.5 transition-colors group"
@@ -1028,32 +1062,141 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
                 type="text"
                 placeholder="https://www.youtube.com/watch?v=... hoặc .mp4"
                 value={onlineVideoInput}
-                onChange={(e) => setOnlineVideoInput(e.target.value)}
+                onChange={(e) => {
+                  setOnlineVideoInput(e.target.value);
+                  if (onlineVideoError) setOnlineVideoError(null);
+                }}
                 className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-border rounded-lg text-xs outline-none focus:border-blue-500 font-mono"
               />
+              {onlineVideoError && (
+                <span className="text-[11px] text-red-600 font-semibold">{onlineVideoError}</span>
+              )}
               <span className="text-[11px] text-muted-foreground italic">
-                Ví dụ: https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4
+                Chỉ chấp nhận liên kết http:// hoặc https:// hợp lệ.
               </span>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
               <button
                 className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors"
-                onClick={() => setShowOnlineVideoModal(false)}
+                onClick={() => {
+                  setShowOnlineVideoModal(false);
+                  setOnlineVideoError(null);
+                }}
               >
                 Hủy bỏ
               </button>
               <button
                 className="px-4 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow transition-colors"
                 onClick={() => {
-                  if (onlineVideoInput.trim()) {
-                    onInsertVideo(onlineVideoInput.trim());
-                    setShowOnlineVideoModal(false);
-                    setOnlineVideoInput('');
+                  const trimmed = onlineVideoInput.trim();
+                  if (!/^https?:\/\//i.test(trimmed)) {
+                    setOnlineVideoError('URL không hợp lệ. Chỉ cho phép liên kết bắt đầu bằng http:// hoặc https://');
+                    return;
                   }
+                  const safe = sanitizeMediaUrl(trimmed, 'video');
+                  if (!safe) {
+                    setOnlineVideoError('URL video không an toàn hoặc sai định dạng.');
+                    return;
+                  }
+                  onInsertVideo(safe);
+                  setShowOnlineVideoModal(false);
+                  setOnlineVideoInput('');
+                  setOnlineVideoError(null);
                 }}
               >
                 Chèn Video
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Online Audio Modal Dialog ─────────────────────────────── */}
+      {showOnlineAudioModal && (
+        <div className="fixed inset-0 z-[9999] bg-black/50 backdrop-blur-xs flex items-center justify-center animate-in fade-in duration-150">
+          <div className="w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl rounded-2xl p-5 flex flex-col gap-4">
+            <div className="flex items-center justify-between border-b border-border pb-2">
+              <div className="flex items-center gap-2">
+                <div className="w-5 h-5 rounded bg-indigo-600 text-white flex items-center justify-center">
+                  <IconReadAloud size={13} />
+                </div>
+                <h3 className="text-sm font-bold text-foreground">Chèn Âm thanh từ URL</h3>
+              </div>
+              <button
+                className="text-muted-foreground hover:text-foreground text-sm font-bold"
+                onClick={() => {
+                  setShowOnlineAudioModal(false);
+                  setOnlineAudioError(null);
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Tiêu đề hiển thị (tùy chọn):
+              </label>
+              <input
+                type="text"
+                placeholder="Ví dụ: Nhạc nền mở đầu"
+                value={onlineAudioTitle}
+                onChange={(e) => setOnlineAudioTitle(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-border rounded-lg text-xs outline-none focus:border-indigo-500"
+              />
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mt-1">
+                Đường dẫn âm thanh (MP3, WAV, OGG):
+              </label>
+              <input
+                type="text"
+                placeholder="https://example.com/audio.mp3"
+                value={onlineAudioInput}
+                onChange={(e) => {
+                  setOnlineAudioInput(e.target.value);
+                  if (onlineAudioError) setOnlineAudioError(null);
+                }}
+                className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-border rounded-lg text-xs outline-none focus:border-indigo-500 font-mono"
+              />
+              {onlineAudioError && (
+                <span className="text-[11px] text-red-600 font-semibold">{onlineAudioError}</span>
+              )}
+              <span className="text-[11px] text-muted-foreground italic">
+                Chỉ chấp nhận liên kết http:// hoặc https:// hợp lệ.
+              </span>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+              <button
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors"
+                onClick={() => {
+                  setShowOnlineAudioModal(false);
+                  setOnlineAudioError(null);
+                }}
+              >
+                Hủy bỏ
+              </button>
+              <button
+                className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow transition-colors"
+                onClick={() => {
+                  const trimmed = onlineAudioInput.trim();
+                  if (!/^https?:\/\//i.test(trimmed)) {
+                    setOnlineAudioError('URL không hợp lệ. Chỉ cho phép liên kết bắt đầu bằng http:// hoặc https://');
+                    return;
+                  }
+                  const safe = sanitizeMediaUrl(trimmed, 'audio');
+                  if (!safe) {
+                    setOnlineAudioError('URL âm thanh không an toàn hoặc sai định dạng.');
+                    return;
+                  }
+                  onInsertAudio(safe, onlineAudioTitle.trim() || 'Âm thanh trực tuyến');
+                  setShowOnlineAudioModal(false);
+                  setOnlineAudioInput('');
+                  setOnlineAudioTitle('');
+                  setOnlineAudioError(null);
+                }}
+              >
+                Chèn Âm thanh
               </button>
             </div>
           </div>

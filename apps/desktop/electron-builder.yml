@@ -148,6 +148,27 @@ fileAssociations:
     icon: "../../resources/icons/powerpoint.ico"
     role: "Editor"
 
+# macOS & Linux packaging config (for CI / native builders)
+mac:
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+  category: public.app-category.productivity
+  icon: "../../resources/icons/suite.ico"
+
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  category: Office
+  maintainer: "Talos Office <support@downloadtainguyen.com>"
+
 # NSIS installer config (Windows Setup Wizard)
 nsis:
   oneClick: false

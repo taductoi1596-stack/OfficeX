@@ -6,7 +6,7 @@ import {
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { CollaborationService } from './collaboration.service';
+import { CollaborationService, CrdtUpdatePayload } from './collaboration.service';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../database/prisma.service';
 import { Permission } from '@prisma/client';
@@ -37,7 +37,7 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
         client.disconnect();
         return;
       }
-      
+
       const payload = this.jwtService.verify(token);
       const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
       const role = String(user?.role || '').toUpperCase();
@@ -49,17 +49,23 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
         return;
       }
 
-      this.collaborationService.registerUser(client.id, payload.sub);
-      
-      // Notify successful connection
+      this.collaborationService.registerUser(
+        client.id,
+        payload.sub,
+        user.displayName || user.email?.split('@')[0],
+      );
+
       client.emit('connected', { userId: payload.sub });
-    } catch (err) {
+    } catch {
       client.disconnect();
     }
   }
 
   handleDisconnect(client: Socket) {
-    this.collaborationService.unregisterUser(client.id);
+    const leftDocs = this.collaborationService.unregisterUser(client.id);
+    for (const docId of leftDocs) {
+      client.to(`doc-${docId}`).emit('user-left', { socketId: client.id });
+    }
   }
 
   @SubscribeMessage('join-document')
@@ -77,10 +83,16 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
     }
     client.join(`doc-${documentId}`);
     this.collaborationService.joinDocument(client.id, documentId);
-    
-    // Broadcast to others in the room
-    client.to(`doc-${documentId}`).emit('user-joined', { socketId: client.id });
-    return { event: 'join-success', data: { documentId } };
+
+    const snapshot = this.collaborationService.getCrdtSnapshot(documentId);
+    const meta = this.collaborationService.getUserMeta(client.id);
+    client.to(`doc-${documentId}`).emit('user-joined', {
+      socketId: client.id,
+      userId,
+      displayName: meta?.displayName,
+      color: meta?.color,
+    });
+    return { event: 'join-success', data: { documentId, snapshot } };
   }
 
   @SubscribeMessage('leave-document')
@@ -95,10 +107,63 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
     if (!payload?.documentId || !this.collaborationService.isInDocument(client.id, payload.documentId)) {
       return;
     }
+    const presence = this.collaborationService.updatePresence(
+      client.id,
+      payload.documentId,
+      payload.position,
+    );
     client.to(`doc-${payload.documentId}`).emit('cursor-update', {
       socketId: client.id,
       position: payload.position,
+      ...(presence ? { displayName: presence.displayName, color: presence.color } : {}),
     });
+  }
+
+  @SubscribeMessage('crdt-sync')
+  handleCrdtSync(client: Socket, documentId: string) {
+    if (!documentId || !this.collaborationService.isInDocument(client.id, documentId)) {
+      return { event: 'crdt-error', data: { message: 'Forbidden' } };
+    }
+    return { event: 'crdt-snapshot', data: this.collaborationService.getCrdtSnapshot(documentId) };
+  }
+
+  @SubscribeMessage('crdt-update')
+  async handleCrdtUpdate(
+    client: Socket,
+    payload: { documentId: string; updates: CrdtUpdatePayload[] },
+  ) {
+    const userId = this.collaborationService.getUserId(client.id);
+    if (!userId || !payload?.documentId || !this.collaborationService.isInDocument(client.id, payload.documentId)) {
+      return { event: 'update-error', data: { message: 'Forbidden' } };
+    }
+    const collab = await this.prisma.collaboration.findUnique({
+      where: { documentId_userId: { documentId: payload.documentId, userId } },
+    });
+    if (!collab || (collab.permission !== Permission.WRITE && collab.permission !== Permission.OWNER)) {
+      return { event: 'update-error', data: { message: 'Read-only access' } };
+    }
+    if (!Array.isArray(payload.updates) || payload.updates.length === 0) {
+      return { event: 'update-error', data: { message: 'Empty updates' } };
+    }
+
+    const { applied, state } = this.collaborationService.applyCrdtUpdates(
+      payload.documentId,
+      payload.updates.slice(0, 100),
+      userId,
+    );
+
+    if (applied.length > 0) {
+      client.to(`doc-${payload.documentId}`).emit('crdt-changed', {
+        docId: payload.documentId,
+        socketId: client.id,
+        lamport: state.lamport,
+        updates: applied,
+      });
+    }
+    return {
+      event: 'crdt-ack',
+      data: { docId: payload.documentId, lamport: state.lamport, appliedCount: applied.length },
+    };
   }
 
   @SubscribeMessage('document-update')
@@ -113,7 +178,18 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
     if (!collab || (collab.permission !== Permission.WRITE && collab.permission !== Permission.OWNER)) {
       return { event: 'update-error', data: { message: 'Read-only access' } };
     }
-    // In a real OT/CRDT implementation, we would validate and transform here
+
+    // Merge into CRDT map when payload is a plain object so late joiners converge too
+    if (payload.changes && typeof payload.changes === 'object' && !Array.isArray(payload.changes)) {
+      const updates: CrdtUpdatePayload[] = Object.entries(payload.changes).map(([field, value]) => ({
+        field,
+        value,
+        clock: 0,
+        actor: userId,
+      }));
+      this.collaborationService.applyCrdtUpdates(payload.documentId, updates.slice(0, 100), userId);
+    }
+
     client.to(`doc-${payload.documentId}`).emit('document-changed', {
       socketId: client.id,
       changes: payload.changes,

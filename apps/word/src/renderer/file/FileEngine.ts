@@ -20,6 +20,11 @@ import {
   renderDocumentToImageDataUrl,
 } from './DocumentExporters';
 import { escHtml } from '../utils/sanitize';
+import {
+  encryptDocumentString,
+  decryptDocumentEnvelope,
+  parseEncryptedEnvelope,
+} from '../utils/cryptoDoc';
 
 export interface FileInfo {
   documentId: string;
@@ -42,7 +47,14 @@ export interface FileInfo {
   company: string;
   category: string;
   tags: string[];
+  cloudDocId?: string | null;
+  cloudUpdatedAt?: string | null;
 }
+
+export type DecryptPasswordPrompter = (opts: {
+  fileName: string;
+  errorMessage?: string;
+}) => Promise<string | null>;
 
 export type FileEvent =
   | 'file:new' | 'file:opened' | 'file:closed' | 'file:saved'
@@ -54,6 +66,29 @@ class FileEngineImpl {
   private currentFile: FileInfo | null = null;
   private listeners: Map<FileEvent, Array<(data?: any) => void>> = new Map();
   private _docId = `doc_${Date.now()}`;
+  private _protectionPassword: string | null = null;
+  private _decryptPrompter: DecryptPasswordPrompter | null = null;
+
+  setDecryptPasswordPrompter(fn: DecryptPasswordPrompter | null) {
+    this._decryptPrompter = fn;
+  }
+
+  setProtectionPassword(password: string | null) {
+    const clean = password && password.length > 0 ? password : null;
+    this._protectionPassword = clean;
+    this.setProtected(Boolean(clean));
+  }
+
+  hasProtectionPassword(): boolean {
+    return Boolean(this._protectionPassword);
+  }
+
+  setCloudMeta(cloudDocId: string | null, cloudUpdatedAt?: string | null) {
+    if (!this.currentFile) return;
+    this.currentFile.cloudDocId = cloudDocId;
+    this.currentFile.cloudUpdatedAt = cloudUpdatedAt ?? null;
+    this.emit('file:renamed', this.currentFile);
+  }
 
   // ── Init ────────────────────────────────────────────────────────────
 
@@ -127,6 +162,7 @@ class FileEngineImpl {
       FileRecoveryEngine.markDocumentClosed(this.currentFile.documentId);
     }
     this._docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    this._protectionPassword = null;
     FileRecoveryEngine.markDocumentOpen(this._docId);
     this.currentFile = {
       documentId: this._docId,
@@ -149,6 +185,8 @@ class FileEngineImpl {
       company: '',
       category: '',
       tags: [],
+      cloudDocId: null,
+      cloudUpdatedAt: null,
     };
     EditorAPI.getLegacy()?.clearDocument?.();
     if (type === 'default') {
@@ -171,7 +209,7 @@ class FileEngineImpl {
 
   async openLocal(): Promise<boolean> {
     const path = await FileStorageEngine.showOpenDialog([
-      { name: 'Word Documents', extensions: ['docx', 'doc', 'odt', 'rtf'] },
+      { name: 'Word & OfficeX Documents', extensions: ['docx', 'doc', 'oxdoc', 'odt', 'rtf', 'txt'] },
       { name: 'All Files', extensions: ['*'] },
     ]);
     if (!path) return false;
@@ -215,7 +253,55 @@ class FileEngineImpl {
     
     // Render content into editor canvas
     const legacy = EditorAPI.getLegacy();
-    const fileData = result.data;
+    let fileData = result.data;
+    this._protectionPassword = null;
+
+    // Handle encrypted .oxdoc JSON envelope
+    if (typeof fileData === 'string') {
+      const envelope = parseEncryptedEnvelope(fileData);
+      if (envelope) {
+        let decrypted: string | null = null;
+        let usedPassword: string | null = null;
+        let lastErr: string | undefined;
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+          let pwd: string | null = null;
+          if (this._decryptPrompter) {
+            pwd = await this._decryptPrompter({
+              fileName: result.file.name,
+              errorMessage: lastErr,
+            });
+          } else {
+            const promptMsg = lastErr
+              ? `${lastErr}\nNhập mật khẩu để mở "${result.file.name}":`
+              : `Tệp "${result.file.name}" đã được mã hóa. Nhập mật khẩu:`;
+            pwd = window.prompt(promptMsg);
+          }
+          if (pwd === null) {
+            this.emit('file:error', 'Đã hủy mở tệp được mã hóa.');
+            return false;
+          }
+          try {
+            decrypted = await decryptDocumentEnvelope(envelope, pwd);
+            usedPassword = pwd;
+            break;
+          } catch (err: any) {
+            lastErr = err?.message || 'Mật khẩu không đúng. Vui lòng thử lại.';
+          }
+        }
+
+        if (decrypted === null) {
+          this.emit('file:error', lastErr || 'Không thể giải mã tệp.');
+          return false;
+        }
+        fileData = decrypted;
+        this._protectionPassword = usedPassword;
+        if (this.currentFile) {
+          this.currentFile.isProtected = true;
+          FilePermissionEngine.setProtected(this.currentFile.documentId, true);
+        }
+      }
+    }
 
     try {
       if (fileData && typeof fileData === 'object' && fileData.isBinary) {
@@ -467,6 +553,7 @@ class FileEngineImpl {
     const defaultName = this.currentFile?.name || 'Document_1.docx';
     const path = await FileStorageEngine.showSaveDialog(defaultName, [
       { name: 'Word Document', extensions: ['docx'] },
+      { name: 'OfficeX Document (Encrypted)', extensions: ['oxdoc'] },
       { name: 'PDF', extensions: ['pdf'] },
       { name: 'Web Page', extensions: ['html'] },
       { name: 'Markdown', extensions: ['md'] },
@@ -550,6 +637,7 @@ class FileEngineImpl {
       txt:      { name: 'Plain Text', ext: 'txt' },
       xml:      { name: 'XML Document', ext: 'xml' },
       json:     { name: 'JSON Document', ext: 'json' },
+      oxdoc:    { name: 'OfficeX Document (.oxdoc)', ext: 'oxdoc' },
     };
     
     const filter = filterMap[format];
@@ -989,6 +1077,14 @@ class FileEngineImpl {
     const title = this.currentFile?.title || this.currentFile?.name || 'Document';
     const fullText = this.getFullDocumentText();
 
+    if (lower.endsWith('.oxdoc')) {
+      const rawJson = this.getDocumentContent();
+      if (this._protectionPassword) {
+        const envelope = await encryptDocumentString(rawJson, this._protectionPassword);
+        return JSON.stringify(envelope, null, 2);
+      }
+      return rawJson;
+    }
     if (lower.endsWith('.rtf')) {
       return exportToRtf(model, fullText);
     }

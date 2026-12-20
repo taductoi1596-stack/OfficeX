@@ -25,6 +25,7 @@ import { HitTestEngine } from './hittest/HitTestEngine';
 import { HorizontalRuler } from './rulers/HorizontalRuler';
 import { VerticalRuler } from './rulers/VerticalRuler';
 import { PaginationEngine } from './pagination/PaginationEngine';
+import { DrawOverlay } from './draw/DrawOverlay';
 import { PageBox } from './pagination/PaginationTypes';
 import { LayoutEngine } from './layout/LayoutEngine';
 import { SectionEngine } from './section/SectionEngine';
@@ -2796,8 +2797,9 @@ export function CanvasEditor() {
           {/* Virtual spacer top */}
           <div className="no-print" style={{ width: PW, height: pages.slice(0, vis.start).reduce((acc, p) => acc + (p.section.pageSetup.height + PAGE_GAP) * zoom, 0), flexShrink: 0 }} />
 
-          <div id="pages-container" style={{ transform: `scale(${zoom})`, transformOrigin: 'top center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+          <div id="pages-container" style={{ position: 'relative', transform: `scale(${zoom})`, transformOrigin: 'top center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             {(isPrinting ? pages : pages.slice(vis.start, vis.end)).map(renderPageWrapper)}
+            <DrawOverlay />
           </div>
 
           {/* Virtual spacer bottom */}

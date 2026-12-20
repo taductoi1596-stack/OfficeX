@@ -151,6 +151,7 @@ const FileCommands: CommandDefinition[] = [
   cmd('WORD.FILE.SAVE_AS.TEXT',         'Save As TXT',             () => FileEngine.saveAsFormat('txt')),
   cmd('WORD.FILE.SAVE_AS.XML',          'Save As XML',             () => FileEngine.saveAsFormat('xml')),
   cmd('WORD.FILE.SAVE_AS.JSON',         'Save As JSON',            () => FileEngine.saveAsFormat('json')),
+  cmd('WORD.FILE.SAVE_AS.OXDOC',        'Save As OXDOC (Encrypted)', () => FileEngine.saveAsFormat('oxdoc')),
   cmd('WORD.FILE.SAVE_AS.TEMPLATE',     'Save As Template',        () => FileEngine.saveAsFormat('dotx')),
 
   // ── SAVE COPY ════════════════════════════════════════════════════════════

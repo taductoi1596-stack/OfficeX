@@ -219,7 +219,13 @@ export function ReviewPanel({ state, docVersion }: { state: ReviewState; docVers
                 {state.trackChanges ? 'ON' : 'OFF'}
               </button>
             </div>
-            {state.changes.length > 0 && (
+            <button
+              onClick={() => ReviewEngine.Compare('documents')}
+              className="w-full py-1.5 px-2 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-medium flex items-center justify-center gap-1.5"
+            >
+              ⇄ So sánh 2 tài liệu
+            </button>
+            {state.changes.some(c => c.status === 'pending') && (
               <div className="flex gap-1.5">
                 <button onClick={() => ReviewEngine.Changes('acceptall')} className="flex-1 py-1 bg-emerald-600 text-white rounded text-[10px]">Accept All</button>
                 <button onClick={() => ReviewEngine.Changes('rejectall')} className="flex-1 py-1 bg-red-600 text-white rounded text-[10px]">Reject All</button>
@@ -251,8 +257,18 @@ export function ReviewPanel({ state, docVersion }: { state: ReviewState; docVers
                   </div>
                   {ch.status === 'pending' && (
                     <div className="flex gap-2 mt-1.5 text-[10px]">
-                      <button onClick={() => ReviewEngine.setChangeStatus(ch.id, 'accepted')} className="text-emerald-700 hover:underline font-medium">Accept</button>
-                      <button onClick={() => ReviewEngine.setChangeStatus(ch.id, 'rejected')} className="text-red-600 hover:underline font-medium">Reject</button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); ReviewEngine.acceptChange(ch.id); }}
+                        className="text-emerald-700 hover:underline font-medium"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); ReviewEngine.rejectChange(ch.id); }}
+                        className="text-red-600 hover:underline font-medium"
+                      >
+                        Reject
+                      </button>
                     </div>
                   )}
                 </div>

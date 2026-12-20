@@ -45,6 +45,21 @@ export interface ChartData {
 }
 
 
+export interface PivotTableDefinition {
+  id: string;
+  sourceSheet: string;
+  sourceRange: string;
+  rowField: number;
+  colField?: number | null;
+  valueField: number;
+  agg: 'sum' | 'count' | 'avg';
+  targetRow: number;
+  targetCol: number;
+  lastRowCount?: number;
+  lastColCount?: number;
+  updatedAt?: string;
+}
+
 export class Cell {
   public value: any = null;
   public formula: string | null = null;
@@ -97,6 +112,7 @@ export class Worksheet {
   public name: string;
   public mergedCells: Range[] = [];
   public tables: TableData[] = [];
+  public pivotTables: PivotTableDefinition[] = [];
   public shapes: ShapeData[] = [];
   public charts: ChartData[] = [];
   public hiddenRows: Set<number> = new Set();
@@ -247,6 +263,7 @@ export class Worksheet {
     const newSheet = new Worksheet(newName);
     newSheet.mergedCells = this.mergedCells ? JSON.parse(JSON.stringify(this.mergedCells)) : [];
     newSheet.tables = this.tables ? JSON.parse(JSON.stringify(this.tables)) : [];
+    newSheet.pivotTables = this.pivotTables ? JSON.parse(JSON.stringify(this.pivotTables)) : [];
     newSheet.shapes = this.shapes ? JSON.parse(JSON.stringify(this.shapes)) : [];
     newSheet.charts = this.charts ? JSON.parse(JSON.stringify(this.charts)) : [];
     newSheet.hiddenRows = new Set(this.hiddenRows || []);
@@ -292,6 +309,7 @@ export class Workbook {
         name: sheet.name,
         mergedCells: sheet.mergedCells,
         tables: sheet.tables,
+        pivotTables: sheet.pivotTables,
         shapes: sheet.shapes,
         charts: sheet.charts,
         hiddenRows: Array.from(sheet.hiddenRows),
@@ -313,6 +331,7 @@ export class Workbook {
           sheet.id = sData.id;
           sheet.mergedCells = sData.mergedCells || [];
           sheet.tables = sData.tables || [];
+          sheet.pivotTables = sData.pivotTables || [];
           sheet.shapes = sData.shapes || [];
           sheet.charts = sData.charts || [];
           sheet.hiddenRows = new Set(sData.hiddenRows || []);

@@ -18,6 +18,9 @@ import {
   Snowflake,
   Eye,
   ZoomIn,
+  RefreshCw,
+  Rows,
+  Scissors,
 } from 'lucide-react';
 
 export interface FormulasRibbonProps {
@@ -87,6 +90,8 @@ export interface DataRibbonProps {
   onRemoveDuplicates: () => void;
   onTextToColumns: () => void;
   onOpenDataValidation: () => void;
+  pivotCount?: number;
+  onRefreshPivots?: () => void;
 }
 
 export function DataRibbon({
@@ -94,6 +99,8 @@ export function DataRibbon({
   onRemoveDuplicates,
   onTextToColumns,
   onOpenDataValidation,
+  pivotCount = 0,
+  onRefreshPivots,
 }: DataRibbonProps) {
   return (
     <div className="flex h-24 px-2 py-1 items-start gap-1 bg-[#F3F2F1] text-xs overflow-x-auto">
@@ -130,12 +137,29 @@ export function DataRibbon({
           <button
             onClick={onOpenDataValidation}
             className="flex flex-col items-center justify-center px-3 h-[58px] rounded hover:bg-slate-200 min-w-[100px]"
-            title="Thiết lập danh sách chọn thả xuống (Dropdown) cho ô"
+            title="Thiết lập quy tắc kiểm tra dữ liệu (List, Number, Text Length)"
           >
             <ListChecks size={20} className="text-emerald-700 mb-1" />
             <span className="text-[11px] font-medium">Data Validation</span>
           </button>
         </div>
+      </RGroup>
+
+      <RGroup label="PivotTable">
+        <button
+          onClick={onRefreshPivots}
+          disabled={!onRefreshPivots || pivotCount === 0}
+          className={`flex flex-col items-center justify-center px-3 h-[58px] rounded min-w-[100px] transition-colors ${
+            pivotCount > 0 ? 'hover:bg-blue-50 text-blue-800 cursor-pointer' : 'opacity-45 cursor-not-allowed text-slate-500'
+          }`}
+          title="Đọc lại vùng nguồn và tính toán lại toàn bộ PivotTable trên trang này"
+        >
+          <RefreshCw size={20} className={pivotCount > 0 ? 'text-blue-600 mb-1' : 'text-slate-400 mb-1'} />
+          <span className="text-[11px] font-medium">Làm mới Pivot</span>
+          {pivotCount > 0 && (
+            <span className="text-[9px] text-blue-700 font-bold">{pivotCount} bảng</span>
+          )}
+        </button>
       </RGroup>
     </div>
   );
@@ -208,10 +232,18 @@ export interface PageLayoutRibbonProps {
   orientation: 'portrait' | 'landscape';
   showGridlines: boolean;
   fitToPage: boolean;
+  printTitles: boolean;
+  printHeader: string;
+  printFooter: string;
+  showPageBreaks: boolean;
   printAreaLabel: string;
   onToggleOrientation: () => void;
   onToggleGridlines: () => void;
   onToggleFitToPage: () => void;
+  onTogglePrintTitles: () => void;
+  onChangePrintHeader: (val: string) => void;
+  onChangePrintFooter: (val: string) => void;
+  onTogglePageBreaks: () => void;
   onSetPrintArea: () => void;
   onClearPrintArea: () => void;
 }
@@ -220,10 +252,18 @@ export function PageLayoutRibbon({
   orientation,
   showGridlines,
   fitToPage,
+  printTitles,
+  printHeader,
+  printFooter,
+  showPageBreaks,
   printAreaLabel,
   onToggleOrientation,
   onToggleGridlines,
   onToggleFitToPage,
+  onTogglePrintTitles,
+  onChangePrintHeader,
+  onChangePrintFooter,
+  onTogglePageBreaks,
   onSetPrintArea,
   onClearPrintArea,
 }: PageLayoutRibbonProps) {
@@ -266,6 +306,28 @@ export function PageLayoutRibbon({
             )}
           </button>
 
+          <button
+            onClick={onTogglePrintTitles}
+            className={`flex flex-col items-center justify-center px-3 h-[58px] rounded min-w-[92px] border ${
+              printTitles ? 'bg-blue-50 border-blue-400 text-blue-800' : 'hover:bg-slate-200 border-transparent'
+            }`}
+            title="Lặp dòng tiêu đề 1 trên mỗi trang in (dùng thead)"
+          >
+            <Rows size={20} className="text-blue-600 mb-1" />
+            <span className="text-[11px] font-medium">Lặp dòng 1</span>
+          </button>
+
+          <button
+            onClick={onTogglePageBreaks}
+            className={`flex flex-col items-center justify-center px-3 h-[58px] rounded min-w-[96px] border ${
+              showPageBreaks ? 'bg-blue-50 border-blue-500 text-blue-900' : 'hover:bg-slate-200 border-transparent'
+            }`}
+            title="Hiển thị đường nét đứt xanh mô phỏng ranh giới trang in trên lưới"
+          >
+            <Scissors size={20} className="text-blue-600 mb-1" />
+            <span className="text-[11px] font-medium">Xem ngắt trang</span>
+          </button>
+
           {printAreaLabel && (
             <button
               onClick={onClearPrintArea}
@@ -274,6 +336,31 @@ export function PageLayoutRibbon({
               <span className="text-[10px]">Xóa vùng in</span>
             </button>
           )}
+        </div>
+      </RGroup>
+
+      <RGroup label="Đầu / Chân trang in">
+        <div className="flex flex-col justify-center gap-1 h-[60px] px-1">
+          <div className="flex items-center gap-1.5">
+            <label className="text-[10px] font-semibold text-slate-600 w-10">Header:</label>
+            <input
+              type="text"
+              value={printHeader}
+              onChange={(e) => onChangePrintHeader(e.target.value)}
+              placeholder="Tiêu đề đầu trang in..."
+              className="w-40 px-1.5 py-0.5 text-[11px] border border-slate-300 rounded bg-white outline-none focus:border-blue-500"
+            />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="text-[10px] font-semibold text-slate-600 w-10">Footer:</label>
+            <input
+              type="text"
+              value={printFooter}
+              onChange={(e) => onChangePrintFooter(e.target.value)}
+              placeholder="Chú thích chân trang in..."
+              className="w-40 px-1.5 py-0.5 text-[11px] border border-slate-300 rounded bg-white outline-none focus:border-blue-500"
+            />
+          </div>
         </div>
       </RGroup>
 

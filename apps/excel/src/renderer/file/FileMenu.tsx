@@ -62,6 +62,228 @@ function hoverLeave(e: React.MouseEvent) {
   el.style.boxShadow = 'none';
 }
 
+// ─── Cloud Documents Helpers (window.electronAPI?.api?.documents) ────────────
+function getCloudDocsApi() {
+  return (window as any).electronAPI?.api?.documents || null;
+}
+
+function unwrapCloudRes(res: any): any {
+  if (res && typeof res === 'object' && 'data' in res) return res.data;
+  return res;
+}
+
+function isCloudUnauthorized(err: any): boolean {
+  const status = err?.status ?? err?.statusCode ?? err?.response?.status ?? err?.code;
+  if (status === 401 || status === '401' || status === 'UNAUTHORIZED') return true;
+  const msg = String(err?.message ?? err?.error ?? err ?? '').toLowerCase();
+  return msg.includes('401') || msg.includes('unauthorized') || msg.includes('not authenticated') || msg.includes('jwt');
+}
+
+function extractCloudErrorMessage(err: any): string {
+  const raw = err?.response?.data?.message ?? err?.message ?? err?.error ?? err;
+  if (Array.isArray(raw)) return raw.join(', ');
+  return String(raw || 'Không thể kết nối máy chủ Cloud.');
+}
+
+function buildCloudWorkbookContent(): Record<string, any> {
+  const workbookJson = FileEngine.getWorkbookContent('cloud.json');
+  return {
+    format: 'officex-excel-v1',
+    workbookJson,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function extractCloudWorkbookJson(doc: any): string | null {
+  const content = doc?.content;
+  if (!content) return null;
+  if (typeof content === 'string') return content;
+  if (typeof content?.workbookJson === 'string') return content.workbookJson;
+  if (content?.sheets || content?.activeSheetId) return JSON.stringify(content);
+  return null;
+}
+
+function CloudSignInHint({ onGoAccount }: { onGoAccount?: () => void }) {
+  return (
+    <div style={{
+      padding: '12px 14px',
+      borderRadius: 10,
+      background: '#FFFBEB',
+      border: '1px solid #F59E0B',
+      color: '#92400E',
+      fontSize: 12,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+    }}>
+      <div>
+        <div style={{ fontWeight: 700, marginBottom: 2 }}>🔒 Cần đăng nhập OfficeX Cloud</div>
+        <div>Bạn chưa đăng nhập hoặc phiên Cloud đã hết hạn (401). Vui lòng đăng nhập trong mục <b>Account</b> (hoặc từ Launcher) để lưu, mở và chia sẻ tài liệu Cloud.</div>
+      </div>
+      {onGoAccount && (
+        <button
+          onClick={onGoAccount}
+          style={{
+            padding: '6px 12px',
+            borderRadius: 6,
+            border: '1px solid #D97706',
+            background: '#F59E0B',
+            color: '#fff',
+            fontWeight: 700,
+            fontSize: 11,
+            cursor: 'pointer',
+            flexShrink: 0,
+          }}
+        >
+          Mở Account
+        </button>
+      )}
+    </div>
+  );
+}
+
+function CloudSaveBox({ onSaved, onGoAccount }: { onSaved?: () => void; onGoAccount?: () => void }) {
+  const info = FileEngine.getCurrentFile();
+  const [title, setTitle] = useState(info?.name || 'Workbook 1');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'auth'; msg: string } | null>(null);
+  const [meta, setMeta] = useState<{ id: string | null; updatedAt: string | null }>({
+    id: info?.cloudDocId || null,
+    updatedAt: info?.cloudUpdatedAt || null,
+  });
+
+  const docsApi = getCloudDocsApi();
+
+  const saveToCloud = async (forceNew: boolean) => {
+    if (!docsApi) {
+      setStatus({ kind: 'err', msg: 'Cloud API chưa khả dụng trên phiên bản này (thiếu electronAPI.api.documents).' });
+      return;
+    }
+    const cleanTitle = title.trim() || 'Workbook 1';
+    setBusy(true);
+    setStatus(null);
+    try {
+      const content = buildCloudWorkbookContent();
+      const targetId = !forceNew ? meta.id : null;
+      const rawRes = targetId
+        ? await docsApi.update(targetId, { title: cleanTitle, content })
+        : await docsApi.create({ title: cleanTitle, type: 'EXCEL', content });
+      const doc = unwrapCloudRes(rawRes);
+      const nextId = doc?.id || targetId || null;
+      const nextUpdatedAt = doc?.updatedAt || new Date().toISOString();
+      FileEngine.setCloudMeta(nextId, nextUpdatedAt, cleanTitle);
+      setMeta({ id: nextId, updatedAt: nextUpdatedAt });
+      setStatus({
+        kind: 'ok',
+        msg: targetId
+          ? `Đã cập nhật trên Cloud (${new Date(nextUpdatedAt).toLocaleString('vi-VN')}).`
+          : `Đã lưu mới lên Cloud (ID: ${nextId}).`,
+      });
+      onSaved?.();
+    } catch (err: any) {
+      if (isCloudUnauthorized(err)) {
+        setStatus({ kind: 'auth', msg: 'Cần đăng nhập Cloud (401).' });
+      } else {
+        setStatus({ kind: 'err', msg: extractCloudErrorMessage(err) });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{
+      border: '1px solid #BFDBFE',
+      background: 'linear-gradient(135deg, #F0F7FF 0%, #FFFFFF 100%)',
+      borderRadius: 12,
+      padding: 16,
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 10,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: '#1E3A8A', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>☁️</span>
+          <span>OfficeX Cloud</span>
+        </div>
+        {meta.id && (
+          <span style={S.tag('#1E40AF', '#DBEAFE')}>Đã liên kết Cloud</span>
+        )}
+      </div>
+      {meta.id && (
+        <div style={{ fontSize: 11, color: '#475569' }}>
+          ID: <b>{meta.id}</b>
+          {meta.updatedAt ? ` • Cập nhật: ${new Date(meta.updatedAt).toLocaleString('vi-VN')}` : ''}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <input
+          value={title}
+          onChange={e => setTitle(e.target.value)}
+          placeholder="Tên bảng tính trên Cloud..."
+          style={{
+            flex: 1,
+            minWidth: 180,
+            padding: '7px 10px',
+            borderRadius: 6,
+            border: '1px solid #CBD5E1',
+            fontSize: 12,
+            outline: 'none',
+            background: '#fff',
+          }}
+        />
+        <button
+          onClick={() => saveToCloud(false)}
+          disabled={busy}
+          style={{
+            padding: '7px 14px',
+            borderRadius: 6,
+            border: 'none',
+            background: '#1D4ED8',
+            color: '#fff',
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: busy ? 'not-allowed' : 'pointer',
+            opacity: busy ? 0.65 : 1,
+          }}
+        >
+          {busy ? 'Đang lưu...' : meta.id ? 'Cập nhật Cloud' : 'Lưu lên Cloud'}
+        </button>
+        {meta.id && (
+          <button
+            onClick={() => saveToCloud(true)}
+            disabled={busy}
+            style={{
+              padding: '7px 12px',
+              borderRadius: 6,
+              border: '1px solid #CBD5E1',
+              background: '#fff',
+              color: '#334155',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: busy ? 'not-allowed' : 'pointer',
+            }}
+          >
+            Lưu bản mới
+          </button>
+        )}
+      </div>
+      {status?.kind === 'auth' && <CloudSignInHint onGoAccount={onGoAccount} />}
+      {status?.kind === 'ok' && (
+        <div style={{ fontSize: 11, color: '#166534', background: '#DCFCE7', padding: '6px 10px', borderRadius: 6, fontWeight: 600 }}>
+          ✓ {status.msg}
+        </div>
+      )}
+      {status?.kind === 'err' && (
+        <div style={{ fontSize: 11, color: '#991B1B', background: '#FEE2E2', padding: '6px 10px', borderRadius: 6 }}>
+          ⚠ {status.msg}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Sidebar Item ─────────────────────────────────────────────────────────────
 function SidebarItem({ icon, label, id, active, onClick, badge }: {
   icon: string; label: string; id: ActiveSection; active: boolean;
@@ -832,11 +1054,72 @@ function NewPanel({ onClose }: { onClose: () => void }) {
 }
 
 // ─── 3. OPEN PANEL ───────────────────────────────────────────────────────────
-function OpenPanel({ onClose }: { onClose: () => void }) {
-  const [activePlace, setActivePlace] = useState<'this_pc'>('this_pc');
+function OpenPanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount?: () => void }) {
+  const [activePlace, setActivePlace] = useState<'this_pc' | 'cloud'>('this_pc');
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  const [cloudDocs, setCloudDocs] = useState<any[]>([]);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudError, setCloudError] = useState<{ kind: 'auth' | 'err'; msg: string } | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
 
   const recoveryPoints = FileEngine.getRecoveryPoints();
+
+  const loadCloudDocs = useCallback(async () => {
+    const docsApi = getCloudDocsApi();
+    if (!docsApi) {
+      setCloudError({ kind: 'err', msg: 'Cloud API chưa khả dụng (thiếu electronAPI.api.documents).' });
+      return;
+    }
+    setCloudLoading(true);
+    setCloudError(null);
+    try {
+      const raw = await docsApi.list();
+      const list = unwrapCloudRes(raw);
+      const arr = Array.isArray(list) ? list : [];
+      const excelDocs = arr.filter((d: any) => !d?.type || String(d.type).toUpperCase() === 'EXCEL');
+      setCloudDocs(excelDocs);
+    } catch (err: any) {
+      if (isCloudUnauthorized(err)) {
+        setCloudError({ kind: 'auth', msg: 'Cần đăng nhập Cloud (401).' });
+      } else {
+        setCloudError({ kind: 'err', msg: extractCloudErrorMessage(err) });
+      }
+    } finally {
+      setCloudLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activePlace === 'cloud') {
+      loadCloudDocs();
+    }
+  }, [activePlace, loadCloudDocs]);
+
+  const handleOpenCloudDoc = async (docId: string) => {
+    const docsApi = getCloudDocsApi();
+    if (!docsApi) return;
+    setOpeningId(docId);
+    setCloudError(null);
+    try {
+      const raw = await docsApi.get(docId);
+      const doc = unwrapCloudRes(raw);
+      const wbJson = extractCloudWorkbookJson(doc);
+      if (!wbJson) {
+        setCloudError({ kind: 'err', msg: 'Tài liệu Cloud này không chứa dữ liệu bảng tính hợp lệ.' });
+        return;
+      }
+      await FileEngine.loadCloudWorkbook(wbJson, doc?.title || 'Cloud Workbook', doc?.id || docId, doc?.updatedAt || null);
+      onClose();
+    } catch (err: any) {
+      if (isCloudUnauthorized(err)) {
+        setCloudError({ kind: 'auth', msg: 'Cần đăng nhập Cloud (401).' });
+      } else {
+        setCloudError({ kind: 'err', msg: extractCloudErrorMessage(err) });
+      }
+    } finally {
+      setOpeningId(null);
+    }
+  };
 
   const handleOpenBrowse = async () => {
     const ok = await FileEngine.openLocal();
@@ -872,6 +1155,7 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
 
   const places = [
     { id: 'this_pc', icon: '🖥️', label: 'This PC', sub: 'Local Computer & Desktop' },
+    { id: 'cloud', icon: '☁️', label: 'OfficeX Cloud', sub: 'Bảng tính lưu trên Cloud' },
   ];
 
   return (
@@ -921,19 +1205,86 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
 
       {/* ── RIGHT COLUMN: SELECTED PLACE CONTENT ───────────────────────────── */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: '#1F2937' }}>🖥️ Local Computer Storage (This PC)</div>
-          <button
-            onClick={handleOpenBrowse}
-            style={{ display: 'flex', gap: 14, alignItems: 'center', padding: '16px', border: '2px dashed #0078D4', borderRadius: 10, background: '#EFF6FC', cursor: 'pointer', textAlign: 'left' }}
-          >
-            <span style={{ fontSize: 32 }}>📁</span>
-            <div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#0078D4' }}>Browse Local Files (This PC / Desktop)</div>
-              <div style={{ fontSize: 11, color: '#6B7280' }}>Open file picker to select Excel Workbooks (.xlsx, .doc, .pdf) from disk</div>
+        {activePlace === 'this_pc' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#1F2937' }}>🖥️ Local Computer Storage (This PC)</div>
+            <button
+              onClick={handleOpenBrowse}
+              style={{ display: 'flex', gap: 14, alignItems: 'center', padding: '16px', border: '2px dashed #0078D4', borderRadius: 10, background: '#EFF6FC', cursor: 'pointer', textAlign: 'left' }}
+            >
+              <span style={{ fontSize: 32 }}>📁</span>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#0078D4' }}>Browse Local Files (This PC / Desktop)</div>
+                <div style={{ fontSize: 11, color: '#6B7280' }}>Open file picker to select Excel Workbooks (.xlsx, .xls, .csv, .json) from disk</div>
+              </div>
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#1E3A8A' }}>☁️ Bảng tính trên OfficeX Cloud</div>
+              <button
+                onClick={loadCloudDocs}
+                disabled={cloudLoading}
+                style={{ padding: '5px 12px', borderRadius: 6, border: '1px solid #CBD5E1', background: '#fff', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+              >
+                {cloudLoading ? 'Đang tải...' : '↻ Làm mới'}
+              </button>
             </div>
-          </button>
-        </div>
+            {cloudError?.kind === 'auth' && <CloudSignInHint onGoAccount={onGoAccount} />}
+            {cloudError?.kind === 'err' && (
+              <div style={{ padding: '10px 12px', borderRadius: 8, background: '#FEE2E2', color: '#991B1B', fontSize: 12 }}>
+                ⚠ {cloudError.msg}
+              </div>
+            )}
+            {!cloudLoading && !cloudError && cloudDocs.length === 0 && (
+              <div style={{ padding: 20, border: '1px dashed #CBD5E1', borderRadius: 10, textAlign: 'center', color: '#64748B', fontSize: 12 }}>
+                Chưa có bảng tính nào trên Cloud. Vào mục <b>Save</b> hoặc <b>Save As</b> để lưu lên Cloud.
+              </div>
+            )}
+            {cloudDocs.map((d: any) => (
+              <div
+                key={d.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '12px 14px',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: 10,
+                  background: '#F8FAFC',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    📊 {d.title || 'Untitled Workbook'}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                    Cập nhật: {d.updatedAt ? new Date(d.updatedAt).toLocaleString('vi-VN') : '—'} • ID: {d.id}
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleOpenCloudDoc(d.id)}
+                  disabled={openingId === d.id}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: '#1D4ED8',
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: openingId === d.id ? 'not-allowed' : 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  {openingId === d.id ? 'Đang mở...' : 'Mở'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* ── RECOVER FILES MODAL ──────────────────────────────────────────── */}
@@ -1080,14 +1431,15 @@ function RecentPanel({ onClose }: { onClose: () => void }) {
 }
 
 // ─── 5. SAVE PANEL ───────────────────────────────────────────────────────────
-function SavePanel({ autoSave, onToggleAutoSave, onClose }: { autoSave: boolean; onToggleAutoSave: () => void; onClose: () => void }) {
+function SavePanel({ autoSave, onToggleAutoSave, onClose, onGoAccount }: { autoSave: boolean; onToggleAutoSave: () => void; onClose: () => void; onGoAccount?: () => void }) {
   const handleSave = async (cmd: string) => {
     await CommandDispatcher.dispatch(cmd);
     onClose();
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 600 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 640 }}>
+      <CloudSaveBox onGoAccount={onGoAccount} />
       <ActionBtn icon="💾" label="Save" desc="Save current Workbook" shortcut="Ctrl+S" cmd={() => handleSave('EXCEL.FILE.SAVE')} />
       <ActionBtn icon="📋" label="Save a Copy" desc="Save a duplicate without changing current file" cmd={() => handleSave('EXCEL.FILE.SAVE_COPY')} />
       <ActionBtn icon="⏩" label="Save Incremental" desc="Save only changes since last save" cmd={() => handleSave('EXCEL.FILE.SAVE.QUICK')} />
@@ -1100,7 +1452,7 @@ function SavePanel({ autoSave, onToggleAutoSave, onClose }: { autoSave: boolean;
 }
 
 // ─── 6. SAVE AS PANEL ────────────────────────────────────────────────────────
-function SaveAsPanel({ onClose }: { onClose: () => void }) {
+function SaveAsPanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount?: () => void }) {
   const [cloudSaveModal, setCloudSaveModal] = useState<{ provider: string; icon: string } | null>(null);
   const [saveFileName, setSaveFileName] = useState('Workbook_1.xlsx');
   const [saveEmail, setSaveEmail] = useState('');
@@ -1172,6 +1524,9 @@ function SaveAsPanel({ onClose }: { onClose: () => void }) {
               </div>
             </button>
           ))}
+          <div style={{ marginTop: 10 }}>
+            <CloudSaveBox onGoAccount={onGoAccount} />
+          </div>
         </div>
       </div>
       <div style={{ width: 260, flexShrink: 0 }}>
@@ -1404,7 +1759,113 @@ function ExportPanel({ onClose }: { onClose: () => void }) {
 }
 
 // ─── 10. SHARE PANEL ─────────────────────────────────────────────────────────
-function SharePanel({ onClose }: { onClose: () => void }) {
+function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount?: () => void }) {
+  const info = FileEngine.getCurrentFile();
+  const [cloudDocId, setCloudDocId] = useState<string | null>(info?.cloudDocId || null);
+  const [cloudUpdatedAt, setCloudUpdatedAt] = useState<string | null>(info?.cloudUpdatedAt || null);
+  const [shareEmail, setShareEmail] = useState('');
+  const [shareRole, setShareRole] = useState<'VIEWER' | 'EDITOR'>('VIEWER');
+  const [collaborators, setCollaborators] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'auth'; msg: string } | null>(null);
+
+  const loadCollaborators = useCallback(async (docId: string) => {
+    const docsApi = getCloudDocsApi();
+    if (!docsApi) return;
+    setLoading(true);
+    try {
+      const raw = await docsApi.collaborators(docId);
+      const list = unwrapCloudRes(raw);
+      setCollaborators(Array.isArray(list) ? list : []);
+    } catch (err: any) {
+      if (isCloudUnauthorized(err)) {
+        setStatus({ kind: 'auth', msg: 'Cần đăng nhập Cloud (401).' });
+      } else {
+        setStatus({ kind: 'err', msg: extractCloudErrorMessage(err) });
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (cloudDocId) loadCollaborators(cloudDocId);
+  }, [cloudDocId, loadCollaborators]);
+
+  const handleUploadAndLink = async () => {
+    const docsApi = getCloudDocsApi();
+    if (!docsApi) {
+      setStatus({ kind: 'err', msg: 'Cloud API chưa khả dụng (thiếu electronAPI.api.documents).' });
+      return;
+    }
+    setLoading(true);
+    setStatus(null);
+    try {
+      const title = info?.name || 'Workbook 1';
+      const raw = await docsApi.create({ title, type: 'EXCEL', content: buildCloudWorkbookContent() });
+      const doc = unwrapCloudRes(raw);
+      const nextId = doc?.id || null;
+      const nextUpdatedAt = doc?.updatedAt || new Date().toISOString();
+      FileEngine.setCloudMeta(nextId, nextUpdatedAt, title);
+      setCloudDocId(nextId);
+      setCloudUpdatedAt(nextUpdatedAt);
+      setStatus({ kind: 'ok', msg: 'Đã lưu lên Cloud! Giờ bạn có thể chia sẻ qua email.' });
+    } catch (err: any) {
+      if (isCloudUnauthorized(err)) {
+        setStatus({ kind: 'auth', msg: 'Cần đăng nhập Cloud (401).' });
+      } else {
+        setStatus({ kind: 'err', msg: extractCloudErrorMessage(err) });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleShare = async () => {
+    if (!cloudDocId) return;
+    const email = shareEmail.trim();
+    if (!email) return;
+    const docsApi = getCloudDocsApi();
+    if (!docsApi) return;
+    setLoading(true);
+    setStatus(null);
+    try {
+      await docsApi.share(cloudDocId, email, shareRole);
+      setShareEmail('');
+      setStatus({ kind: 'ok', msg: `Đã chia sẻ cho ${email} với quyền ${shareRole}.` });
+      await loadCollaborators(cloudDocId);
+    } catch (err: any) {
+      if (isCloudUnauthorized(err)) {
+        setStatus({ kind: 'auth', msg: 'Cần đăng nhập Cloud (401).' });
+      } else {
+        setStatus({ kind: 'err', msg: extractCloudErrorMessage(err) });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRemoveCollaborator = async (targetUserId: string) => {
+    if (!cloudDocId) return;
+    const docsApi = getCloudDocsApi();
+    if (!docsApi) return;
+    setLoading(true);
+    setStatus(null);
+    try {
+      await docsApi.removeCollaborator(cloudDocId, targetUserId);
+      setStatus({ kind: 'ok', msg: 'Đã thu hồi quyền truy cập.' });
+      await loadCollaborators(cloudDocId);
+    } catch (err: any) {
+      if (isCloudUnauthorized(err)) {
+        setStatus({ kind: 'auth', msg: 'Cần đăng nhập Cloud (401).' });
+      } else {
+        setStatus({ kind: 'err', msg: extractCloudErrorMessage(err) });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const channels = [
     { icon: '📧', label: 'Email',           desc: 'Send via email client',          cmd: 'EXCEL.FILE.SHARE.EMAIL' },
     { icon: '🔗', label: 'Share Link',      desc: 'Generate a shareable link',      cmd: 'EXCEL.FILE.SHARE.LINK' },
@@ -1415,22 +1876,152 @@ function SharePanel({ onClose }: { onClose: () => void }) {
   ];
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignContent: 'start' }}>
-      {channels.map(b => (
-        <button
-          key={b.label}
-          onClick={async () => { await CommandDispatcher.dispatch(b.cmd); onClose(); }}
-          style={S.gridBtn()}
-          onMouseEnter={e => hoverEnter(e)}
-          onMouseLeave={hoverLeave}
-        >
-          <span style={{ fontSize: 24, flexShrink: 0 }}>{b.icon}</span>
-          <div>
-            <div style={S.label(13)}>{b.label}</div>
-            <div style={S.desc()}>{b.desc}</div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 720 }}>
+      <div style={{
+        border: '1px solid #BFDBFE',
+        background: 'linear-gradient(135deg, #F0F7FF 0%, #FFFFFF 100%)',
+        borderRadius: 12,
+        padding: 18,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: '#1E3A8A' }}>☁️ Chia sẻ qua OfficeX Cloud</div>
+          {cloudDocId && (
+            <button
+              onClick={() => loadCollaborators(cloudDocId)}
+              disabled={loading}
+              style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #CBD5E1', background: '#fff', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+            >
+              ↻ Làm mới
+            </button>
+          )}
+        </div>
+
+        {!cloudDocId ? (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ fontSize: 12, color: '#475569' }}>
+              Bảng tính này chưa được lưu lên OfficeX Cloud. Lưu lên Cloud để mời cộng tác viên qua email.
+            </div>
+            <button
+              onClick={handleUploadAndLink}
+              disabled={loading}
+              style={{ padding: '7px 14px', borderRadius: 6, border: 'none', background: '#1D4ED8', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+            >
+              {loading ? 'Đang lưu...' : '☁️ Lưu lên Cloud & Chia sẻ'}
+            </button>
           </div>
-        </button>
-      ))}
+        ) : (
+          <>
+            <div style={{ fontSize: 11, color: '#475569' }}>
+              Cloud ID: <b>{cloudDocId}</b>
+              {cloudUpdatedAt ? ` • Cập nhật: ${new Date(cloudUpdatedAt).toLocaleString('vi-VN')}` : ''}
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                type="email"
+                value={shareEmail}
+                onChange={e => setShareEmail(e.target.value)}
+                placeholder="email@congty.com"
+                style={{ flex: 1, minWidth: 200, padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, outline: 'none' }}
+              />
+              <select
+                value={shareRole}
+                onChange={e => setShareRole(e.target.value as 'VIEWER' | 'EDITOR')}
+                style={{ padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, background: '#fff', outline: 'none' }}
+              >
+                <option value="VIEWER">VIEWER (Chỉ xem)</option>
+                <option value="EDITOR">EDITOR (Chỉnh sửa)</option>
+              </select>
+              <button
+                onClick={handleShare}
+                disabled={loading || !shareEmail.trim()}
+                style={{ padding: '7px 16px', borderRadius: 6, border: 'none', background: '#1D4ED8', color: '#fff', fontSize: 12, fontWeight: 600, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading || !shareEmail.trim() ? 0.65 : 1 }}
+              >
+                Chia sẻ
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                Cộng tác viên ({collaborators.length})
+              </div>
+              {collaborators.map((c: any) => {
+                const role = c.role || (c.permission === 'OWNER' ? 'OWNER' : c.permission === 'WRITE' ? 'EDITOR' : 'VIEWER');
+                const isOwner = role === 'OWNER';
+                const uid = c.userId || c.user?.id;
+                return (
+                  <div
+                    key={c.id || uid}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid #E2E8F0',
+                      background: '#fff',
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, color: '#0F172A' }}>{c.user?.displayName || c.user?.email || uid}</div>
+                      <div style={{ fontSize: 11, color: '#64748B' }}>{c.user?.email || ''}</div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <span style={S.tag(isOwner ? '#065F46' : '#1E40AF', isOwner ? '#D1FAE5' : '#DBEAFE')}>{role}</span>
+                      {!isOwner && uid && (
+                        <button
+                          onClick={() => handleRemoveCollaborator(uid)}
+                          disabled={loading}
+                          style={{ padding: '3px 8px', borderRadius: 5, border: '1px solid #FCA5A5', background: '#FEF2F2', color: '#B91C1C', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          Xóa
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {collaborators.length === 0 && !loading && (
+                <div style={{ fontSize: 11, color: '#64748B' }}>Chưa có danh sách cộng tác viên.</div>
+              )}
+            </div>
+          </>
+        )}
+
+        {status?.kind === 'auth' && <CloudSignInHint onGoAccount={onGoAccount} />}
+        {status?.kind === 'ok' && (
+          <div style={{ fontSize: 11, color: '#166534', background: '#DCFCE7', padding: '6px 10px', borderRadius: 6, fontWeight: 600 }}>
+            ✓ {status.msg}
+          </div>
+        )}
+        {status?.kind === 'err' && (
+          <div style={{ fontSize: 11, color: '#991B1B', background: '#FEE2E2', padding: '6px 10px', borderRadius: 6 }}>
+            ⚠ {status.msg}
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignContent: 'start' }}>
+        {channels.map(b => (
+          <button
+            key={b.label}
+            onClick={async () => { await CommandDispatcher.dispatch(b.cmd); onClose(); }}
+            style={S.gridBtn()}
+            onMouseEnter={e => hoverEnter(e)}
+            onMouseLeave={hoverLeave}
+          >
+            <span style={{ fontSize: 24, flexShrink: 0 }}>{b.icon}</span>
+            <div>
+              <div style={S.label(13)}>{b.label}</div>
+              <div style={S.desc()}>{b.desc}</div>
+            </div>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -2280,14 +2871,14 @@ export function FileMenu({ onClose, initialSection = 'new' }: { onClose: () => v
 
           {activeSection === 'info'     && fileInfo && <InfoPanel     info={fileInfo} onUpdate={rerender} />}
           {activeSection === 'new'      && <NewPanel      onClose={onClose} />}
-          {activeSection === 'open'     && <OpenPanel     onClose={onClose} />}
+          {activeSection === 'open'     && <OpenPanel     onClose={onClose} onGoAccount={() => setActiveSection('account')} />}
           {activeSection === 'recent'   && <RecentPanel   onClose={onClose} />}
-          {activeSection === 'save'     && <SavePanel     autoSave={autoSave} onToggleAutoSave={handleToggleAutoSave} onClose={onClose} />}
-          {activeSection === 'saveas'   && <SaveAsPanel   onClose={onClose} />}
+          {activeSection === 'save'     && <SavePanel     autoSave={autoSave} onToggleAutoSave={handleToggleAutoSave} onClose={onClose} onGoAccount={() => setActiveSection('account')} />}
+          {activeSection === 'saveas'   && <SaveAsPanel   onClose={onClose} onGoAccount={() => setActiveSection('account')} />}
           {activeSection === 'autosave' && <AutoSavePanel autoSave={autoSave} onToggleAutoSave={handleToggleAutoSave} />}
           {activeSection === 'history'  && <HistoryPanel />}
           {activeSection === 'export'   && <ExportPanel   onClose={onClose} />}
-          {activeSection === 'share'    && <SharePanel    onClose={onClose} />}
+          {activeSection === 'share'    && <SharePanel    onClose={onClose} onGoAccount={() => setActiveSection('account')} />}
           {activeSection === 'print'    && <PrintPanel    onClose={onClose} />}
           {activeSection === 'close'    && <ClosePanel    onClose={onClose} />}
           {activeSection === 'account'  && <AccountPanel />}

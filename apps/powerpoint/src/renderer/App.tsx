@@ -45,6 +45,20 @@ import {
   AIDeckTemplate, 
   buildSlidesFromTemplate 
 } from './AIPanelRibbon';
+import {
+  SlideCommentsPanel,
+  SlideComment,
+  SlideCommentsMap,
+  loadCommentsFromStorage,
+  saveCommentsToStorage,
+  countUnresolvedComments,
+} from './SlideCommentsPanel';
+import {
+  sanitizeMediaUrl,
+  getSafeYouTubeEmbedUrl,
+  escHtml as escSafeHtml,
+  safeCssValue,
+} from './mediaSecurity';
 import '@officex/theme/dist/index.css';
 
 const ipc = (window as any).ipc;
@@ -206,10 +220,132 @@ const ShapeRichText: React.FC<{ shape: Shape; fontScale?: number }> = ({ shape, 
   );
 };
 
+function buildAudienceSlideHtml(slide: Slide, slideW: number, slideH: number): string {
+  const safeW = Number(slideW) || 960;
+  const safeH = Number(slideH) || 540;
+  const shapesHtml = [...(slide.shapes || [])]
+    .sort((a, b) => (a.format?.zIndex || 0) - (b.format?.zIndex || 0))
+    .map(s => {
+      const f = s.format || {};
+      const x = Number(s.x) || 0;
+      const y = Number(s.y) || 0;
+      const w = Math.max(1, Number(s.width) || 0);
+      const h = Math.max(1, Number(s.height) || 0);
+      const opacity = f.opacity !== undefined ? Math.max(0, Math.min(1, Number(f.opacity))) : 1;
+      const rotVal = Number(f.rotation) || 0;
+      const transforms: string[] = [];
+      if (rotVal) transforms.push(`rotate(${rotVal}deg)`);
+      if (f.flipH || f.flipV) transforms.push(`scale(${f.flipH ? -1 : 1},${f.flipV ? -1 : 1})`);
+      const transformCss = transforms.length ? `transform:${transforms.join(' ')};transform-origin:center center;` : '';
+      const basePos = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;opacity:${opacity};box-sizing:border-box;${transformCss}`;
+
+      if (s.type === 'image' && s.imageUrl) {
+        const src = sanitizeMediaUrl(s.imageUrl, 'image');
+        if (!src) return '';
+        return `<img src="${escSafeHtml(src)}" alt="" style="${basePos}object-fit:contain;" />`;
+      }
+
+      if (s.type === 'video' && s.videoUrl) {
+        const yt = getSafeYouTubeEmbedUrl(s.videoUrl);
+        if (yt) {
+          return `<iframe src="${escSafeHtml(yt)}" title="Video" style="${basePos}border:0;border-radius:10px;background:#000;" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+        }
+        const safeVideo = sanitizeMediaUrl(s.videoUrl, 'video');
+        if (!safeVideo) return '';
+        return `<video src="${escSafeHtml(safeVideo)}" controls playsinline style="${basePos}background:#000;border-radius:10px;object-fit:contain;"></video>`;
+      }
+
+      if (s.type === 'audio' && s.audioUrl) {
+        const safeAudio = sanitizeMediaUrl(s.audioUrl, 'audio');
+        if (!safeAudio) return '';
+        return `<div style="${basePos}background:#fff;border:2px solid #6366f1;border-radius:14px;padding:10px 14px;display:flex;align-items:center;gap:10px;color:#0f172a;font-family:Segoe UI,sans-serif;">
+          <span style="font-size:20px;">🔊</span>
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escSafeHtml(s.content || 'Âm thanh')}</div>
+            <audio src="${escSafeHtml(safeAudio)}" controls style="width:100%;height:28px;"></audio>
+          </div>
+        </div>`;
+      }
+
+      if (s.type === 'table' && Array.isArray(s.tableData)) {
+        const rowsHtml = s.tableData
+          .map((row, ri) => {
+            const cells = Array.isArray(row) ? row : [];
+            return `<tr>${cells
+              .map(c => {
+                const text = typeof c === 'object' ? (c as any)?.text ?? '' : c ?? '';
+                const bg = ri === 0 ? '#f1f5f9' : '#ffffff';
+                return `<td style="border:1px solid ${safeCssValue(f.borderColor, '#cbd5e1')};padding:6px;text-align:center;background:${bg};font-weight:${ri === 0 ? 'bold' : 'normal'};color:${safeCssValue(f.color, '#0f172a')};">${escSafeHtml(text)}</td>`;
+              })
+              .join('')}</tr>`;
+          })
+          .join('');
+        return `<table style="${basePos}border-collapse:collapse;font-family:${safeCssValue(f.fontFamily, 'Inter')},sans-serif;font-size:${Number(f.fontSize) || 13}px;background:${safeCssValue(f.fillColor, '#fff')};"><tbody>${rowsHtml}</tbody></table>`;
+      }
+
+      const fill = safeCssValue(f.fillGradient || f.fillColor, 'transparent');
+      const stroke = safeCssValue(f.borderColor, 'transparent');
+      const strokeW = Math.max(0, Number(f.borderWidth) || 0);
+      const radius =
+        s.type === 'circle' || s.type === 'ellipse'
+          ? 'border-radius:9999px;'
+          : s.type === 'rounded-rect'
+          ? 'border-radius:16px;'
+          : '';
+
+      let svgBg = '';
+      if (f.customSvgPath) {
+        const vb = safeCssValue(f.customSvgViewBox, '0 0 100 100');
+        const safePath = String(f.customSvgPath).replace(/[^MmLlHhVvCcSsQqTtAaZz0-9.,+\-\s]/g, '');
+        if (safePath) {
+          svgBg = `<svg viewBox="${escSafeHtml(vb)}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><path d="${escSafeHtml(safePath)}" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${escSafeHtml(stroke)}" stroke-width="${strokeW}" /></svg>`;
+        }
+      } else if (s.type === 'triangle') {
+        svgBg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><polygon points="50,2 98,98 2,98" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${escSafeHtml(stroke)}" stroke-width="${strokeW}" /></svg>`;
+      } else if (s.type === 'diamond') {
+        svgBg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><polygon points="50,2 98,50 50,98 2,50" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${escSafeHtml(stroke)}" stroke-width="${strokeW}" /></svg>`;
+      } else if (s.type === 'line' || s.type === 'arrow-line' || s.type === 'double-arrow-line') {
+        svgBg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><line x1="0" y1="50" x2="100" y2="50" stroke="${escSafeHtml(safeCssValue(f.borderColor, '#0f172a'))}" stroke-width="${Math.max(2, strokeW)}" /></svg>`;
+      }
+
+      const textHtml =
+        Array.isArray(f.textRuns) && f.textRuns.length > 0
+          ? f.textRuns
+              .map((r, ri) => {
+                const br = r.isParagraphStart && ri > 0 ? '<br/>' : '';
+                const dec = r.underline ? 'underline' : r.strikethrough ? 'line-through' : 'none';
+                return `${br}<span style="font-family:${safeCssValue(r.fontFamily || f.fontFamily, 'Inter')},sans-serif;font-size:${Number(r.fontSize || f.fontSize || 18)}px;font-weight:${r.bold ?? f.bold ? 'bold' : 'normal'};font-style:${r.italic ?? f.italic ? 'italic' : 'normal'};text-decoration:${dec};color:${safeCssValue(r.color || f.color, '#0f172a')};background:${safeCssValue(r.highlightColor, 'transparent')};">${escSafeHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`;
+              })
+              .join('')
+          : escSafeHtml(s.content || '');
+
+      const boxDec = f.underline ? 'underline' : f.strikethrough ? 'line-through' : 'none';
+      const vJustify =
+        f.verticalAlign === 'top' ? 'flex-start' : f.verticalAlign === 'bottom' ? 'flex-end' : 'center';
+      const useBoxBg = !svgBg;
+      const boxStyle = useBoxBg
+        ? `background:${fill};border:${strokeW}px ${safeCssValue(f.dashStyle, 'solid')} ${stroke};${radius}`
+        : '';
+
+      return `<div style="${basePos}${boxStyle}overflow:hidden;">
+        ${svgBg}
+        ${
+          textHtml
+            ? `<div style="position:relative;width:100%;height:100%;display:flex;flex-direction:column;justify-content:${vJustify};padding:8px;box-sizing:border-box;font-family:${safeCssValue(f.fontFamily, 'Inter')},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-decoration:${boxDec};color:${safeCssValue(f.color, '#0f172a')};text-align:${safeCssValue(f.textAlign, 'left')};line-height:${Number(f.lineHeight) || 1.25};white-space:pre-wrap;word-break:break-word;"><div>${textHtml}</div></div>`
+            : ''
+        }
+      </div>`;
+    })
+    .join('');
+
+  return `<div style="position:relative;width:${safeW}px;height:${safeH}px;background:${safeCssValue(slide.background, '#ffffff')};overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,0.65);">${shapesHtml}</div>`;
+}
+
 const SlideLivePreview: React.FC<SlideLivePreviewProps & {
   animatingShapeId?: string | null;
   shapeAnimClass?: string;
   hiddenShapeIds?: Set<string>;
+  interactiveMedia?: boolean;
 }> = ({
   slide,
   dim,
@@ -219,6 +355,7 @@ const SlideLivePreview: React.FC<SlideLivePreviewProps & {
   animatingShapeId,
   shapeAnimClass,
   hiddenShapeIds,
+  interactiveMedia = false,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [measuredWidth, setMeasuredWidth] = useState<number>(fixedWidth || 144);
@@ -284,13 +421,25 @@ const SlideLivePreview: React.FC<SlideLivePreviewProps & {
             }}
           >
             {shape.type === 'video' ? (
-              <div className="absolute inset-0 bg-slate-900 rounded-xl flex items-center justify-center text-white text-2xl">
-                🎬
-              </div>
+              interactiveMedia ? (
+                <div className="absolute inset-0 pointer-events-auto" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+                  {renderShapeGraphic(shape)}
+                </div>
+              ) : (
+                <div className="absolute inset-0 bg-slate-900 rounded-xl flex items-center justify-center text-white text-2xl">
+                  🎬
+                </div>
+              )
             ) : shape.type === 'audio' ? (
-              <div className="absolute inset-0 bg-indigo-50 rounded-xl border border-indigo-400 flex items-center justify-center text-indigo-700 text-xl">
-                🔊
-              </div>
+              interactiveMedia ? (
+                <div className="absolute inset-0 pointer-events-auto" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+                  {renderShapeGraphic(shape)}
+                </div>
+              ) : (
+                <div className="absolute inset-0 bg-indigo-50 rounded-xl border border-indigo-400 flex items-center justify-center text-indigo-700 text-xl">
+                  🔊
+                </div>
+              )
             ) : (
               renderShapeGraphic(shape)
             )}
@@ -342,6 +491,13 @@ export const PPTApp = () => {
   const [isDesignerOpen, setIsDesignerOpen] = useState(false);
   const [isAIPanelOpen, setIsAIPanelOpen] = useState(false);
   const [isAIDeckModalOpen, setIsAIDeckModalOpen] = useState(false);
+  const [isCommentsPaneOpen, setIsCommentsPaneOpen] = useState(false);
+  const [commentsBySlide, setCommentsBySlide] = useState<SlideCommentsMap>(() => loadCommentsFromStorage());
+  const [isAudienceWindowOpen, setIsAudienceWindowOpen] = useState(false);
+  const audienceWindowRef = useRef<Window | null>(null);
+  const presenterChannelRef = useRef<BroadcastChannel | null>(null);
+  const objectUrlsRef = useRef<Set<string>>(new Set());
+  const presenterSlideBoxRef = useRef<HTMLDivElement | null>(null);
   const [showOptions, setShowOptions] = useState({
     loopContinuously: false,
     showWithNarration: true,
@@ -568,6 +724,7 @@ export const PPTApp = () => {
       if (lower.endsWith('.md') || lower.endsWith('.txt')) {
         return PptxExporter.exportToMarkdown(presentation);
       }
+      (presentation as any).comments = commentsBySlide;
       return presentation.serialize();
     });
     FileEngine.setBinaryExporter(async () => {
@@ -576,10 +733,17 @@ export const PPTApp = () => {
     });
     FileEngine.setOnLoad(async (content: any) => {
       const currentName = FileEngine.getCurrentFile()?.name || 'OfficeX Presentation';
-      const applyPresentation = (p: Presentation) => {
+      const applyPresentation = (p: Presentation, loadedComments?: SlideCommentsMap) => {
         if (p.slides.length > 0 && !p.activeSlideId) {
           p.activeSlideId = p.slides[0].id;
         }
+        const resolvedComments: SlideCommentsMap =
+          loadedComments && typeof loadedComments === 'object'
+            ? loadedComments
+            : loadCommentsFromStorage(p.id);
+        (p as any).comments = resolvedComments;
+        setCommentsBySlide(resolvedComments);
+        saveCommentsToStorage(p.id, resolvedComments);
         presentationRef.current = p;
         setSelectedShapeId(null);
         setPresentation(p);
@@ -590,7 +754,7 @@ export const PPTApp = () => {
       if (!content) {
         const p = new Presentation('OfficeX Presentation');
         p.addSlide('title');
-        applyPresentation(p);
+        applyPresentation(p, {});
         return;
       }
 
@@ -626,7 +790,11 @@ export const PPTApp = () => {
             const parsed = JSON.parse(trimmed);
             if (parsed && Array.isArray(parsed.slides)) {
               const p = Presentation.deserialize(trimmed);
-              applyPresentation(p);
+              const rawComments =
+                parsed.comments && typeof parsed.comments === 'object' && !Array.isArray(parsed.comments)
+                  ? (parsed.comments as SlideCommentsMap)
+                  : undefined;
+              applyPresentation(p, rawComments);
               return;
             }
           } catch (e) {
@@ -638,7 +806,7 @@ export const PPTApp = () => {
         applyPresentation(PptxParser.parseTextToPresentation(content, currentName));
       }
     });
-  }, [presentation]);
+  }, [presentation, commentsBySlide]);
 
   const activeSlide = presentation.getActiveSlide();
   const activeIndex = presentation.slides.findIndex(s => s.id === presentation.activeSlideId);
@@ -1712,11 +1880,19 @@ export const PPTApp = () => {
 
   const handleInsertVideo = (videoUrl: string) => {
     if (!activeSlide) return;
+    const safeUrl = sanitizeMediaUrl(videoUrl, 'video');
+    if (!safeUrl) {
+      showAiToast('⚠️ URL video không hợp lệ hoặc không an toàn (chỉ hỗ trợ http/https/local file).');
+      return;
+    }
+    if (safeUrl.startsWith('blob:')) {
+      objectUrlsRef.current.add(safeUrl);
+    }
     const videoShape = new Shape('video', 100, 90, 600, 340, '', {
       borderColor: '#0f172a',
       borderWidth: 1,
     });
-    videoShape.videoUrl = videoUrl;
+    videoShape.videoUrl = safeUrl;
     activeSlide.addShape(videoShape);
     setSelectedShapeId(videoShape.id);
     pushHistory(presentation);
@@ -1725,17 +1901,119 @@ export const PPTApp = () => {
 
   const handleInsertAudio = (audioUrl: string, title?: string) => {
     if (!activeSlide) return;
+    const safeUrl = sanitizeMediaUrl(audioUrl, 'audio');
+    if (!safeUrl) {
+      showAiToast('⚠️ URL âm thanh không hợp lệ hoặc không an toàn (chỉ hỗ trợ http/https/local file).');
+      return;
+    }
+    if (safeUrl.startsWith('blob:')) {
+      objectUrlsRef.current.add(safeUrl);
+    }
     const audioShape = new Shape('audio', 120, 120, 340, 80, title || 'Âm thanh bài thuyết trình', {
       borderColor: '#6366f1',
       borderWidth: 1,
       fillColor: '#ffffff',
     });
-    audioShape.audioUrl = audioUrl;
+    audioShape.audioUrl = safeUrl;
     activeSlide.addShape(audioShape);
     setSelectedShapeId(audioShape.id);
     pushHistory(presentation);
     setVersion(v => v + 1);
   };
+
+  // Slide Comments handlers (persisted on presentation JSON + localStorage fallback)
+  const updateCommentsMap = useCallback(
+    (updater: (prev: SlideCommentsMap) => SlideCommentsMap) => {
+      setCommentsBySlide(prev => {
+        const next = updater(prev);
+        (presentationRef.current as any).comments = next;
+        saveCommentsToStorage(presentationRef.current.id, next);
+        FileEngine.markModified();
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleAddComment = useCallback(
+    (slideId: string, author: string, text: string) => {
+      const newComment: SlideComment = {
+        id: `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        slideId,
+        author,
+        text,
+        createdAt: new Date().toISOString(),
+        resolved: false,
+        replies: [],
+      };
+      updateCommentsMap(prev => ({
+        ...prev,
+        [slideId]: [newComment, ...(prev[slideId] || [])],
+      }));
+    },
+    [updateCommentsMap]
+  );
+
+  const handleReplyComment = useCallback(
+    (slideId: string, commentId: string, author: string, text: string) => {
+      updateCommentsMap(prev => ({
+        ...prev,
+        [slideId]: (prev[slideId] || []).map(c =>
+          c.id === commentId
+            ? {
+                ...c,
+                replies: [
+                  ...(c.replies || []),
+                  {
+                    id: `rpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    author,
+                    text,
+                    createdAt: new Date().toISOString(),
+                  },
+                ],
+              }
+            : c
+        ),
+      }));
+    },
+    [updateCommentsMap]
+  );
+
+  const handleToggleResolveComment = useCallback(
+    (slideId: string, commentId: string) => {
+      updateCommentsMap(prev => ({
+        ...prev,
+        [slideId]: (prev[slideId] || []).map(c =>
+          c.id === commentId ? { ...c, resolved: !c.resolved } : c
+        ),
+      }));
+    },
+    [updateCommentsMap]
+  );
+
+  const handleDeleteComment = useCallback(
+    (slideId: string, commentId: string) => {
+      updateCommentsMap(prev => ({
+        ...prev,
+        [slideId]: (prev[slideId] || []).filter(c => c.id !== commentId),
+      }));
+    },
+    [updateCommentsMap]
+  );
+
+  // Hydrate fallback comments from localStorage when presentation ID changes
+  useEffect(() => {
+    const existingOnPres = (presentation as any).comments;
+    if (existingOnPres && typeof existingOnPres === 'object' && !Array.isArray(existingOnPres)) {
+      setCommentsBySlide(existingOnPres as SlideCommentsMap);
+      return;
+    }
+    const stored = loadCommentsFromStorage(presentation.id);
+    if (Object.keys(stored).length > 0) {
+      (presentation as any).comments = stored;
+      setCommentsBySlide(stored);
+    }
+  }, [presentation.id]);
 
   // Designer AI Theme Application
   const [slideSize, setSlideSize] = useState<string>('widescreen');
@@ -2537,7 +2815,227 @@ export const PPTApp = () => {
     setPendingClickAnimIds(onClickQueue);
   }, [clearSlideShowAnimTimers, showOptions.showWithAnimation]);
 
-  // Clean up AudioContext, rehearsal timer, and animation timers on unmount
+  // ── 2-Window Presenter View (BroadcastChannel) ──────────────────────
+  const getPresenterChannel = useCallback((): BroadcastChannel | null => {
+    if (typeof BroadcastChannel === 'undefined') return null;
+    if (!presenterChannelRef.current) {
+      presenterChannelRef.current = new BroadcastChannel('talos-ppt-presenter');
+    }
+    return presenterChannelRef.current;
+  }, []);
+
+  const postAudienceSlide = useCallback(() => {
+    const ch = presenterChannelRef.current;
+    if (!ch) return;
+    const pres = presentationRef.current;
+    const sl = pres.getActiveSlide();
+    const sw = pres.slideWidth || 960;
+    const sh = pres.slideHeight || 540;
+    const idx = pres.slides.findIndex(s => s.id === pres.activeSlideId);
+    if (!sl) return;
+    ch.postMessage({
+      type: 'slide',
+      html: buildAudienceSlideHtml(sl, sw, sh),
+      width: sw,
+      height: sh,
+      index: idx,
+      total: pres.slides.length,
+      title: pres.title || 'Presentation',
+    });
+  }, []);
+
+  const closeAudienceWindow = useCallback(() => {
+    try {
+      presenterChannelRef.current?.postMessage({ type: 'exit' });
+    } catch {}
+    try {
+      if (audienceWindowRef.current && !audienceWindowRef.current.closed) {
+        audienceWindowRef.current.close();
+      }
+    } catch {}
+    audienceWindowRef.current = null;
+    setIsAudienceWindowOpen(false);
+  }, []);
+
+  const handleOpenAudienceWindow = useCallback(() => {
+    const ch = getPresenterChannel();
+    if (!ch) {
+      showAiToast('⚠️ Trình duyệt không hỗ trợ BroadcastChannel cho chế độ 2 cửa sổ.');
+      return;
+    }
+
+    if (audienceWindowRef.current && !audienceWindowRef.current.closed) {
+      try {
+        audienceWindowRef.current.focus();
+      } catch {}
+      postAudienceSlide();
+      setIsAudienceWindowOpen(true);
+      showAiToast('🖥️ Đã đồng bộ lại màn hình chiếu.');
+      return;
+    }
+
+    let win: Window | null = null;
+    try {
+      win = window.open(
+        '',
+        'talos-ppt-audience',
+        'popup=yes,width=1280,height=720,menubar=no,toolbar=no,location=no,status=no,resizable=yes'
+      );
+    } catch {
+      win = null;
+    }
+
+    if (!win) {
+      showAiToast('⚠️ Trình duyệt đã chặn cửa sổ bật lên (Popup). Vui lòng cho phép popup để mở màn hình chiếu 2 cửa sổ.');
+      return;
+    }
+
+    audienceWindowRef.current = win;
+    setIsAudienceWindowOpen(true);
+
+    const safeDocTitle = escSafeHtml(presentationRef.current.title || 'Màn hình chiếu - Talos PowerPoint');
+    const popupHtml = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${safeDocTitle}</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; display: flex; align-items: center; justify-content: center; font-family: Segoe UI, sans-serif; }
+  #viewport { position: relative; width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  #stage-scaler { position: relative; transform-origin: center center; }
+  #laser { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle, #fff 0%, #ef4444 45%, rgba(239,68,68,0) 75%); box-shadow: 0 0 20px 7px rgba(239,68,68,0.9); pointer-events: none; display: none; transform: translate(-50%, -50%); z-index: 9999; }
+  #blackout { position: fixed; inset: 0; display: none; z-index: 9998; }
+  #hud { position: fixed; bottom: 10px; right: 14px; color: rgba(255,255,255,0.45); font-size: 11px; font-family: monospace; pointer-events: none; z-index: 9997; }
+</style>
+</head>
+<body>
+  <div id="viewport">
+    <div id="stage-scaler">
+      <div id="stage"></div>
+      <div id="laser"></div>
+    </div>
+  </div>
+  <div id="blackout"></div>
+  <div id="hud"></div>
+  <script>
+    (function() {
+      var stage = document.getElementById('stage');
+      var scaler = document.getElementById('stage-scaler');
+      var laser = document.getElementById('laser');
+      var blackout = document.getElementById('blackout');
+      var hud = document.getElementById('hud');
+      var slideW = 960;
+      var slideH = 540;
+      function fit() {
+        var s = Math.min(window.innerWidth / slideW, window.innerHeight / slideH);
+        scaler.style.width = slideW + 'px';
+        scaler.style.height = slideH + 'px';
+        scaler.style.transform = 'scale(' + s + ')';
+      }
+      window.addEventListener('resize', fit);
+      fit();
+      var ch = new BroadcastChannel('talos-ppt-presenter');
+      ch.onmessage = function(ev) {
+        var d = ev && ev.data;
+        if (!d || typeof d !== 'object') return;
+        if (d.type === 'slide') {
+          slideW = Number(d.width) || 960;
+          slideH = Number(d.height) || 540;
+          stage.innerHTML = typeof d.html === 'string' ? d.html : '';
+          blackout.style.display = 'none';
+          hud.textContent = (Number(d.index) + 1) + ' / ' + (Number(d.total) || 1);
+          fit();
+        } else if (d.type === 'laser') {
+          if (d.visible && typeof d.xRatio === 'number' && typeof d.yRatio === 'number') {
+            laser.style.display = 'block';
+            laser.style.left = (d.xRatio * slideW) + 'px';
+            laser.style.top = (d.yRatio * slideH) + 'px';
+          } else {
+            laser.style.display = 'none';
+          }
+        } else if (d.type === 'blackout') {
+          if (d.mode === 'black' || d.mode === 'white') {
+            blackout.style.background = d.mode === 'white' ? '#fff' : '#000';
+            blackout.style.display = 'block';
+          } else {
+            blackout.style.display = 'none';
+          }
+        } else if (d.type === 'exit') {
+          window.close();
+        }
+      };
+      window.addEventListener('beforeunload', function() {
+        try { ch.postMessage({ type: 'audience-closed' }); ch.close(); } catch (e) {}
+      });
+      ch.postMessage({ type: 'ready' });
+    })();
+  </script>
+</body>
+</html>`;
+
+    win.document.open();
+    win.document.write(popupHtml);
+    win.document.close();
+
+    ch.onmessage = (ev: MessageEvent) => {
+      const msg = ev?.data;
+      if (msg?.type === 'ready') {
+        postAudienceSlide();
+      } else if (msg?.type === 'audience-closed') {
+        audienceWindowRef.current = null;
+        setIsAudienceWindowOpen(false);
+      }
+    };
+
+    setTimeout(() => postAudienceSlide(), 120);
+    setTimeout(() => postAudienceSlide(), 400);
+    showAiToast('🖥️ Đã mở màn hình chiếu 2 cửa sổ đồng bộ thời gian thực.');
+  }, [getPresenterChannel, postAudienceSlide, showAiToast]);
+
+  // Sync active slide and blackout state to audience popup
+  useEffect(() => {
+    if (!isAudienceWindowOpen) return;
+    if (!audienceWindowRef.current || audienceWindowRef.current.closed) {
+      audienceWindowRef.current = null;
+      setIsAudienceWindowOpen(false);
+      return;
+    }
+    postAudienceSlide();
+  }, [isAudienceWindowOpen, activeIndex, activeSlide?.id, version, presentation.slides.length, postAudienceSlide]);
+
+  useEffect(() => {
+    if (!isAudienceWindowOpen || !presenterChannelRef.current) return;
+    presenterChannelRef.current.postMessage({ type: 'blackout', mode: slideShowBlackout });
+  }, [isAudienceWindowOpen, slideShowBlackout]);
+
+  // Sync laser pointer coordinates to audience popup
+  useEffect(() => {
+    if (!isAudienceWindowOpen || !presenterChannelRef.current) return;
+    if (!laserEnabled || !laserPos) {
+      presenterChannelRef.current.postMessage({ type: 'laser', visible: false });
+      return;
+    }
+    const rect = presenterSlideBoxRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const xRatio = Math.max(0, Math.min(1, (laserPos.x - rect.left) / rect.width));
+      const yRatio = Math.max(0, Math.min(1, (laserPos.y - rect.top) / rect.height));
+      presenterChannelRef.current.postMessage({ type: 'laser', visible: true, xRatio, yRatio });
+    } else {
+      const xRatio = Math.max(0, Math.min(1, laserPos.x / Math.max(1, window.innerWidth)));
+      const yRatio = Math.max(0, Math.min(1, laserPos.y / Math.max(1, window.innerHeight)));
+      presenterChannelRef.current.postMessage({ type: 'laser', visible: true, xRatio, yRatio });
+    }
+  }, [isAudienceWindowOpen, laserEnabled, laserPos]);
+
+  // Close audience window automatically when leaving SlideShow
+  useEffect(() => {
+    if (!isSlideShow && isAudienceWindowOpen) {
+      closeAudienceWindow();
+    }
+  }, [isSlideShow, isAudienceWindowOpen, closeAudienceWindow]);
+
+  // Clean up AudioContext, rehearsal timer, animation timers, BroadcastChannel, popup, and blob URLs on unmount
   useEffect(() => {
     return () => {
       clearSlideShowAnimTimers();
@@ -2549,6 +3047,21 @@ export const PPTApp = () => {
         audioCtxRef.current.close().catch(() => {});
         audioCtxRef.current = null;
       }
+      try {
+        presenterChannelRef.current?.postMessage({ type: 'exit' });
+        presenterChannelRef.current?.close();
+        presenterChannelRef.current = null;
+      } catch {}
+      try {
+        if (audienceWindowRef.current && !audienceWindowRef.current.closed) {
+          audienceWindowRef.current.close();
+        }
+        audienceWindowRef.current = null;
+      } catch {}
+      objectUrlsRef.current.forEach(url => {
+        try { URL.revokeObjectURL(url); } catch {}
+      });
+      objectUrlsRef.current.clear();
     };
   }, [clearSlideShowAnimTimers]);
 
@@ -3813,36 +4326,30 @@ export const PPTApp = () => {
           </div>
         );
       }
-      case 'video':
-        const isYouTube = shape.videoUrl && (shape.videoUrl.includes('youtube.com') || shape.videoUrl.includes('youtu.be'));
-        let ytEmbedUrl = '';
-        if (isYouTube && shape.videoUrl) {
-          if (shape.videoUrl.includes('youtu.be/')) {
-            ytEmbedUrl = `https://www.youtube.com/embed/${shape.videoUrl.split('youtu.be/')[1]?.split('?')[0]}`;
-          } else if (shape.videoUrl.includes('v=')) {
-            ytEmbedUrl = `https://www.youtube.com/embed/${shape.videoUrl.split('v=')[1]?.split('&')[0]}`;
-          } else {
-            ytEmbedUrl = shape.videoUrl;
-          }
-        }
+      case 'video': {
+        const ytEmbedUrl = getSafeYouTubeEmbedUrl(shape.videoUrl);
+        const safeVideoUrl = sanitizeMediaUrl(shape.videoUrl, 'video');
 
         return (
           <div className="absolute inset-0 bg-black rounded-xl overflow-hidden shadow-2xl border border-slate-700 flex items-center justify-center">
-            {shape.videoUrl ? (
-              isYouTube ? (
+            {safeVideoUrl ? (
+              ytEmbedUrl ? (
                 <iframe
                   src={ytEmbedUrl}
                   title="YouTube video player"
                   className="w-full h-full border-none pointer-events-auto"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
+                  onClick={(e) => e.stopPropagation()}
                 />
               ) : (
                 <video
-                  src={shape.videoUrl}
+                  src={safeVideoUrl}
                   controls
                   playsInline
                   className="w-full h-full object-contain pointer-events-auto"
+                  onClick={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
                 />
               )
             ) : (
@@ -3850,12 +4357,16 @@ export const PPTApp = () => {
                 <div className="w-12 h-10 rounded-lg bg-[#0078d4] flex items-center justify-center shadow-lg">
                   <div className="w-0 h-0 border-t-[8px] border-t-transparent border-b-[8px] border-b-transparent border-l-[14px] border-l-white ml-1" />
                 </div>
-                <span className="text-xs font-semibold text-slate-300">Khung Video Đa phương tiện</span>
+                <span className="text-xs font-semibold text-slate-300">
+                  {shape.videoUrl ? 'URL Video không hợp lệ' : 'Khung Video Đa phương tiện'}
+                </span>
               </div>
             )}
           </div>
         );
-      case 'audio':
+      }
+      case 'audio': {
+        const safeAudioUrl = sanitizeMediaUrl(shape.audioUrl, 'audio');
         return (
           <div className="absolute inset-0 bg-white dark:bg-slate-900 rounded-2xl border-2 border-indigo-500 shadow-xl p-2.5 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md">
@@ -3865,12 +4376,21 @@ export const PPTApp = () => {
               <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200 truncate">
                 {shape.content || 'Âm thanh bài thuyết trình'}
               </div>
-              {shape.audioUrl && (
-                <audio src={shape.audioUrl} controls className="w-full h-7 pointer-events-auto" />
-              )}
+              {safeAudioUrl ? (
+                <audio
+                  src={safeAudioUrl}
+                  controls
+                  className="w-full h-7 pointer-events-auto"
+                  onClick={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                />
+              ) : shape.audioUrl ? (
+                <span className="text-[10px] text-red-500 font-semibold">URL âm thanh không hợp lệ</span>
+              ) : null}
             </div>
           </div>
         );
+      }
       case 'rounded-rect':
       case 'flowchart-terminator':
         return (
@@ -4120,6 +4640,35 @@ export const PPTApp = () => {
               </button>
               <span className="text-[9px] text-muted-foreground text-center mt-auto uppercase tracking-wider font-semibold">
                 Master
+              </span>
+            </div>
+            <div className="h-24 px-3 py-1.5 flex flex-col justify-center border-l border-border bg-card shrink-0">
+              <button
+                onClick={() => setIsCommentsPaneOpen(prev => !prev)}
+                className={`h-14 px-3 rounded-lg border flex flex-col items-center justify-center gap-1 transition-all relative ${
+                  isCommentsPaneOpen
+                    ? 'bg-orange-500 text-white border-orange-600 shadow-md'
+                    : 'border-border hover:border-orange-500 bg-background hover:bg-orange-50 dark:hover:bg-orange-950/40'
+                }`}
+                title="Mở ngăn Bình luận & Rà soát trang chiếu"
+              >
+                <span className="text-base leading-none">💬</span>
+                <span className="text-[10px] font-bold leading-none">Bình luận</span>
+                {(() => {
+                  const totalOpen = Object.values(commentsBySlide).reduce(
+                    (acc, arr) => acc + countUnresolvedComments(arr),
+                    0
+                  );
+                  if (totalOpen <= 0) return null;
+                  return (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-bold flex items-center justify-center shadow">
+                      {totalOpen}
+                    </span>
+                  );
+                })()}
+              </button>
+              <span className="text-[9px] text-muted-foreground text-center mt-auto uppercase tracking-wider font-semibold">
+                Rà soát
               </span>
             </div>
           </div>
@@ -4515,17 +5064,41 @@ export const PPTApp = () => {
                 </div>
 
                 {/* Mini Slide Live Preview */}
-                <SlideLivePreview
-                  slide={slide}
-                  dim={{
-                    width: presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width,
-                    height: presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height,
-                    ratio: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width} / ${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}`,
-                  }}
-                  renderShapeGraphic={renderShapeGraphic}
-                  fixedWidth={144}
-                  className={`w-36 rounded shadow-sm transition-all ${isActive ? 'ring-2 ring-orange-500 shadow-md' : 'border border-border'}`}
-                />
+                <div className="relative">
+                  <SlideLivePreview
+                    slide={slide}
+                    dim={{
+                      width: presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width,
+                      height: presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height,
+                      ratio: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width} / ${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}`,
+                    }}
+                    renderShapeGraphic={renderShapeGraphic}
+                    fixedWidth={144}
+                    className={`w-36 rounded shadow-sm transition-all ${isActive ? 'ring-2 ring-orange-500 shadow-md' : 'border border-border'}`}
+                  />
+                  {(() => {
+                    const list = commentsBySlide[slide.id] || [];
+                    if (list.length === 0) return null;
+                    const openCnt = countUnresolvedComments(list);
+                    return (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectSlide(slide.id);
+                          setIsCommentsPaneOpen(true);
+                        }}
+                        title={`${openCnt} bình luận chưa xong / ${list.length} tổng cộng`}
+                        className={`absolute -top-1.5 -right-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold shadow flex items-center gap-0.5 transition-transform hover:scale-110 ${
+                          openCnt > 0 ? 'bg-orange-600 text-white' : 'bg-emerald-600 text-white opacity-85'
+                        }`}
+                      >
+                        <span>💬</span>
+                        <span>{openCnt > 0 ? openCnt : list.length}</span>
+                      </button>
+                    );
+                  })()}
+                </div>
               </div>
             );
           })}
@@ -5020,6 +5593,20 @@ export const PPTApp = () => {
           </div>
         )}
 
+        {/* ── Slide Comments / Review Sidebar Drawer ────────────────── */}
+        <SlideCommentsPanel
+          isOpen={isCommentsPaneOpen}
+          onClose={() => setIsCommentsPaneOpen(false)}
+          slideId={activeSlide?.id || null}
+          slideIndex={Math.max(0, activeIndex)}
+          comments={activeSlide ? commentsBySlide[activeSlide.id] || [] : []}
+          totalComments={Object.values(commentsBySlide).reduce((acc, arr) => acc + arr.length, 0)}
+          onAddComment={handleAddComment}
+          onReplyComment={handleReplyComment}
+          onToggleResolveComment={handleToggleResolveComment}
+          onDeleteComment={handleDeleteComment}
+        />
+
           {/* ── Floating Voice Dictate Bar ────────────────────────────── */}
           {isDictating && (
             <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white border border-slate-700 shadow-2xl rounded-full px-5 py-2.5 flex items-center gap-4 backdrop-blur-md animate-in fade-in slide-in-from-bottom-4 duration-200">
@@ -5134,10 +5721,23 @@ export const PPTApp = () => {
             <div className="w-full h-full p-6 flex gap-6 bg-slate-950 text-white">
               {/* Left Column: Current Slide */}
               <div className="flex-1 flex flex-col gap-3 min-w-0">
-                <div className="text-xs font-bold text-orange-400 uppercase tracking-wider">
-                  TRANG CHIẾU HIỆN TẠI (TRANG {activeIndex + 1}/{presentation.slides.length})
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-orange-400 uppercase tracking-wider">
+                    TRANG CHIẾU HIỆN TẠI (TRANG {activeIndex + 1}/{presentation.slides.length})
+                  </div>
+                  <button
+                    onClick={isAudienceWindowOpen ? closeAudienceWindow : handleOpenAudienceWindow}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all shadow ${
+                      isAudienceWindowOpen
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-orange-600 hover:bg-orange-700 text-white'
+                    }`}
+                    title="Mở cửa sổ trình chiếu riêng cho khán giả đồng bộ qua BroadcastChannel"
+                  >
+                    {isAudienceWindowOpen ? '✓ Đang chiếu 2 cửa sổ (Đóng)' : '🖥️ Mở màn hình chiếu (2 cửa sổ)'}
+                  </button>
                 </div>
-                <div className="flex-1 flex items-center justify-center min-h-0" onClick={handleSlideShowAdvance}>
+                <div ref={presenterSlideBoxRef} className="flex-1 flex items-center justify-center min-h-0" onClick={handleSlideShowAdvance}>
                   {activeSlide && (
                     <SlideLivePreview
                       slide={activeSlide}
@@ -5150,6 +5750,7 @@ export const PPTApp = () => {
                       animatingShapeId={animatingShapeId}
                       shapeAnimClass={shapeAnimClass}
                       hiddenShapeIds={hiddenShowShapeIds}
+                      interactiveMedia={true}
                       className="w-full max-h-full rounded-xl shadow-2xl border border-slate-700"
                     />
                   )}
@@ -5210,6 +5811,7 @@ export const PPTApp = () => {
             <div className="w-[95vw] h-[88vh] flex items-center justify-center cursor-pointer" onClick={handleSlideShowAdvance}>
               {activeSlide && (
                 <div
+                  ref={presenterSlideBoxRef}
                   className={`relative rounded overflow-hidden shadow-2xl ${transitionAnimClass}`}
                   style={{
                     width: '100%',
@@ -5230,6 +5832,7 @@ export const PPTApp = () => {
                     animatingShapeId={animatingShapeId}
                     shapeAnimClass={shapeAnimClass}
                     hiddenShapeIds={hiddenShowShapeIds}
+                    interactiveMedia={true}
                     className="w-full h-full"
                   />
                 </div>
@@ -5317,8 +5920,16 @@ export const PPTApp = () => {
               👔 Thuyết trình
             </button>
             <button
+              className={`px-2 py-0.5 rounded text-[11px] font-bold ${isAudienceWindowOpen ? 'bg-emerald-600 text-white' : 'text-sky-300 hover:text-white'}`}
+              onClick={isAudienceWindowOpen ? closeAudienceWindow : handleOpenAudienceWindow}
+              title="Mở màn hình chiếu (2 cửa sổ) đồng bộ qua BroadcastChannel"
+            >
+              {isAudienceWindowOpen ? '✓ 2 cửa sổ' : '🖥️ Mở màn hình chiếu (2 cửa sổ)'}
+            </button>
+            <button
               className="text-red-400 hover:text-red-300 font-bold ml-1"
               onClick={() => {
+                closeAudienceWindow();
                 clearSlideShowAnimTimers();
                 if (rehearsalTimerRef.current) clearInterval(rehearsalTimerRef.current);
                 setIsRehearsing(false);
@@ -5344,6 +5955,18 @@ export const PPTApp = () => {
         </div>
 
         <div className="ml-auto flex items-center gap-4">
+          <button
+            className={`hover:bg-white/20 px-2 py-0.5 rounded transition-colors flex items-center gap-1 ${isCommentsPaneOpen ? 'bg-white/25 font-semibold text-white' : 'text-white/90'}`}
+            onClick={() => setIsCommentsPaneOpen(prev => !prev)}
+            title="Mở ngăn Bình luận trang chiếu"
+          >
+            <span>💬 Bình luận</span>
+            {activeSlide && (commentsBySlide[activeSlide.id]?.length || 0) > 0 && (
+              <span className="bg-white text-[#d24726] rounded-full px-1.5 text-[10px] font-bold leading-tight">
+                {commentsBySlide[activeSlide.id].length}
+              </span>
+            )}
+          </button>
           <button 
             className={`hover:bg-white/20 px-2 py-0.5 rounded transition-colors ${showNotesDrawer ? 'bg-white/25 font-semibold text-white' : 'text-white/90'}`}
             onClick={() => setShowNotesDrawer(prev => !prev)}

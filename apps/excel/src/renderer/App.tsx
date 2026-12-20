@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { Ribbon, Button, Dropdown } from '@officex/ui';
 import { IconExcel, IconSave, IconBold, IconItalic, IconUnderline, IconAlignLeft, IconAlignCenter, IconAlignRight } from '@officex/icons';
-import { Workbook, FormulaParser, DependencyGraph, CalculationEngine, getColName, getCellRef } from '@officex/spreadsheet-core';
+import { Workbook, FormulaParser, DependencyGraph, CalculationEngine, getColName, getCellRef, PivotTableDefinition } from '@officex/spreadsheet-core';
 import { ExcelEngineProvider, useExcelEngines } from './ExcelEngineContext';
 import { CFDialog } from './CFDialogs';
 import { CFRule, ConditionalFormattingEngine, CFContext } from '@officex/spreadsheet-core/src/tooling/ConditionalFormattingEngine';
@@ -31,7 +31,7 @@ import { AutoFilterMenu } from './AutoFilterMenu';
 import { FormulaTooltip } from './FormulaTooltip';
 import { ValuePreviewTooltip } from './ValuePreviewTooltip';
 import { EXCEL_TEMPLATES } from './templates';
-import { ArrowUp, ArrowDown, ArrowRight, Circle, X, ChevronDown } from 'lucide-react';
+import { ArrowUp, ArrowDown, ArrowRight, Circle, X, ChevronDown, RefreshCw } from 'lucide-react';
 import '@officex/theme/dist/index.css';
 
 const ipc = (window as any).ipc;
@@ -169,6 +169,10 @@ const ExcelApp = () => {
   const [showGridlines, setShowGridlines] = useState(true);
   const [pageOrientation, setPageOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [fitToPage, setFitToPage] = useState(false);
+  const [printTitles, setPrintTitles] = useState(false);
+  const [printHeader, setPrintHeader] = useState('');
+  const [printFooter, setPrintFooter] = useState('');
+  const [showPageBreaks, setShowPageBreaks] = useState(false);
   const [printArea, setPrintArea] = useState<{ start: { row: number; col: number }; end: { row: number; col: number } } | null>(null);
   const [isSheetProtected, setIsSheetProtected] = useState(false);
   const [namedRanges, setNamedRanges] = useState<Array<{ name: string; ref: string }>>([]);
@@ -179,6 +183,12 @@ const ExcelApp = () => {
   const [textToColsDelim, setTextToColsDelim] = useState<',' | ';' | '\t' | ' '>(',');
   const [validationOpen, setValidationOpen] = useState(false);
   const [validationInput, setValidationInput] = useState('');
+  const [validationType, setValidationType] = useState<'none' | 'list' | 'number' | 'textLength'>('list');
+  const [validationMin, setValidationMin] = useState('');
+  const [validationMax, setValidationMax] = useState('');
+  const [validationAllowBlank, setValidationAllowBlank] = useState(true);
+  const [validationErrorTitle, setValidationErrorTitle] = useState('');
+  const [validationErrorMsg, setValidationErrorMsg] = useState('');
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteInput, setNoteInput] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -615,6 +625,7 @@ const ExcelApp = () => {
               shapes: loadedSheet.shapes || [],
               charts: loadedSheet.charts || [],
               tables: loadedSheet.tables || [],
+              pivotTables: loadedSheet.pivotTables || [],
               rowHeights: {},
               colWidths: newColWidths || {},
             });
@@ -764,8 +775,18 @@ const ExcelApp = () => {
         return clean && !/url\s*\(|expression\s*\(|javascript:/i.test(clean) ? clean : '';
       };
       let html = '<table style="border-collapse: collapse; font-family: Calibri, sans-serif; font-size: 11pt; table-layout: fixed;">';
+      let headerConsumed = false;
+      let tbodyOpen = false;
       for (let r = minR; r <= maxR; r++) {
         if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) continue;
+        const isHeaderRow = printTitles && !headerConsumed;
+        if (isHeaderRow) {
+          html += '<thead>';
+          headerConsumed = true;
+        } else if (!tbodyOpen) {
+          html += '<tbody>';
+          tbodyOpen = true;
+        }
         const height = Math.max(0, Number(rowHeights[r] ?? 24) || 24);
         html += `<tr style="height: ${height}px">`;
         for (let c = minC; c <= maxC; c++) {
@@ -800,11 +821,16 @@ const ExcelApp = () => {
             if (col) styleStr += ` color: ${col};`;
             if (bg && bg !== 'transparent') styleStr += ` background-color: ${bg};`;
           }
+          const tag = isHeaderRow ? 'th' : 'td';
           const spanAttrs = `${rowSpan > 1 ? ` rowspan="${rowSpan}"` : ''}${colSpan > 1 ? ` colspan="${colSpan}"` : ''}`;
-          html += `<td${spanAttrs} style="${styleStr}">${val}</td>`;
+          html += `<${tag}${spanAttrs} style="${styleStr}">${val}</${tag}>`;
         }
         html += '</tr>';
+        if (isHeaderRow) {
+          html += '</thead>';
+        }
       }
+      if (tbodyOpen) html += '</tbody>';
       html += '</table>';
 
       let container = document.getElementById('excel-print-container');
@@ -816,8 +842,14 @@ const ExcelApp = () => {
         container.style.top = '0';
         document.body.appendChild(container);
       }
-      const pageCss = `<style>@page { size: ${pageOrientation}; } ${fitToPage ? 'table { width: 100% !important; }' : ''}</style>`;
-      container.innerHTML = `${pageCss}<div class="ox-page-box" style="padding: 40px; background: white; color: black;">${html}</div>`;
+      const headerHtml = printHeader.trim()
+        ? `<div class="ox-print-header" style="font-size: 10pt; color: #334155; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 12px; display: flex; justify-content: space-between;"><span>${escPrint(printHeader.trim())}</span><span>${escPrint(activeSheet.name)}</span></div>`
+        : '';
+      const footerHtml = printFooter.trim()
+        ? `<div class="ox-print-footer" style="font-size: 9pt; color: #64748b; border-top: 1px solid #cbd5e1; padding-top: 6px; margin-top: 12px; display: flex; justify-content: space-between;"><span>${escPrint(printFooter.trim())}</span><span>${escPrint(new Date().toLocaleDateString('vi-VN'))}</span></div>`
+        : '';
+      const pageCss = `<style>@page { size: ${pageOrientation}; } @media print { thead { display: table-header-group; } } ${fitToPage ? 'table { width: 100% !important; }' : ''}</style>`;
+      container.innerHTML = `${pageCss}<div class="ox-page-box" style="padding: 40px; background: white; color: black;">${headerHtml}${html}${footerHtml}</div>`;
     };
 
     const onFinishPrint = () => {
@@ -831,7 +863,7 @@ const ExcelApp = () => {
       document.removeEventListener('officex:preparing-print', onPreparingPrint);
       document.removeEventListener('officex:finish-print', onFinishPrint);
     };
-  }, [selectionRange, activeSheet, colWidths, rowHeights, printArea, pageOrientation, fitToPage]);
+  }, [selectionRange, activeSheet, colWidths, rowHeights, printArea, pageOrientation, fitToPage, printTitles, printHeader, printFooter]);
 
   const parser = useMemo(() => new FormulaParser(), []);
   const graph = useMemo(() => new DependencyGraph(), []);
@@ -888,6 +920,7 @@ const ExcelApp = () => {
       images: sheet.images || [],
       charts: sheet.charts || [],
       tables: sheet.tables || [],
+      pivotTables: sheet.pivotTables || [],
       rowHeights: rHeights,
       colWidths: cWidths,
       cfRules: cfEngine.getRules(),
@@ -907,6 +940,7 @@ const ExcelApp = () => {
       if (data.images) sheet.images = data.images;
       if (data.charts) sheet.charts = data.charts;
       if (data.tables) sheet.tables = data.tables;
+      if (data.pivotTables) sheet.pivotTables = data.pivotTables;
       if (data.rowHeights) setRowHeights(data.rowHeights);
       if (data.colWidths) setColWidths(data.colWidths);
       if (Array.isArray(data.cfRules)) {
@@ -1211,8 +1245,265 @@ const ExcelApp = () => {
     });
   };
 
+  const validateCellInput = useCallback((rawInput: string, cell: any): { valid: boolean; message?: string } => {
+    const fmt = cell?.format as any;
+    const rule = fmt?.validation as
+      | {
+          type: 'list' | 'number' | 'textLength';
+          list?: string[];
+          min?: number;
+          max?: number;
+          allowBlank?: boolean;
+          errorTitle?: string;
+          errorMessage?: string;
+        }
+      | undefined;
+    const legacyList: string[] | undefined = Array.isArray(fmt?.validationList) ? fmt.validationList : undefined;
+    const effRule = rule || (legacyList && legacyList.length > 0 ? { type: 'list' as const, list: legacyList, allowBlank: true } : undefined);
+    if (!effRule) return { valid: true };
+    const valStr = rawInput ?? '';
+    if (valStr.startsWith('=')) return { valid: true };
+    if (valStr.trim() === '') {
+      if (effRule.allowBlank !== false) return { valid: true };
+      const msg = effRule.errorMessage?.trim() || 'Ô này không được để trống.';
+      return { valid: false, message: effRule.errorTitle ? `${effRule.errorTitle}: ${msg}` : msg };
+    }
+    if (effRule.type === 'list') {
+      const opts = effRule.list || [];
+      if (opts.length > 0 && !opts.some(o => o === valStr || o.trim() === valStr.trim())) {
+        const msg = effRule.errorMessage?.trim() || `Giá trị không hợp lệ. Vui lòng chọn một trong: ${opts.join(', ')}`;
+        return { valid: false, message: effRule.errorTitle ? `${effRule.errorTitle}: ${msg}` : msg };
+      }
+      return { valid: true };
+    }
+    if (effRule.type === 'number') {
+      const num = Number(valStr.replace(/,/g, '').trim());
+      if (!Number.isFinite(num)) {
+        const msg = effRule.errorMessage?.trim() || 'Giá trị phải là một số hợp lệ.';
+        return { valid: false, message: effRule.errorTitle ? `${effRule.errorTitle}: ${msg}` : msg };
+      }
+      const hasMin = typeof effRule.min === 'number' && Number.isFinite(effRule.min);
+      const hasMax = typeof effRule.max === 'number' && Number.isFinite(effRule.max);
+      if ((hasMin && num < effRule.min!) || (hasMax && num > effRule.max!)) {
+        const rangeTxt = hasMin && hasMax ? `từ ${effRule.min} đến ${effRule.max}` : hasMin ? `≥ ${effRule.min}` : `≤ ${effRule.max}`;
+        const msg = effRule.errorMessage?.trim() || `Giá trị phải là số nằm trong khoảng ${rangeTxt}.`;
+        return { valid: false, message: effRule.errorTitle ? `${effRule.errorTitle}: ${msg}` : msg };
+      }
+      return { valid: true };
+    }
+    if (effRule.type === 'textLength') {
+      const len = valStr.length;
+      const hasMin = typeof effRule.min === 'number' && Number.isFinite(effRule.min);
+      const hasMax = typeof effRule.max === 'number' && Number.isFinite(effRule.max);
+      if ((hasMin && len < effRule.min!) || (hasMax && len > effRule.max!)) {
+        const rangeTxt = hasMin && hasMax ? `từ ${effRule.min} đến ${effRule.max} ký tự` : hasMin ? `≥ ${effRule.min} ký tự` : `≤ ${effRule.max} ký tự`;
+        const msg = effRule.errorMessage?.trim() || `Độ dài văn bản phải ${rangeTxt} (hiện có ${len}).`;
+        return { valid: false, message: effRule.errorTitle ? `${effRule.errorTitle}: ${msg}` : msg };
+      }
+      return { valid: true };
+    }
+    return { valid: true };
+  }, []);
+
+  const commitCellEdit = useCallback((row: number, col: number): boolean => {
+    if (editingInitialValRef.current === null) return true;
+    const cell = activeSheet.getCell(row, col);
+    const currentRaw = getCellEditText(cell);
+    const check = validateCellInput(currentRaw, cell);
+    if (!check.valid) {
+      const orig = editingInitialValRef.current;
+      editingInitialValRef.current = null;
+      calcEngine.setWorkbook(workbook);
+      calcEngine.updateCell(activeSheet, row, col, orig);
+      setFormulaBarText(orig);
+      setVersion(v => v + 1);
+      showToast(`⛔ ${check.message || 'Giá trị không hợp lệ theo Data Validation.'}`);
+      return false;
+    }
+    editingInitialValRef.current = null;
+    saveSnapshot();
+    return true;
+  }, [activeSheet, calcEngine, saveSnapshot, showToast, validateCellInput, workbook]);
+
+  const parseA1RefSimple = (ref: string) => {
+    const m = ref.replace(/\$/g, '').trim().match(/^([A-Za-z]+)(\d+)$/);
+    if (!m) return null;
+    let col = 0;
+    const up = m[1].toUpperCase();
+    for (let i = 0; i < up.length; i++) col = col * 26 + (up.charCodeAt(i) - 64);
+    return { col, row: parseInt(m[2], 10) };
+  };
+
+  const renderPivotTable = useCallback((targetSheet: any, def: PivotTableDefinition): boolean => {
+    const srcSheet = workbook.sheets.find(s => s.id === def.sourceSheet || s.name === def.sourceSheet);
+    if (!srcSheet) {
+      showToast(`Không tìm thấy sheet nguồn "${def.sourceSheet}" của PivotTable.`);
+      return false;
+    }
+    const parts = def.sourceRange.replace(/.*!/, '').split(':');
+    const sRef = parseA1RefSimple(parts[0] || '');
+    const eRef = parseA1RefSimple(parts[1] || parts[0] || '');
+    if (!sRef || !eRef) {
+      showToast(`Vùng nguồn "${def.sourceRange}" không hợp lệ.`);
+      return false;
+    }
+    const sr = Math.min(sRef.row, eRef.row), er = Math.max(sRef.row, eRef.row);
+    const sc = Math.min(sRef.col, eRef.col), ec = Math.max(sRef.col, eRef.col);
+    const rowCol = Math.min(ec, sc + Math.max(0, def.rowField));
+    const valCol = Math.min(ec, sc + Math.max(0, def.valueField));
+    const hasColField = typeof def.colField === 'number' && def.colField >= 0;
+    const colFieldCol = hasColField ? Math.min(ec, sc + def.colField!) : -1;
+
+    // Clear previous rendered region cleanly before recalculating
+    const prevRows = Math.max(0, def.lastRowCount || 0);
+    const prevCols = Math.max(0, def.lastColCount || 0);
+    for (let rr = def.targetRow; rr < def.targetRow + prevRows; rr++) {
+      for (let cc = def.targetCol; cc < def.targetCol + prevCols; cc++) {
+        const old = targetSheet.getCell(rr, cc);
+        old.value = '';
+        old.formula = null;
+        old.format = {};
+      }
+    }
+
+    const rowHeader = String(srcSheet.getCell(sr, rowCol).value ?? getColName(rowCol));
+    const valHeader = String(srcSheet.getCell(sr, valCol).value ?? getColName(valCol));
+    const aggLabel = def.agg === 'sum' ? 'Sum' : def.agg === 'avg' ? 'Average' : 'Count';
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const evalAgg = (entry: { sum: number; count: number }) =>
+      def.agg === 'sum' ? round2(entry.sum) : def.agg === 'count' ? entry.count : (entry.count ? round2(entry.sum / entry.count) : 0);
+
+    let outRows = 0;
+    let outCols = 0;
+
+    if (!hasColField) {
+      const groups = new Map<string, { sum: number; count: number }>();
+      for (let r = sr + 1; r <= er; r++) {
+        const key = String(srcSheet.getCell(r, rowCol).value ?? '(Trống)');
+        const rawV = srcSheet.getCell(r, valCol).value;
+        const numV = typeof rawV === 'number' ? rawV : parseFloat(String(rawV ?? '').replace(/,/g, ''));
+        const entry = groups.get(key) || { sum: 0, count: 0 };
+        entry.count += 1;
+        if (Number.isFinite(numV)) entry.sum += numV;
+        groups.set(key, entry);
+      }
+      const h1 = targetSheet.getCell(def.targetRow, def.targetCol);
+      h1.value = rowHeader; h1.formula = null; h1.format = { ...(h1.format || {}), fontWeight: 'bold', backgroundColor: '#dbeafe' };
+      const h2 = targetSheet.getCell(def.targetRow, def.targetCol + 1);
+      h2.value = `${aggLabel} of ${valHeader}`; h2.formula = null; h2.format = { ...(h2.format || {}), fontWeight: 'bold', backgroundColor: '#dbeafe' };
+
+      let outR = def.targetRow + 1;
+      let grandSum = 0, grandCount = 0;
+      for (const [k, aggVal] of groups.entries()) {
+        const cKey = targetSheet.getCell(outR, def.targetCol);
+        cKey.value = k; cKey.formula = null;
+        const cVal = targetSheet.getCell(outR, def.targetCol + 1);
+        cVal.value = evalAgg(aggVal); cVal.formula = null;
+        grandSum += aggVal.sum;
+        grandCount += aggVal.count;
+        outR++;
+      }
+      const t1 = targetSheet.getCell(outR, def.targetCol);
+      t1.value = 'Tổng cộng'; t1.formula = null; t1.format = { ...(t1.format || {}), fontWeight: 'bold', backgroundColor: '#f1f5f9' };
+      const t2 = targetSheet.getCell(outR, def.targetCol + 1);
+      t2.value = evalAgg({ sum: grandSum, count: grandCount }); t2.formula = null; t2.format = { ...(t2.format || {}), fontWeight: 'bold', backgroundColor: '#f1f5f9' };
+      outRows = outR - def.targetRow + 1;
+      outCols = 2;
+    } else {
+      const colKeysSet = new Set<string>();
+      const matrix = new Map<string, Map<string, { sum: number; count: number }>>();
+      for (let r = sr + 1; r <= er; r++) {
+        const rKey = String(srcSheet.getCell(r, rowCol).value ?? '(Trống)');
+        const cKey = String(srcSheet.getCell(r, colFieldCol).value ?? '(Trống)');
+        const rawV = srcSheet.getCell(r, valCol).value;
+        const numV = typeof rawV === 'number' ? rawV : parseFloat(String(rawV ?? '').replace(/,/g, ''));
+        colKeysSet.add(cKey);
+        if (!matrix.has(rKey)) matrix.set(rKey, new Map());
+        const rMap = matrix.get(rKey)!;
+        const entry = rMap.get(cKey) || { sum: 0, count: 0 };
+        entry.count += 1;
+        if (Number.isFinite(numV)) entry.sum += numV;
+        rMap.set(cKey, entry);
+      }
+      const colKeys = Array.from(colKeysSet);
+      const colTotals = new Map<string, { sum: number; count: number }>();
+      const h0 = targetSheet.getCell(def.targetRow, def.targetCol);
+      h0.value = `${rowHeader} (${aggLabel} ${valHeader})`; h0.formula = null; h0.format = { fontWeight: 'bold', backgroundColor: '#dbeafe' };
+      colKeys.forEach((ck, ci) => {
+        const hc = targetSheet.getCell(def.targetRow, def.targetCol + 1 + ci);
+        hc.value = ck; hc.formula = null; hc.format = { fontWeight: 'bold', backgroundColor: '#dbeafe' };
+      });
+      const hTot = targetSheet.getCell(def.targetRow, def.targetCol + 1 + colKeys.length);
+      hTot.value = 'Tổng cộng'; hTot.formula = null; hTot.format = { fontWeight: 'bold', backgroundColor: '#bfdbfe' };
+
+      let outR = def.targetRow + 1;
+      let grandSum = 0, grandCount = 0;
+      for (const [rk, rMap] of matrix.entries()) {
+        const cRowLbl = targetSheet.getCell(outR, def.targetCol);
+        cRowLbl.value = rk; cRowLbl.formula = null;
+        let rowSum = 0, rowCount = 0;
+        colKeys.forEach((ck, ci) => {
+          const entry = rMap.get(ck) || { sum: 0, count: 0 };
+          const cellOut = targetSheet.getCell(outR, def.targetCol + 1 + ci);
+          cellOut.value = entry.count ? evalAgg(entry) : 0; cellOut.formula = null;
+          rowSum += entry.sum; rowCount += entry.count;
+          const ct = colTotals.get(ck) || { sum: 0, count: 0 };
+          ct.sum += entry.sum; ct.count += entry.count;
+          colTotals.set(ck, ct);
+        });
+        const cRowTot = targetSheet.getCell(outR, def.targetCol + 1 + colKeys.length);
+        cRowTot.value = evalAgg({ sum: rowSum, count: rowCount }); cRowTot.formula = null; cRowTot.format = { fontWeight: 'bold', backgroundColor: '#f8fafc' };
+        grandSum += rowSum; grandCount += rowCount;
+        outR++;
+      }
+      const f0 = targetSheet.getCell(outR, def.targetCol);
+      f0.value = 'Tổng cộng'; f0.formula = null; f0.format = { fontWeight: 'bold', backgroundColor: '#f1f5f9' };
+      colKeys.forEach((ck, ci) => {
+        const fc = targetSheet.getCell(outR, def.targetCol + 1 + ci);
+        fc.value = evalAgg(colTotals.get(ck) || { sum: 0, count: 0 }); fc.formula = null; fc.format = { fontWeight: 'bold', backgroundColor: '#f1f5f9' };
+      });
+      const fTot = targetSheet.getCell(outR, def.targetCol + 1 + colKeys.length);
+      fTot.value = evalAgg({ sum: grandSum, count: grandCount }); fTot.formula = null; fTot.format = { fontWeight: 'bold', backgroundColor: '#e2e8f0' };
+      outRows = outR - def.targetRow + 1;
+      outCols = colKeys.length + 2;
+    }
+
+    def.lastRowCount = outRows;
+    def.lastColCount = outCols;
+    def.updatedAt = new Date().toISOString();
+    return true;
+  }, [showToast, workbook]);
+
+  const refreshActiveSheetPivots = useCallback(() => {
+    if (!canEditSheet()) return;
+    const pivots: PivotTableDefinition[] = activeSheet.pivotTables || [];
+    if (pivots.length === 0) {
+      showToast('Trang tính này chưa có PivotTable để làm mới.');
+      return;
+    }
+    let okCount = 0;
+    for (const def of pivots) {
+      if (renderPivotTable(activeSheet, def)) okCount++;
+    }
+    calcEngine.setWorkbook(workbook);
+    calcEngine.rebuildAndRecalculate(activeSheet);
+    saveSnapshot();
+    setIsModifiedIndicator(true);
+    FileEngine.markModified();
+    setVersion(v => v + 1);
+    showToast(`Đã làm mới ${okCount}/${pivots.length} PivotTable từ dữ liệu nguồn mới nhất.`);
+  }, [activeSheet, calcEngine, canEditSheet, renderPivotTable, saveSnapshot, showToast, workbook]);
+
   const updateCell = (row: number, col: number, rawInput: string, commitSnapshot: boolean = true) => {
     if (!canEditSheet()) return;
+    if (commitSnapshot) {
+      const targetCell = activeSheet.getCell(row, col);
+      const check = validateCellInput(rawInput, targetCell);
+      if (!check.valid) {
+        showToast(`⛔ ${check.message || 'Giá trị không hợp lệ theo Data Validation.'}`);
+        return;
+      }
+    }
     calcEngine.setWorkbook(workbook);
     calcEngine.updateCell(activeSheet, row, col, rawInput);
     if (commitSnapshot) {
@@ -3746,6 +4037,10 @@ const ExcelApp = () => {
               orientation={pageOrientation}
               showGridlines={showGridlines}
               fitToPage={fitToPage}
+              printTitles={printTitles}
+              printHeader={printHeader}
+              printFooter={printFooter}
+              showPageBreaks={showPageBreaks}
               printAreaLabel={printArea ? `${getCellRef(Math.min(printArea.start.row, printArea.end.row), Math.min(printArea.start.col, printArea.end.col))}:${getCellRef(Math.max(printArea.start.row, printArea.end.row), Math.max(printArea.start.col, printArea.end.col))}` : ''}
               onToggleOrientation={() => {
                 setPageOrientation(prev => (prev === 'portrait' ? 'landscape' : 'portrait'));
@@ -3755,6 +4050,20 @@ const ExcelApp = () => {
               onToggleFitToPage={() => {
                 setFitToPage(prev => !prev);
                 showToast(!fitToPage ? 'Đã bật Fit to Page khi in.' : 'Đã tắt Fit to Page.');
+              }}
+              onTogglePrintTitles={() => {
+                setPrintTitles(prev => {
+                  showToast(!prev ? 'Đã bật lặp dòng tiêu đề 1 trên mỗi trang in.' : 'Đã tắt lặp dòng tiêu đề.');
+                  return !prev;
+                });
+              }}
+              onChangePrintHeader={(val) => setPrintHeader(val)}
+              onChangePrintFooter={(val) => setPrintFooter(val)}
+              onTogglePageBreaks={() => {
+                setShowPageBreaks(prev => {
+                  showToast(!prev ? 'Đã bật xem trước ngắt trang (đường nét đứt xanh).' : 'Đã tắt xem trước ngắt trang.');
+                  return !prev;
+                });
               }}
               onSetPrintArea={() => {
                 if (selectionRange) {
@@ -3884,10 +4193,30 @@ const ExcelApp = () => {
               onOpenDataValidation={() => {
                 if (!canEditSheet()) return;
                 const cell = activeSheet.getCell(activeCell.row, activeCell.col);
-                const existing: string[] = (cell.format as any)?.validationList || [];
-                setValidationInput(existing.join(', '));
+                const fmt = cell.format as any;
+                const existingRule = fmt?.validation;
+                if (existingRule) {
+                  setValidationType(existingRule.type || 'list');
+                  setValidationInput(Array.isArray(existingRule.list) ? existingRule.list.join(', ') : '');
+                  setValidationMin(existingRule.min !== undefined ? String(existingRule.min) : '');
+                  setValidationMax(existingRule.max !== undefined ? String(existingRule.max) : '');
+                  setValidationAllowBlank(existingRule.allowBlank !== false);
+                  setValidationErrorTitle(existingRule.errorTitle || '');
+                  setValidationErrorMsg(existingRule.errorMessage || '');
+                } else {
+                  const existingList: string[] = Array.isArray(fmt?.validationList) ? fmt.validationList : [];
+                  setValidationType('list');
+                  setValidationInput(existingList.join(', '));
+                  setValidationMin('');
+                  setValidationMax('');
+                  setValidationAllowBlank(true);
+                  setValidationErrorTitle('');
+                  setValidationErrorMsg('');
+                }
                 setValidationOpen(true);
               }}
+              pivotCount={(activeSheet.pivotTables || []).length}
+              onRefreshPivots={refreshActiveSheetPivots}
             />
           )}
           {activeTab === 'review' && (
@@ -3976,19 +4305,13 @@ const ExcelApp = () => {
             onFocus={() => setIsEditing(true)}
             onBlur={() => {
               setIsEditing(false);
-              if (editingInitialValRef.current !== null) {
-                editingInitialValRef.current = null;
-                saveSnapshot();
-              }
+              commitCellEdit(activeCell.row, activeCell.col);
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
                 setIsEditing(false);
-                if (editingInitialValRef.current !== null) {
-                  editingInitialValRef.current = null;
-                  saveSnapshot();
-                }
+                if (!commitCellEdit(activeCell.row, activeCell.col)) return;
                 const nextRow = Math.min(rowCount, activeCell.row + 1);
                 handleCellClickWithFont(nextRow, activeCell.col);
               } else if (e.key === 'Escape') {
@@ -4004,6 +4327,24 @@ const ExcelApp = () => {
             }}
             className="flex-1 bg-background border border-border h-6 px-2 text-sm outline-none focus:border-green-500"
           />
+        </div>
+      )}
+      {(activeSheet.pivotTables || []).length > 0 && (
+        <div className="h-7 border-b border-blue-200 bg-blue-50/80 flex items-center justify-between px-3 text-[11px] text-blue-900 shrink-0">
+          <div className="flex items-center gap-2 truncate">
+            <span className="font-semibold">📊 PivotTable động ({activeSheet.pivotTables.length})</span>
+            <span className="text-blue-700 truncate">
+              Nguồn: {activeSheet.pivotTables.map(p => `${p.sourceSheet}!${p.sourceRange}`).join(', ')}
+            </span>
+          </div>
+          <button
+            onClick={refreshActiveSheetPivots}
+            className="flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors shrink-0"
+            title="Đọc lại vùng nguồn và tính toán lại toàn bộ PivotTable"
+          >
+            <RefreshCw size={11} />
+            Làm mới Pivot (Refresh)
+          </button>
         </div>
       )}
       <div>
@@ -4354,6 +4695,35 @@ const ExcelApp = () => {
                     }
                   }
 
+                  const pageBreakRows = new Set<number>();
+                  const pageBreakCols = new Set<number>();
+                  if (showPageBreaks) {
+                    const maxPageH = pageOrientation === 'landscape' ? 680 : 960;
+                    const maxPageW = pageOrientation === 'landscape' ? 980 : 700;
+                    let accH = 0;
+                    for (let rr = 1; rr <= rowCount; rr++) {
+                      if (activeSheet.hiddenRows?.has(rr) || rowHeights[rr] === 0) continue;
+                      const h = rowHeights[rr] ?? 24;
+                      if (accH > 0 && accH + h > maxPageH) {
+                        pageBreakRows.add(rr - 1);
+                        accH = h;
+                      } else {
+                        accH += h;
+                      }
+                    }
+                    let accW = 0;
+                    for (let cc = 1; cc <= colCount; cc++) {
+                      if (colWidths[cc] === 0) continue;
+                      const w = colWidths[cc] ?? 96;
+                      if (accW > 0 && accW + w > maxPageW) {
+                        pageBreakCols.add(cc - 1);
+                        accW = w;
+                      } else {
+                        accW += w;
+                      }
+                    }
+                  }
+
                   return Array.from({ length: rowCount }).map((_, rIndex) => {
                     const r = rIndex + 1;
                     if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) return null;
@@ -4471,6 +4841,15 @@ const ExcelApp = () => {
                               if (r + rowSpan - 1 === maxR) cellStyle.borderBottom = dash;
                               if (c === minC) cellStyle.borderLeft = dash;
                               if (c + colSpan - 1 === maxC) cellStyle.borderRight = dash;
+                            }
+                          }
+
+                          if (showPageBreaks) {
+                            if (pageBreakRows.has(r + rowSpan - 1)) {
+                              cellStyle.borderBottom = '2px dashed #2563eb';
+                            }
+                            if (pageBreakCols.has(c + colSpan - 1)) {
+                              cellStyle.borderRight = '2px dashed #2563eb';
                             }
                           }
 
@@ -4610,10 +4989,7 @@ const ExcelApp = () => {
                                     }}
                                     onDoubleClick={() => setIsEditing(true)}
                                     onBlur={() => {
-                                      if (editingInitialValRef.current !== null) {
-                                        editingInitialValRef.current = null;
-                                        saveSnapshot();
-                                      }
+                                      commitCellEdit(r, c);
                                       setIsEditing(false);
                                     }}
                                     onMouseDown={(e) => {
@@ -4624,17 +5000,11 @@ const ExcelApp = () => {
                                     onKeyDown={(e) => {
                                       if (e.key === 'Enter') {
                                         e.preventDefault();
-                                        if (editingInitialValRef.current !== null) {
-                                          editingInitialValRef.current = null;
-                                          saveSnapshot();
-                                        }
+                                        if (!commitCellEdit(r, c)) return;
                                         handleCellNavigation(e.shiftKey ? -1 : 1, 0, false, false);
                                       } else if (e.key === 'Tab') {
                                         e.preventDefault();
-                                        if (editingInitialValRef.current !== null) {
-                                          editingInitialValRef.current = null;
-                                          saveSnapshot();
-                                        }
+                                        if (!commitCellEdit(r, c)) return;
                                         handleCellNavigation(0, e.shiftKey ? -1 : 1, false, false);
                                       } else if (e.key === 'F2') {
                                         e.preventDefault();
@@ -5069,59 +5439,40 @@ const ExcelApp = () => {
             headers={headers}
             onClose={() => setIsPivotTableOpen(false)}
             onCreate={(cfg) => {
+              if (cfg.locationType === 'existing' && !canEditSheet()) return;
               const parts = cfg.range.replace(/.*!/, '').split(':');
               const sRef = parseRef(parts[0] || '');
               const eRef = parseRef(parts[1] || parts[0] || '');
               if (!sRef || !eRef) return;
-              const sr = Math.min(sRef.row, eRef.row), er = Math.max(sRef.row, eRef.row);
-              const sc = Math.min(sRef.col, eRef.col), ec = Math.max(sRef.col, eRef.col);
-              const rowCol = Math.min(ec, sc + cfg.rowColIndex);
-              const valCol = Math.min(ec, sc + cfg.valueColIndex);
-              const rowHeader = String(activeSheet.getCell(sr, rowCol).value ?? colToL(rowCol));
-              const valHeader = String(activeSheet.getCell(sr, valCol).value ?? colToL(valCol));
-              const groups = new Map<string, { sum: number; count: number }>();
-              for (let r = sr + 1; r <= er; r++) {
-                const key = String(activeSheet.getCell(r, rowCol).value ?? '(Trống)');
-                const rawV = activeSheet.getCell(r, valCol).value;
-                const numV = typeof rawV === 'number' ? rawV : parseFloat(String(rawV ?? '').replace(/,/g, ''));
-                const entry = groups.get(key) || { sum: 0, count: 0 };
-                entry.count += 1;
-                if (Number.isFinite(numV)) entry.sum += numV;
-                groups.set(key, entry);
-              }
               const targetSheet = cfg.locationType === 'new'
                 ? workbook.addSheet(`Pivot_${workbook.sheets.length + 1}`)
                 : activeSheet;
               const dest = cfg.locationType === 'new'
                 ? { row: 1, col: 1 }
                 : (parseRef(cfg.location.replace(/.*!/, '')) || { row: 1, col: maxC + 2 });
-              const aggLabel = cfg.agg === 'sum' ? 'Sum' : cfg.agg === 'avg' ? 'Average' : 'Count';
-              const h1 = targetSheet.getCell(dest.row, dest.col);
-              h1.value = rowHeader; h1.format = { ...(h1.format || {}), bold: true, backgroundColor: '#dbeafe' };
-              const h2 = targetSheet.getCell(dest.row, dest.col + 1);
-              h2.value = `${aggLabel} of ${valHeader}`; h2.format = { ...(h2.format || {}), bold: true, backgroundColor: '#dbeafe' };
-              let outR = dest.row + 1;
-              let grandSum = 0, grandCount = 0;
-              for (const [k, aggVal] of groups.entries()) {
-                targetSheet.getCell(outR, dest.col).value = k;
-                const v = cfg.agg === 'sum' ? aggVal.sum : cfg.agg === 'count' ? aggVal.count : (aggVal.count ? aggVal.sum / aggVal.count : 0);
-                targetSheet.getCell(outR, dest.col + 1).value = Math.round(v * 100) / 100;
-                grandSum += aggVal.sum;
-                grandCount += aggVal.count;
-                outR++;
-              }
-              const t1 = targetSheet.getCell(outR, dest.col);
-              t1.value = 'Tổng cộng'; t1.format = { ...(t1.format || {}), bold: true, backgroundColor: '#f1f5f9' };
-              const grandVal = cfg.agg === 'sum' ? grandSum : cfg.agg === 'count' ? grandCount : (grandCount ? grandSum / grandCount : 0);
-              const t2 = targetSheet.getCell(outR, dest.col + 1);
-              t2.value = Math.round(grandVal * 100) / 100; t2.format = { ...(t2.format || {}), bold: true, backgroundColor: '#f1f5f9' };
+              const def: PivotTableDefinition = {
+                id: `pivot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                sourceSheet: activeSheet.name,
+                sourceRange: cfg.range.replace(/.*!/, '').trim(),
+                rowField: cfg.rowColIndex,
+                colField: cfg.colColIndex ?? null,
+                valueField: cfg.valueColIndex,
+                agg: cfg.agg,
+                targetRow: dest.row,
+                targetCol: dest.col,
+              };
+              if (!Array.isArray(targetSheet.pivotTables)) targetSheet.pivotTables = [];
+              targetSheet.pivotTables.push(def);
+              renderPivotTable(targetSheet, def);
               if (cfg.locationType === 'new') {
                 setActiveSheetId(targetSheet.id);
                 setSheetsVersion(v => v + 1);
               }
+              saveSnapshot();
               setIsModifiedIndicator(true);
               FileEngine.markModified();
               setVersion(v => v + 1);
+              showToast(`Đã tạo PivotTable từ ${def.sourceSheet}!${def.sourceRange}. Bấm "Làm mới Pivot" bất cứ lúc nào để cập nhật.`);
             }}
           />
         );
@@ -5463,36 +5814,172 @@ const ExcelApp = () => {
       {/* Data Validation Modal */}
       {validationOpen && (
         <div className="fixed inset-0 z-[9999] bg-black/45 flex items-center justify-center p-4" onClick={() => setValidationOpen(false)}>
-          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-[400px] p-5 flex flex-col gap-3 text-slate-800" onClick={e => e.stopPropagation()}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-[440px] p-5 flex flex-col gap-3 text-slate-800" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b pb-2">
-              <h3 className="text-sm font-bold">Data Validation (Dropdown List)</h3>
+              <h3 className="text-sm font-bold">Data Validation (Kiểm tra dữ liệu)</h3>
               <button onClick={() => setValidationOpen(false)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
             </div>
-            <div className="text-xs text-slate-600">
-              Nhập danh sách giá trị cách nhau bởi dấu phẩy (để trống để xóa validation):
+
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold text-slate-700">Loại quy tắc:</label>
+              <select
+                value={validationType}
+                onChange={e => setValidationType(e.target.value as 'none' | 'list' | 'number' | 'textLength')}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600 bg-white"
+              >
+                <option value="list">Danh sách (Dropdown List)</option>
+                <option value="number">Số (giữa Min và Max)</option>
+                <option value="textLength">Độ dài văn bản (Min - Max ký tự)</option>
+                <option value="none">Không giới hạn (Xóa validation)</option>
+              </select>
             </div>
-            <input
-              autoFocus
-              value={validationInput}
-              onChange={e => setValidationInput(e.target.value)}
-              placeholder="Đạt, Chưa đạt, Đang xử lý"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600"
-            />
+
+            {validationType === 'list' && (
+              <div className="flex flex-col gap-1">
+                <label className="text-xs text-slate-600">
+                  Nhập danh sách giá trị cách nhau bởi dấu phẩy:
+                </label>
+                <input
+                  autoFocus
+                  value={validationInput}
+                  onChange={e => setValidationInput(e.target.value)}
+                  placeholder="Đạt, Chưa đạt, Đang xử lý"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600"
+                />
+              </div>
+            )}
+
+            {(validationType === 'number' || validationType === 'textLength') && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-slate-600">
+                    {validationType === 'number' ? 'Giá trị tối thiểu (Min):' : 'Độ dài tối thiểu:'}
+                  </label>
+                  <input
+                    type="number"
+                    value={validationMin}
+                    onChange={e => setValidationMin(e.target.value)}
+                    placeholder="VD: 0"
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-slate-600">
+                    {validationType === 'number' ? 'Giá trị tối đa (Max):' : 'Độ dài tối đa:'}
+                  </label>
+                  <input
+                    type="number"
+                    value={validationMax}
+                    onChange={e => setValidationMax(e.target.value)}
+                    placeholder="VD: 100"
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600"
+                  />
+                </div>
+              </div>
+            )}
+
+            {validationType !== 'none' && (
+              <>
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={validationAllowBlank}
+                    onChange={e => setValidationAllowBlank(e.target.checked)}
+                    className="accent-green-700"
+                  />
+                  Cho phép để trống ô (Ignore blank)
+                </label>
+                <div className="border-t pt-2.5 flex flex-col gap-2">
+                  <div className="text-xs font-semibold text-slate-700">Thông báo lỗi tùy chỉnh (tùy chọn):</div>
+                  <input
+                    value={validationErrorTitle}
+                    onChange={e => setValidationErrorTitle(e.target.value)}
+                    placeholder="Tiêu đề lỗi (VD: Dữ liệu không hợp lệ)"
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600"
+                  />
+                  <input
+                    value={validationErrorMsg}
+                    onChange={e => setValidationErrorMsg(e.target.value)}
+                    placeholder="Nội dung cảnh báo khi người dùng nhập sai..."
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600"
+                  />
+                </div>
+              </>
+            )}
+
             <div className="flex justify-end gap-2 mt-1 text-xs">
               <button onClick={() => setValidationOpen(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-medium">Hủy</button>
               <button
                 onClick={() => {
                   if (!canEditSheet()) return;
-                  const list = validationInput.split(',').map(v => v.trim()).filter(Boolean);
+                  if (validationType === 'none') {
+                    applyFormatToSelection(cell => {
+                      if (!cell.format) return;
+                      delete (cell.format as any).validation;
+                      delete (cell.format as any).validationList;
+                    });
+                    saveSnapshot();
+                    setVersion(v => v + 1);
+                    setValidationOpen(false);
+                    showToast('Đã xóa Data Validation.');
+                    return;
+                  }
+                  const errTitle = validationErrorTitle.trim() || undefined;
+                  const errMsg = validationErrorMsg.trim() || undefined;
+                  if (validationType === 'list') {
+                    const list = validationInput.split(',').map(v => v.trim()).filter(Boolean);
+                    applyFormatToSelection(cell => {
+                      if (!cell.format) cell.format = {};
+                      if (list.length > 0) {
+                        (cell.format as any).validationList = list;
+                        (cell.format as any).validation = {
+                          type: 'list',
+                          list,
+                          allowBlank: validationAllowBlank,
+                          errorTitle: errTitle,
+                          errorMessage: errMsg,
+                        };
+                      } else {
+                        delete (cell.format as any).validationList;
+                        delete (cell.format as any).validation;
+                      }
+                    });
+                    saveSnapshot();
+                    setVersion(v => v + 1);
+                    setValidationOpen(false);
+                    showToast(list.length > 0 ? `Đã gắn dropdown (${list.length} lựa chọn).` : 'Đã xóa Data Validation.');
+                    return;
+                  }
+                  const minVal = validationMin.trim() !== '' ? Number(validationMin.trim()) : undefined;
+                  const maxVal = validationMax.trim() !== '' ? Number(validationMax.trim()) : undefined;
+                  if ((minVal !== undefined && !Number.isFinite(minVal)) || (maxVal !== undefined && !Number.isFinite(maxVal))) {
+                    showToast('Min/Max phải là số hợp lệ.');
+                    return;
+                  }
+                  if (minVal !== undefined && maxVal !== undefined && minVal > maxVal) {
+                    showToast('Giá trị Min không được lớn hơn Max.');
+                    return;
+                  }
                   applyFormatToSelection(cell => {
                     if (!cell.format) cell.format = {};
-                    if (list.length > 0) (cell.format as any).validationList = list;
-                    else delete (cell.format as any).validationList;
+                    delete (cell.format as any).validationList;
+                    (cell.format as any).validation = {
+                      type: validationType,
+                      min: minVal,
+                      max: maxVal,
+                      allowBlank: validationAllowBlank,
+                      errorTitle: errTitle,
+                      errorMessage: errMsg,
+                    };
                   });
                   saveSnapshot();
                   setVersion(v => v + 1);
                   setValidationOpen(false);
-                  showToast(list.length > 0 ? `Đã gắn dropdown (${list.length} lựa chọn).` : 'Đã xóa Data Validation.');
+                  showToast(
+                    validationType === 'number'
+                      ? `Đã áp dụng kiểm tra số (${minVal ?? '-∞'} → ${maxVal ?? '+∞'}).`
+                      : `Đã áp dụng độ dài văn bản (${minVal ?? 0} → ${maxVal ?? '∞'} ký tự).`
+                  );
                 }}
                 className="px-3 py-1.5 rounded-lg bg-green-700 hover:bg-green-800 text-white font-semibold"
               >

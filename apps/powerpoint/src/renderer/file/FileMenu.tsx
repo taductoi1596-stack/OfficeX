@@ -14,6 +14,7 @@ import { CommandDispatcher } from '../CommandDispatcher';
 import { OneDriveBrowserModal } from './onedrive/OneDriveBrowserModal';
 import { OneDriveAuthEngine } from './onedrive/OneDriveAuthEngine';
 import { OneDriveSyncEngine } from './onedrive/OneDriveSyncEngine';
+import { CloudDocumentsPanel } from './CloudDocumentsPanel';
 // Removed RenderEngine import for PPT
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -920,7 +921,7 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       {/* ── RIGHT COLUMN: SELECTED PLACE CONTENT ───────────────────────────── */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 18, overflowY: 'auto' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontSize: 14, fontWeight: 700, color: '#1F2937' }}>🖥️ Local Computer Storage (This PC)</div>
           <button
@@ -934,6 +935,8 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
             </div>
           </button>
         </div>
+
+        <CloudDocumentsPanel mode="open" onClose={onClose} />
       </div>
 
       {/* ── RECOVER FILES MODAL ──────────────────────────────────────────── */}
@@ -1087,7 +1090,8 @@ function SavePanel({ autoSave, onToggleAutoSave, onClose }: { autoSave: boolean;
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 600 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680 }}>
+      <CloudDocumentsPanel mode="save" onClose={onClose} />
       <ActionBtn icon="💾" label="Save" desc="Save current Presentation" shortcut="Ctrl+S" cmd={() => handleSave('PPT.FILE.SAVE')} />
       <ActionBtn icon="📋" label="Save a Copy" desc="Save a duplicate without changing current file" cmd={() => handleSave('PPT.FILE.SAVE_COPY')} />
       <ActionBtn icon="⏩" label="Save Incremental" desc="Save only changes since last save" cmd={() => handleSave('PPT.FILE.SAVE.QUICK')} />
@@ -1367,6 +1371,21 @@ function HistoryPanel() {
 
 // ─── 9. EXPORT PANEL ─────────────────────────────────────────────────────────
 function ExportPanel({ onClose }: { onClose: () => void }) {
+  const [exportingZip, setExportingZip] = useState(false);
+  const [zipStatus, setZipStatus] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+
+  const handleExportZip = async () => {
+    setExportingZip(true);
+    setZipStatus(null);
+    const res = await FileEngine.exportAllSlidesPngZip();
+    setExportingZip(false);
+    if (res.ok) {
+      setZipStatus({ type: 'ok', text: `Đã xuất ${res.count} slide thành ${res.fileName}!` });
+    } else {
+      setZipStatus({ type: 'error', text: res.error || 'Xuất ZIP PNG thất bại.' });
+    }
+  };
+
   const formats = [
     { icon: '📕', label: 'PDF Presentation',      desc: 'Fixed layout, universal',       cmd: 'PPT.FILE.EXPORT.PDF',       tag: 'Popular' },
     { icon: '📄', label: 'PDF/A (Archive)',   desc: 'ISO archival standard',         cmd: 'PPT.FILE.EXPORT.PDF.PDFA' },
@@ -1380,25 +1399,68 @@ function ExportPanel({ onClose }: { onClose: () => void }) {
   ];
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12, alignContent: 'start' }}>
-      {formats.map(f => (
-        <button
-          key={f.cmd}
-          onClick={async () => { await CommandDispatcher.dispatch(f.cmd); onClose(); }}
-          style={S.gridBtn()}
-          onMouseEnter={e => hoverEnter(e)}
-          onMouseLeave={hoverLeave}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {zipStatus && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            fontSize: 12,
+            fontWeight: 600,
+            border: `1px solid ${zipStatus.type === 'ok' ? '#BBF7D0' : '#FECACA'}`,
+            background: zipStatus.type === 'ok' ? '#F0FDF4' : '#FEF2F2',
+            color: zipStatus.type === 'ok' ? '#166534' : '#991B1B',
+          }}
         >
-          <span style={{ fontSize: 26, flexShrink: 0 }}>{f.icon}</span>
+          {zipStatus.text}
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12, alignContent: 'start' }}>
+        <button
+          onClick={() => void handleExportZip()}
+          disabled={exportingZip}
+          style={{
+            ...S.gridBtn(),
+            border: '1px solid #2B579A',
+            background: '#EEF3FB',
+            opacity: exportingZip ? 0.7 : 1,
+          }}
+          onMouseEnter={e => hoverEnter(e)}
+          onMouseLeave={e => {
+            const el = e.currentTarget as HTMLElement;
+            el.style.borderColor = '#2B579A';
+            el.style.background = '#EEF3FB';
+            el.style.boxShadow = 'none';
+          }}
+        >
+          <span style={{ fontSize: 26, flexShrink: 0 }}>{exportingZip ? '⏳' : '📦'}</span>
           <div style={{ flex: 1 }}>
             <div style={{ ...S.label(13), display: 'flex', alignItems: 'center', gap: 8 }}>
-              {f.label}
-              {f.tag && <span style={S.tag('#2B579A', '#EEF3FB')}>{f.tag}</span>}
+              {exportingZip ? 'Đang đóng gói ZIP...' : 'Tất cả Slide (ZIP PNG)'}
+              <span style={S.tag('#fff', '#2B579A')}>ZIP</span>
             </div>
-            <div style={S.desc()}>{f.desc}</div>
+            <div style={S.desc()}>Xuất slide-01.png, slide-02.png... thành file .zip</div>
           </div>
         </button>
-      ))}
+        {formats.map(f => (
+          <button
+            key={f.cmd}
+            onClick={async () => { await CommandDispatcher.dispatch(f.cmd); onClose(); }}
+            style={S.gridBtn()}
+            onMouseEnter={e => hoverEnter(e)}
+            onMouseLeave={hoverLeave}
+          >
+            <span style={{ fontSize: 26, flexShrink: 0 }}>{f.icon}</span>
+            <div style={{ flex: 1 }}>
+              <div style={{ ...S.label(13), display: 'flex', alignItems: 'center', gap: 8 }}>
+                {f.label}
+                {f.tag && <span style={S.tag('#2B579A', '#EEF3FB')}>{f.tag}</span>}
+              </div>
+              <div style={S.desc()}>{f.desc}</div>
+            </div>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -1415,22 +1477,25 @@ function SharePanel({ onClose }: { onClose: () => void }) {
   ];
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignContent: 'start' }}>
-      {channels.map(b => (
-        <button
-          key={b.label}
-          onClick={async () => { await CommandDispatcher.dispatch(b.cmd); onClose(); }}
-          style={S.gridBtn()}
-          onMouseEnter={e => hoverEnter(e)}
-          onMouseLeave={hoverLeave}
-        >
-          <span style={{ fontSize: 24, flexShrink: 0 }}>{b.icon}</span>
-          <div>
-            <div style={S.label(13)}>{b.label}</div>
-            <div style={S.desc()}>{b.desc}</div>
-          </div>
-        </button>
-      ))}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 760 }}>
+      <CloudDocumentsPanel mode="share" onClose={onClose} />
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignContent: 'start' }}>
+        {channels.map(b => (
+          <button
+            key={b.label}
+            onClick={async () => { await CommandDispatcher.dispatch(b.cmd); onClose(); }}
+            style={S.gridBtn()}
+            onMouseEnter={e => hoverEnter(e)}
+            onMouseLeave={hoverLeave}
+          >
+            <span style={{ fontSize: 24, flexShrink: 0 }}>{b.icon}</span>
+            <div>
+              <div style={S.label(13)}>{b.label}</div>
+              <div style={S.desc()}>{b.desc}</div>
+            </div>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

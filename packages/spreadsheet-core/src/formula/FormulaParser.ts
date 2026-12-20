@@ -8,6 +8,10 @@ function splitTopLevelArgs(input: string): string[] {
   for (let i = 0; i < input.length; i++) {
     const ch = input[i];
     if (ch === '"') {
+      if (inQuotes && input[i + 1] === '"') {
+        i++;
+        continue;
+      }
       inQuotes = !inQuotes;
     } else if (!inQuotes) {
       if (ch === '(') depth++;
@@ -32,7 +36,101 @@ function toNum(v: any): number {
 }
 
 function isExcelError(v: any): v is string {
-  return typeof v === 'string' && /^#(DIV\/0!|VALUE!|NAME\?|REF!|N\/A|NUM!|NULL!|ERROR!)$/.test(v);
+  return typeof v === 'string' && /^#(DIV\/0!|VALUE!|NAME\?|REF!|N\/A|NUM!|NULL!|ERROR!|CALC!|SPILL!)$/.test(v);
+}
+
+function isSimpleRangeExpr(arg: string): boolean {
+  const s = arg.trim();
+  if (!s || s.includes('(') || !s.includes(':')) return false;
+  // Exclude comparisons or arithmetic around ranges like A1:A5>10
+  return /^(?:'[^']+'|[A-Za-z0-9_]+)?!?\$?[A-Z]+\$?[0-9]+:\$?[A-Z]+\$?[0-9]+$/i.test(s);
+}
+
+function flattenAny(v: any): any[] {
+  if (Array.isArray(v)) {
+    const out: any[] = [];
+    for (const item of v) out.push(...flattenAny(item));
+    return out;
+  }
+  return [v];
+}
+
+function formatTopLevelResult(val: any): any {
+  if (!Array.isArray(val)) return val;
+  if (val.length === 0) return '';
+  if (Array.isArray(val[0])) {
+    const mat = val as any[][];
+    if (mat.length === 1 && mat[0].length === 1) return mat[0][0] ?? '';
+    return mat
+      .map(row => row.map(c => (c === null || c === undefined ? '' : String(c))).join(', '))
+      .join('; ');
+  }
+  if (val.length === 1) return val[0] ?? '';
+  return val.map(c => (c === null || c === undefined ? '' : String(c))).join(', ');
+}
+
+function compareScalarEq(a: any, b: any): boolean {
+  if (a === null || a === undefined) a = '';
+  if (b === null || b === undefined) b = '';
+  const aStr = String(a).trim();
+  const bStr = String(b).trim();
+  if (aStr !== '' && bStr !== '') {
+    const na = Number(aStr);
+    const nb = Number(bStr);
+    if (!isNaN(na) && !isNaN(nb)) return na === nb;
+  }
+  if (typeof a === 'boolean' || typeof b === 'boolean') {
+    return Boolean(a) === Boolean(b);
+  }
+  return String(a).toLowerCase() === String(b).toLowerCase();
+}
+
+function compareScalarOrd(a: any, b: any): number {
+  const aEmpty = a === null || a === undefined || a === '';
+  const bEmpty = b === null || b === undefined || b === '';
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+  const na = Number(String(a).trim());
+  const nb = Number(String(b).trim());
+  const aIsNum = typeof a === 'number' || (typeof a === 'string' && a.trim() !== '' && !isNaN(na));
+  const bIsNum = typeof b === 'number' || (typeof b === 'string' && b.trim() !== '' && !isNaN(nb));
+  if (aIsNum && bIsNum) return na - nb;
+  if (aIsNum) return -1;
+  if (bIsNum) return 1;
+  return String(a).toLowerCase().localeCompare(String(b).toLowerCase());
+}
+
+function evalScalarComparison(left: any, op: string, right: any): boolean | string {
+  if (isExcelError(left)) return left;
+  if (isExcelError(right)) return right;
+  const lEmpty = left === null || left === undefined || left === '';
+  const rEmpty = right === null || right === undefined || right === '';
+  const lNum = typeof left === 'number' ? left : Number(left);
+  const rNum = typeof right === 'number' ? right : Number(right);
+  const bothNum = !lEmpty && !rEmpty && !isNaN(lNum) && !isNaN(rNum);
+  const a: any = bothNum ? lNum : String(left ?? '').toLowerCase();
+  const b: any = bothNum ? rNum : String(right ?? '').toLowerCase();
+  if (op === '=') return a === b;
+  if (op === '<>') return a !== b;
+  if (op === '<') return a < b;
+  if (op === '>') return a > b;
+  if (op === '<=') return a <= b;
+  if (op === '>=') return a >= b;
+  return false;
+}
+
+function toBoolValue(v: any): boolean | string {
+  if (isExcelError(v)) return v;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return !isNaN(v) && v !== 0;
+  if (v === null || v === undefined || v === '') return false;
+  const s = String(v).trim().toUpperCase();
+  if (s === 'TRUE') return true;
+  if (s === 'FALSE') return false;
+  const n = Number(s);
+  if (!isNaN(n)) return n !== 0;
+  return '#VALUE!';
 }
 
 function toNumStrict(v: any): number | string {
@@ -90,14 +188,34 @@ function expandRangeRefs(rangeStr: string): { row: number; col: number; ref: str
 }
 
 function matchCriteria(val: any, criteriaRaw: any): boolean {
+  if (isExcelError(criteriaRaw)) return false;
   const critStr = String(criteriaRaw ?? '').trim();
   const opMatch = critStr.match(/^(>=|<=|<>|>|<|=)(.*)$/);
   if (opMatch) {
     const [, op, rhs] = opMatch;
     const rhsTrim = rhs.trim();
+    if (rhsTrim === '') {
+      const valEmpty = val === null || val === undefined || val === '';
+      if (op === '=') return valEmpty;
+      if (op === '<>') return !valEmpty;
+      return false;
+    }
+    if (isExcelError(val)) return op === '<>' ? val !== rhsTrim : val === rhsTrim;
+    const valEmpty = val === null || val === undefined || String(val).trim() === '';
     const rhsNum = Number(rhsTrim);
     const lhsNum = Number(val);
-    const cmpNum = !isNaN(rhsNum) && rhsTrim !== '' && val !== '' && val !== null && !isNaN(lhsNum);
+    const cmpNum = !isNaN(rhsNum) && !valEmpty && !isNaN(lhsNum);
+    if (op === '<>' && rhsTrim.includes('*') || op === '<>' && rhsTrim.includes('?')) {
+      const escaped = rhsTrim.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+      return !new RegExp(`^${escaped}$`, 'i').test(String(val ?? ''));
+    }
+    if (op === '=' && (rhsTrim.includes('*') || rhsTrim.includes('?'))) {
+      const escaped = rhsTrim.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+      return new RegExp(`^${escaped}$`, 'i').test(String(val ?? ''));
+    }
+    if (!cmpNum && (op === '>' || op === '<' || op === '>=' || op === '<=')) {
+      if (valEmpty || !isNaN(rhsNum)) return false;
+    }
     const a: any = cmpNum ? lhsNum : String(val ?? '').toLowerCase();
     const b: any = cmpNum ? rhsNum : rhsTrim.toLowerCase();
     if (op === '>') return a > b;
@@ -107,12 +225,15 @@ function matchCriteria(val: any, criteriaRaw: any): boolean {
     if (op === '<>') return a !== b;
     return a === b;
   }
+  if (critStr === '') {
+    return val === null || val === undefined || val === '';
+  }
   if (critStr.includes('*') || critStr.includes('?')) {
     const escaped = critStr.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
     return new RegExp(`^${escaped}$`, 'i').test(String(val ?? ''));
   }
   const nCrit = Number(critStr);
-  if (!isNaN(nCrit) && critStr !== '' && val !== '' && val !== null && !isNaN(Number(val))) {
+  if (!isNaN(nCrit) && val !== '' && val !== null && val !== undefined && !isNaN(Number(val))) {
     return Number(val) === nCrit;
   }
   return String(val ?? '').toLowerCase() === critStr.toLowerCase();
@@ -156,72 +277,174 @@ export class FormulaParser {
     const expr = formula.slice(1).trim();
     if (!expr) return '';
     try {
-      return this.evalExpression(expr, getCellValue);
+      const res = this.evalExpression(expr, getCellValue, new Map());
+      return formatTopLevelResult(res);
     } catch {
       return '#VALUE!';
     }
   }
 
-  private collectArgRawValues(args: string[], getCellValue: (ref: string) => any): any[] {
+  private rangeToMatrix(rangeStr: string, getCellValue: (ref: string) => any): any[][] | null {
+    const cells = expandRangeRefs(rangeStr);
+    if (!cells || cells.length === 0) return null;
+    const minR = Math.min(...cells.map(c => c.row));
+    const maxR = Math.max(...cells.map(c => c.row));
+    const minC = Math.min(...cells.map(c => c.col));
+    const maxC = Math.max(...cells.map(c => c.col));
+    const mat: any[][] = [];
+    for (let r = minR; r <= maxR; r++) {
+      const row: any[] = [];
+      for (let c = minC; c <= maxC; c++) {
+        const match = cells.find(x => x.row === r && x.col === c);
+        row.push(match ? getCellValue(match.ref) : null);
+      }
+      mat.push(row);
+    }
+    return mat;
+  }
+
+  private evalToMatrix(arg: string, getCellValue: (ref: string) => any, scope: Map<string, any>): any[][] | null {
+    const trimmed = (arg || '').trim();
+    if (!trimmed) return null;
+    if (isSimpleRangeExpr(trimmed)) {
+      return this.rangeToMatrix(trimmed, getCellValue);
+    }
+    const val = this.evalExpression(trimmed, getCellValue, scope);
+    if (isExcelError(val)) return [[val]];
+    if (Array.isArray(val)) {
+      if (val.length === 0) return [];
+      if (Array.isArray(val[0])) return val as any[][];
+      return (val as any[]).map(x => [x]);
+    }
+    return [[val]];
+  }
+
+  private evalFilterInclude(arg: string, getCellValue: (ref: string) => any, scope: Map<string, any>): any[] | string {
+    const trimmed = (arg || '').trim();
+    if (!trimmed) return '#VALUE!';
+
+    // Support top-level range comparison expressions such as B1:B10>10, A1:A5="Hanoi", A1:A5<>""
+    let depth = 0;
+    let inQ = false;
+    let opIdx = -1;
+    let opStr = '';
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (ch === '"') {
+        if (inQ && trimmed[i + 1] === '"') { i++; continue; }
+        inQ = !inQ;
+      } else if (!inQ) {
+        if (ch === '(') depth++;
+        else if (ch === ')') depth = Math.max(0, depth - 1);
+        else if (depth === 0) {
+          const two = trimmed.slice(i, i + 2);
+          if (two === '>=' || two === '<=' || two === '<>') {
+            opIdx = i; opStr = two; break;
+          }
+          if (ch === '=' || ch === '>' || ch === '<') {
+            opIdx = i; opStr = ch; break;
+          }
+        }
+      }
+    }
+
+    if (opIdx > 0) {
+      const lhsExpr = trimmed.slice(0, opIdx).trim();
+      const rhsExpr = trimmed.slice(opIdx + opStr.length).trim();
+      const lhsMat = this.evalToMatrix(lhsExpr, getCellValue, scope);
+      const rhsMat = this.evalToMatrix(rhsExpr, getCellValue, scope);
+      if (lhsMat && lhsMat.length > 0) {
+        const lhsFlat = flattenAny(lhsMat);
+        const rhsFlat = rhsMat ? flattenAny(rhsMat) : [this.evalExpression(rhsExpr, getCellValue, scope)];
+        if (rhsFlat.length === 1) {
+          const res: any[] = [];
+          for (const lv of lhsFlat) {
+            const cmp = evalScalarComparison(lv, opStr, rhsFlat[0]);
+            if (typeof cmp === 'string') return cmp;
+            res.push(cmp);
+          }
+          return res;
+        }
+        if (rhsFlat.length === lhsFlat.length) {
+          const res: any[] = [];
+          for (let i = 0; i < lhsFlat.length; i++) {
+            const cmp = evalScalarComparison(lhsFlat[i], opStr, rhsFlat[i]);
+            if (typeof cmp === 'string') return cmp;
+            res.push(cmp);
+          }
+          return res;
+        }
+        return '#VALUE!';
+      }
+    }
+
+    const mat = this.evalToMatrix(trimmed, getCellValue, scope);
+    if (!mat) return '#VALUE!';
+    return flattenAny(mat);
+  }
+
+  private collectArgRawValues(args: string[], getCellValue: (ref: string) => any, scope: Map<string, any> = new Map()): any[] {
     const out: any[] = [];
     for (const arg of args) {
       if (!arg) continue;
-      if (!arg.includes('(') && arg.includes(':')) {
+      if (isSimpleRangeExpr(arg)) {
         const rangeCells = expandRangeRefs(arg);
         if (rangeCells) {
           for (const rc of rangeCells) out.push(getCellValue(rc.ref));
           continue;
         }
       }
-      out.push(this.evalExpression(arg, getCellValue));
+      const val = this.evalExpression(arg, getCellValue, scope);
+      if (Array.isArray(val)) out.push(...flattenAny(val));
+      else out.push(val);
     }
     return out;
   }
 
-  private collectNumericValues(args: string[], getCellValue: (ref: string) => any): number[] {
+  private collectNumericValues(args: string[], getCellValue: (ref: string) => any, scope: Map<string, any> = new Map()): number[] {
     const nums: number[] = [];
-    for (const v of this.collectArgRawValues(args, getCellValue)) {
+    for (const v of this.collectArgRawValues(args, getCellValue, scope)) {
       if (typeof v === 'number' && !isNaN(v)) nums.push(v);
       else if (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v))) nums.push(Number(v));
     }
     return nums;
   }
 
-  private evalFunction(nameUpper: string, args: string[], getCellValue: (ref: string) => any): any {
-    const ev = (i: number) => (i < args.length ? this.evalExpression(args[i], getCellValue) : undefined);
+  private evalFunction(nameUpper: string, args: string[], getCellValue: (ref: string) => any, scope: Map<string, any> = new Map()): any {
+    const ev = (i: number) => (i < args.length ? this.evalExpression(args[i], getCellValue, scope) : undefined);
 
     switch (nameUpper) {
       case 'SUM': {
-        const raw = this.collectArgRawValues(args, getCellValue);
+        const raw = this.collectArgRawValues(args, getCellValue, scope);
         const err = raw.find(isExcelError);
         if (err) return err;
-        return this.collectNumericValues(args, getCellValue).reduce((a, b) => a + b, 0);
+        return this.collectNumericValues(args, getCellValue, scope).reduce((a, b) => a + b, 0);
       }
       case 'AVERAGE': {
-        const raw = this.collectArgRawValues(args, getCellValue);
+        const raw = this.collectArgRawValues(args, getCellValue, scope);
         const err = raw.find(isExcelError);
         if (err) return err;
-        const vals = this.collectNumericValues(args, getCellValue);
+        const vals = this.collectNumericValues(args, getCellValue, scope);
         return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : '#DIV/0!';
       }
       case 'COUNT':
-        return this.collectNumericValues(args, getCellValue).length;
+        return this.collectNumericValues(args, getCellValue, scope).length;
       case 'COUNTA':
-        return this.collectArgRawValues(args, getCellValue).filter(v => v !== null && v !== undefined && v !== '').length;
+        return this.collectArgRawValues(args, getCellValue, scope).filter(v => v !== null && v !== undefined && v !== '').length;
       case 'COUNTBLANK':
-        return this.collectArgRawValues(args, getCellValue).filter(v => v === null || v === undefined || v === '').length;
+        return this.collectArgRawValues(args, getCellValue, scope).filter(v => v === null || v === undefined || v === '').length;
       case 'MAX': {
-        const raw = this.collectArgRawValues(args, getCellValue);
+        const raw = this.collectArgRawValues(args, getCellValue, scope);
         const err = raw.find(isExcelError);
         if (err) return err;
-        const vals = this.collectNumericValues(args, getCellValue);
+        const vals = this.collectNumericValues(args, getCellValue, scope);
         return vals.length ? Math.max(...vals) : 0;
       }
       case 'MIN': {
-        const raw = this.collectArgRawValues(args, getCellValue);
+        const raw = this.collectArgRawValues(args, getCellValue, scope);
         const err = raw.find(isExcelError);
         if (err) return err;
-        const vals = this.collectNumericValues(args, getCellValue);
+        const vals = this.collectNumericValues(args, getCellValue, scope);
         return vals.length ? Math.min(...vals) : 0;
       }
       case 'ROUND': {
@@ -299,10 +522,51 @@ export class FormulaParser {
         return cond ? (ev(1) ?? true) : (args.length > 2 ? ev(2) : false);
       }
       case 'IFS': {
+        if (args.length < 2 || args.length % 2 !== 0) return '#VALUE!';
         for (let i = 0; i + 1 < args.length; i += 2) {
-          if (Boolean(ev(i))) return ev(i + 1);
+          const cond = toBoolValue(ev(i));
+          if (typeof cond === 'string') return cond;
+          if (cond) return ev(i + 1);
         }
         return '#N/A';
+      }
+      case 'SWITCH': {
+        if (args.length < 3) return '#VALUE!';
+        const exprVal = ev(0);
+        if (isExcelError(exprVal)) return exprVal;
+        let i = 1;
+        for (; i + 1 < args.length; i += 2) {
+          const caseVal = ev(i);
+          if (isExcelError(caseVal)) return caseVal;
+          if (compareScalarEq(exprVal, caseVal)) {
+            return ev(i + 1);
+          }
+        }
+        return i < args.length ? ev(i) : '#N/A';
+      }
+      case 'LET': {
+        if (args.length < 3 || args.length % 2 === 0) return '#VALUE!';
+        const localScope = new Map(scope);
+        for (let i = 0; i + 1 < args.length; i += 2) {
+          const varName = (args[i] || '').trim().toUpperCase();
+          if (!/^[A-Z_][A-Z0-9_.]*$/.test(varName) || /^[A-Z]+[0-9]+$/.test(varName)) {
+            return '#NAME?';
+          }
+          const valArg = (args[i + 1] || '').trim();
+          let boundVal: any;
+          if (isSimpleRangeExpr(valArg)) {
+            boundVal = this.rangeToMatrix(valArg, getCellValue) ?? '#REF!';
+          } else {
+            boundVal = this.evalExpression(valArg, getCellValue, localScope);
+          }
+          if (isExcelError(boundVal)) return boundVal;
+          localScope.set(varName, boundVal);
+        }
+        const finalExpr = (args[args.length - 1] || '').trim();
+        if (isSimpleRangeExpr(finalExpr)) {
+          return this.rangeToMatrix(finalExpr, getCellValue) ?? '#REF!';
+        }
+        return this.evalExpression(finalExpr, getCellValue, localScope);
       }
       case 'IFERROR': {
         const v = ev(0);
@@ -315,14 +579,14 @@ export class FormulaParser {
         return v;
       }
       case 'AND':
-        return this.collectArgRawValues(args, getCellValue).every(Boolean);
+        return this.collectArgRawValues(args, getCellValue, scope).every(Boolean);
       case 'OR':
-        return this.collectArgRawValues(args, getCellValue).some(Boolean);
+        return this.collectArgRawValues(args, getCellValue, scope).some(Boolean);
       case 'NOT':
         return !Boolean(ev(0));
       case 'ISBLANK': {
         const raw = args[0]?.trim() || '';
-        const v = (raw && !raw.includes('(') && !raw.includes(':')) ? getCellValue(raw) : ev(0);
+        const v = (raw && !raw.includes('(') && !raw.includes(':') && !scope.has(raw.toUpperCase())) ? getCellValue(raw) : ev(0);
         return v === null || v === undefined || v === '';
       }
       case 'ISNUMBER': {
@@ -338,8 +602,26 @@ export class FormulaParser {
       case 'ISNA':
         return ev(0) === '#N/A';
       case 'CONCAT':
-      case 'CONCATENATE':
-        return this.collectArgRawValues(args, getCellValue).map(v => (v == null ? '' : String(v))).join('');
+      case 'CONCATENATE': {
+        const raw = this.collectArgRawValues(args, getCellValue, scope);
+        const err = raw.find(isExcelError);
+        if (err) return err;
+        return raw.map(v => (v == null ? '' : String(v))).join('');
+      }
+      case 'TEXTJOIN': {
+        if (args.length < 3) return '#VALUE!';
+        const delim = ev(0);
+        if (isExcelError(delim)) return delim;
+        const ignoreEmptyRaw = toBoolValue(ev(1));
+        if (typeof ignoreEmptyRaw === 'string') return ignoreEmptyRaw;
+        const rawItems = this.collectArgRawValues(args.slice(2), getCellValue, scope);
+        const err = rawItems.find(isExcelError);
+        if (err) return err;
+        const parts = rawItems
+          .filter(v => !ignoreEmptyRaw || (v !== null && v !== undefined && String(v) !== ''))
+          .map(v => (v === null || v === undefined ? '' : String(v)));
+        return parts.join(String(delim ?? ''));
+      }
       case 'LEN':
         return String(ev(0) ?? '').length;
       case 'LOWER':
@@ -483,16 +765,22 @@ export class FormulaParser {
         return cells.filter(c => matchCriteria(getCellValue(c.ref), crit)).length;
       }
       case 'COUNTIFS': {
-        if (args.length < 2) return 0;
+        if (args.length < 2 || args.length % 2 !== 0) return '#VALUE!';
         const base = expandRangeRefs(args[0] || '');
-        if (!base) return 0;
+        if (!base) return '#VALUE!';
+        const pairs: Array<{ cells: { row: number; col: number; ref: string }[]; crit: any }> = [];
+        for (let p = 0; p + 1 < args.length; p += 2) {
+          const rCells = expandRangeRefs(args[p] || '');
+          if (!rCells || rCells.length !== base.length) return '#VALUE!';
+          const crit = ev(p + 1);
+          if (isExcelError(crit)) return crit;
+          pairs.push({ cells: rCells, crit });
+        }
         let matched = 0;
         for (let i = 0; i < base.length; i++) {
           let ok = true;
-          for (let p = 0; p + 1 < args.length; p += 2) {
-            const rCells = expandRangeRefs(args[p] || '');
-            const crit = ev(p + 1);
-            if (!rCells || !rCells[i] || !matchCriteria(getCellValue(rCells[i].ref), crit)) { ok = false; break; }
+          for (const pair of pairs) {
+            if (!matchCriteria(getCellValue(pair.cells[i].ref), pair.crit)) { ok = false; break; }
           }
           if (ok) matched++;
         }
@@ -527,18 +815,28 @@ export class FormulaParser {
         return sum;
       }
       case 'SUMIFS': {
-        if (args.length < 3) return 0;
+        if (args.length < 3 || args.length % 2 === 0) return '#VALUE!';
         const sumCells = expandRangeRefs(args[0] || '');
-        if (!sumCells) return 0;
+        if (!sumCells) return '#VALUE!';
+        const pairs: Array<{ cells: { row: number; col: number; ref: string }[]; crit: any }> = [];
+        for (let p = 1; p + 1 < args.length; p += 2) {
+          const rCells = expandRangeRefs(args[p] || '');
+          if (!rCells || rCells.length !== sumCells.length) return '#VALUE!';
+          const crit = ev(p + 1);
+          if (isExcelError(crit)) return crit;
+          pairs.push({ cells: rCells, crit });
+        }
         let sum = 0;
         for (let i = 0; i < sumCells.length; i++) {
           let ok = true;
-          for (let p = 1; p + 1 < args.length; p += 2) {
-            const rCells = expandRangeRefs(args[p] || '');
-            const crit = ev(p + 1);
-            if (!rCells || !rCells[i] || !matchCriteria(getCellValue(rCells[i].ref), crit)) { ok = false; break; }
+          for (const pair of pairs) {
+            if (!matchCriteria(getCellValue(pair.cells[i].ref), pair.crit)) { ok = false; break; }
           }
-          if (ok) sum += toNum(getCellValue(sumCells[i].ref));
+          if (ok) {
+            const val = getCellValue(sumCells[i].ref);
+            if (isExcelError(val)) return val;
+            sum += toNum(val);
+          }
         }
         return sum;
       }
@@ -559,20 +857,29 @@ export class FormulaParser {
         return cnt ? sum / cnt : '#DIV/0!';
       }
       case 'AVERAGEIFS': {
-        if (args.length < 3) return '#DIV/0!';
+        if (args.length < 3 || args.length % 2 === 0) return '#VALUE!';
         const avgCells = expandRangeRefs(args[0] || '');
-        if (!avgCells) return '#DIV/0!';
+        if (!avgCells) return '#VALUE!';
+        const pairs: Array<{ cells: { row: number; col: number; ref: string }[]; crit: any }> = [];
+        for (let p = 1; p + 1 < args.length; p += 2) {
+          const rCells = expandRangeRefs(args[p] || '');
+          if (!rCells || rCells.length !== avgCells.length) return '#VALUE!';
+          const crit = ev(p + 1);
+          if (isExcelError(crit)) return crit;
+          pairs.push({ cells: rCells, crit });
+        }
         let sum = 0, cnt = 0;
         for (let i = 0; i < avgCells.length; i++) {
           let ok = true;
-          for (let p = 1; p + 1 < args.length; p += 2) {
-            const rCells = expandRangeRefs(args[p] || '');
-            const crit = ev(p + 1);
-            if (!rCells || !rCells[i] || !matchCriteria(getCellValue(rCells[i].ref), crit)) { ok = false; break; }
+          for (const pair of pairs) {
+            if (!matchCriteria(getCellValue(pair.cells[i].ref), pair.crit)) { ok = false; break; }
           }
           if (ok) {
             const v = getCellValue(avgCells[i].ref);
-            if (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v)))) {
+            if (isExcelError(v)) return v;
+            if (typeof v === 'number' && !isNaN(v)) {
+              sum += v; cnt++;
+            } else if (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v))) {
               sum += Number(v); cnt++;
             }
           }
@@ -676,34 +983,182 @@ export class FormulaParser {
         return bestDesc > 0 ? bestDesc : '#N/A';
       }
       case 'INDEX': {
-        const rangeCells = expandRangeRefs(args[0] || '');
-        if (!rangeCells || rangeCells.length === 0) return '#REF!';
+        const mat = this.evalToMatrix(args[0] || '', getCellValue, scope);
+        if (!mat || mat.length === 0) return '#REF!';
         const rNum = Math.max(1, Math.trunc(toNum(ev(1))));
         const cNum = args.length > 2 ? Math.max(1, Math.trunc(toNum(ev(2)))) : 1;
-        const minR = Math.min(...rangeCells.map(c => c.row));
-        const minC = Math.min(...rangeCells.map(c => c.col));
-        const found = rangeCells.find(c => c.row === minR + rNum - 1 && c.col === minC + cNum - 1);
-        return found ? (getCellValue(found.ref) ?? '') : '#REF!';
+        // Support 1D horizontal/vertical indexing nicely when cNum omitted
+        if (args.length <= 2 && mat.length === 1 && mat[0].length > 1) {
+          const val = mat[0][rNum - 1];
+          return val !== undefined ? (val ?? '') : '#REF!';
+        }
+        const rowArr = mat[rNum - 1];
+        if (!rowArr || cNum - 1 < 0 || cNum - 1 >= rowArr.length) return '#REF!';
+        return rowArr[cNum - 1] ?? '';
+      }
+      case 'ROWS': {
+        const mat = this.evalToMatrix(args[0] || '', getCellValue, scope);
+        return mat ? mat.length : '#VALUE!';
+      }
+      case 'COLUMNS': {
+        const mat = this.evalToMatrix(args[0] || '', getCellValue, scope);
+        return mat && mat.length > 0 ? mat[0].length : '#VALUE!';
       }
       case 'XLOOKUP': {
+        if (args.length < 3) return '#VALUE!';
         const lookup = ev(0);
-        const lookupArr = expandRangeRefs(args[1] || '');
-        const returnArr = expandRangeRefs(args[2] || '');
-        if (!lookupArr || !returnArr) return args.length > 3 ? ev(3) : '#N/A';
-        for (let i = 0; i < lookupArr.length; i++) {
-          const v = getCellValue(lookupArr[i].ref);
-          if (String(v ?? '').toLowerCase() === String(lookup ?? '').toLowerCase()) {
-            return returnArr[i] ? (getCellValue(returnArr[i].ref) ?? '') : '#N/A';
+        if (isExcelError(lookup)) return lookup;
+        const lookupMat = this.evalToMatrix(args[1] || '', getCellValue, scope);
+        const returnMat = this.evalToMatrix(args[2] || '', getCellValue, scope);
+        const ifNotFound = args.length > 3 && args[3].trim() !== '' ? undefined : '#N/A';
+        const getNotFound = () => (args.length > 3 && args[3].trim() !== '' ? ev(3) : '#N/A');
+        const matchMode = args.length > 4 && args[4].trim() !== '' ? Math.trunc(toNum(ev(4))) : 0;
+        const searchMode = args.length > 5 && args[5].trim() !== '' ? Math.trunc(toNum(ev(5))) : 1;
+        if (!lookupMat || !returnMat || lookupMat.length === 0 || returnMat.length === 0) {
+          return ifNotFound !== undefined ? ifNotFound : getNotFound();
+        }
+        const isHorizontal = lookupMat.length === 1 && lookupMat[0].length > 1;
+        const lookupVals = isHorizontal ? lookupMat[0] : lookupMat.map(r => r[0]);
+        const returnCount = isHorizontal ? (returnMat[0]?.length || 0) : returnMat.length;
+        if (lookupVals.length === 0 || lookupVals.length !== returnCount) return '#VALUE!';
+        const getRetItem = (idx: number) => {
+          if (isHorizontal) {
+            return returnMat.length === 1 ? (returnMat[0][idx] ?? '') : returnMat.map(r => [r[idx] ?? '']);
+          }
+          return returnMat[idx].length === 1 ? (returnMat[idx][0] ?? '') : [returnMat[idx]];
+        };
+        const indices: number[] = [];
+        if (searchMode === -1) {
+          for (let i = lookupVals.length - 1; i >= 0; i--) indices.push(i);
+        } else {
+          for (let i = 0; i < lookupVals.length; i++) indices.push(i);
+        }
+        // Exact match or wildcard match first
+        for (const i of indices) {
+          const v = lookupVals[i];
+          if (matchMode === 2) {
+            if (matchCriteria(v, lookup)) return getRetItem(i);
+          } else if (compareScalarEq(v, lookup)) {
+            return getRetItem(i);
           }
         }
-        return args.length > 3 ? ev(3) : '#N/A';
+        if (matchMode === -1) {
+          // Exact or next smaller
+          let bestIdx = -1;
+          for (let i = 0; i < lookupVals.length; i++) {
+            const v = lookupVals[i];
+            if (v === null || v === undefined || v === '') continue;
+            if (compareScalarOrd(v, lookup) < 0) {
+              if (bestIdx === -1 || compareScalarOrd(v, lookupVals[bestIdx]) > 0) bestIdx = i;
+            }
+          }
+          if (bestIdx !== -1) return getRetItem(bestIdx);
+        } else if (matchMode === 1) {
+          // Exact or next larger
+          let bestIdx = -1;
+          for (let i = 0; i < lookupVals.length; i++) {
+            const v = lookupVals[i];
+            if (v === null || v === undefined || v === '') continue;
+            if (compareScalarOrd(v, lookup) > 0) {
+              if (bestIdx === -1 || compareScalarOrd(v, lookupVals[bestIdx]) < 0) bestIdx = i;
+            }
+          }
+          if (bestIdx !== -1) return getRetItem(bestIdx);
+        }
+        return getNotFound();
+      }
+      case 'FILTER': {
+        if (args.length < 2) return '#VALUE!';
+        const mat = this.evalToMatrix(args[0] || '', getCellValue, scope);
+        if (!mat || mat.length === 0) return args.length > 2 ? ev(2) : '#CALC!';
+        const inc = this.evalFilterInclude(args[1] || '', getCellValue, scope);
+        if (typeof inc === 'string') return inc;
+        if (inc.length === mat.length) {
+          const rows = mat.filter((_, idx) => {
+            const b = toBoolValue(inc[idx]);
+            return b === true;
+          });
+          if (rows.length === 0) return args.length > 2 ? ev(2) : '#CALC!';
+          return rows;
+        }
+        if (mat.length === 1 && inc.length === mat[0].length) {
+          const cols = mat[0].filter((_, idx) => toBoolValue(inc[idx]) === true);
+          if (cols.length === 0) return args.length > 2 ? ev(2) : '#CALC!';
+          return [cols];
+        }
+        return '#VALUE!';
+      }
+      case 'UNIQUE': {
+        if (args.length < 1) return '#VALUE!';
+        const mat = this.evalToMatrix(args[0] || '', getCellValue, scope);
+        if (!mat || mat.length === 0) return '#CALC!';
+        const byCol = args.length > 1 && args[1].trim() !== '' ? toBoolValue(ev(1)) === true : false;
+        const exactlyOnce = args.length > 2 && args[2].trim() !== '' ? toBoolValue(ev(2)) === true : false;
+        if (byCol) {
+          const colCount = mat[0]?.length || 0;
+          const counts = new Map<string, number>();
+          const keys: string[] = [];
+          for (let c = 0; c < colCount; c++) {
+            const colVals = mat.map(r => r[c]);
+            const key = JSON.stringify(colVals.map(v => (typeof v === 'string' ? v.toLowerCase() : (v ?? ''))));
+            keys.push(key);
+            counts.set(key, (counts.get(key) || 0) + 1);
+          }
+          const seen = new Set<string>();
+          const keptCols: number[] = [];
+          for (let c = 0; c < colCount; c++) {
+            const k = keys[c];
+            if (seen.has(k)) continue;
+            if (exactlyOnce && (counts.get(k) || 0) !== 1) continue;
+            seen.add(k);
+            keptCols.push(c);
+          }
+          if (keptCols.length === 0) return '#CALC!';
+          return mat.map(r => keptCols.map(c => r[c]));
+        }
+        const counts = new Map<string, number>();
+        const rowKeys = mat.map(r => {
+          const k = JSON.stringify(r.map(v => (typeof v === 'string' ? v.toLowerCase() : (v ?? ''))));
+          counts.set(k, (counts.get(k) || 0) + 1);
+          return k;
+        });
+        const seen = new Set<string>();
+        const outRows: any[][] = [];
+        for (let i = 0; i < mat.length; i++) {
+          const k = rowKeys[i];
+          if (seen.has(k)) continue;
+          if (exactlyOnce && (counts.get(k) || 0) !== 1) continue;
+          seen.add(k);
+          outRows.push(mat[i]);
+        }
+        return outRows.length > 0 ? outRows : '#CALC!';
+      }
+      case 'SORT': {
+        if (args.length < 1) return '#VALUE!';
+        const mat = this.evalToMatrix(args[0] || '', getCellValue, scope);
+        if (!mat || mat.length === 0) return '#CALC!';
+        const sortIndex = args.length > 1 && args[1].trim() !== '' ? Math.trunc(toNum(ev(1))) : 1;
+        const sortOrder = args.length > 2 && args[2].trim() !== '' ? Math.trunc(toNum(ev(2))) : 1;
+        const byCol = args.length > 3 && args[3].trim() !== '' ? toBoolValue(ev(3)) === true : false;
+        const dir = sortOrder === -1 ? -1 : 1;
+        if (byCol) {
+          const colCount = mat[0]?.length || 0;
+          if (sortIndex < 1 || sortIndex > mat.length) return '#VALUE!';
+          const colIndices = Array.from({ length: colCount }, (_, i) => i);
+          colIndices.sort((a, b) => compareScalarOrd(mat[sortIndex - 1][a], mat[sortIndex - 1][b]) * dir);
+          return mat.map(r => colIndices.map(ci => r[ci]));
+        }
+        const colCount = mat[0]?.length || 0;
+        if (sortIndex < 1 || sortIndex > colCount) return '#VALUE!';
+        const sorted = [...mat].sort((a, b) => compareScalarOrd(a[sortIndex - 1], b[sortIndex - 1]) * dir);
+        return sorted;
       }
       default:
         return '#NAME?';
     }
   }
 
-  private evalExpression(raw: string, getCellValue: (ref: string) => any): any {
+  private evalExpression(raw: string, getCellValue: (ref: string) => any, scope: Map<string, any> = new Map()): any {
     const tokens = this.tokenize(raw.trim());
     let pos = 0;
 
@@ -715,19 +1170,7 @@ export class FormulaParser {
       while (peek() && peek()!.type === 'op' && ['=', '<>', '<', '>', '<=', '>='].includes(peek()!.val)) {
         const op = next()!.val;
         const right = parseConcat();
-        if (isExcelError(left)) return left;
-        if (isExcelError(right)) return right;
-        const lNum = typeof left === 'number' ? left : Number(left);
-        const rNum = typeof right === 'number' ? right : Number(right);
-        const bothNum = left !== '' && right !== '' && !isNaN(lNum) && !isNaN(rNum);
-        const a: any = bothNum ? lNum : String(left ?? '').toLowerCase();
-        const b: any = bothNum ? rNum : String(right ?? '').toLowerCase();
-        if (op === '=') left = a === b;
-        else if (op === '<>') left = a !== b;
-        else if (op === '<') left = a < b;
-        else if (op === '>') left = a > b;
-        else if (op === '<=') left = a <= b;
-        else if (op === '>=') left = a >= b;
+        left = evalScalarComparison(left, op, right);
       }
       return left;
     };
@@ -815,14 +1258,21 @@ export class FormulaParser {
       else if (tok.type === 'func') {
         next();
         const args = splitTopLevelArgs(tok.args || '');
-        val = this.evalFunction(tok.val.toUpperCase(), args, getCellValue);
+        val = this.evalFunction(tok.val.toUpperCase(), args, getCellValue, scope);
       } else if (tok.type === 'ref') {
         next();
         const v = getCellValue(tok.val);
         val = (v === null || v === undefined) ? 0 : v;
+      } else if (tok.type === 'ident') {
+        next();
+        if (scope.has(tok.val)) {
+          val = scope.get(tok.val);
+        } else {
+          return '#NAME?';
+        }
       } else if (tok.type === 'paren') {
         next();
-        val = this.evalExpression(tok.val, getCellValue);
+        val = this.evalExpression(tok.val, getCellValue, scope);
       } else {
         next();
         return '#NAME?';

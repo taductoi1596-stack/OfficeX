@@ -6,6 +6,7 @@
  * All UI must go through this engine via CommandDispatcher → FileCommandRegistry → FileEngine.
  */
 
+import JSZip from 'jszip';
 import { FilePermissionEngine } from './FilePermissionEngine';
 import { FileStorageEngine, StorageProvider } from './FileStorageEngine';
 import { FileRecoveryEngine } from './FileRecoveryEngine';
@@ -32,6 +33,8 @@ export interface FileInfo {
   company: string;
   category: string;
   tags: string[];
+  cloudDocId?: string | null;
+  cloudUpdatedAt?: string | null;
 }
 
 export type FileEvent =
@@ -686,13 +689,18 @@ class FileEngineImpl {
 
   private async renderCurrentSlideToImage(
     mimeType: 'image/png' | 'image/jpeg',
-    skipExternalImages = false
+    skipExternalImages = false,
+    slideIndex?: number
   ): Promise<string | null> {
     try {
       const raw = this.getPresentationContent('presentation.json');
       const pres = JSON.parse(raw);
+      const slides = Array.isArray(pres?.slides) ? pres.slides : [];
       const activeId = pres?.activeSlideId;
-      const slide = (pres?.slides || []).find((s: any) => s.id === activeId) || pres?.slides?.[0];
+      const slide =
+        typeof slideIndex === 'number' && slideIndex >= 0 && slideIndex < slides.length
+          ? slides[slideIndex]
+          : slides.find((s: any) => s.id === activeId) || slides[0];
       const w = Number(pres?.slideWidth) || 960;
       const h = Number(pres?.slideHeight) || 540;
       const canvas = document.createElement('canvas');
@@ -938,13 +946,118 @@ class FileEngineImpl {
       } catch {
         // Fallback if a cross-origin image tainted the canvas: re-render without external images
         if (!skipExternalImages) {
-          return this.renderCurrentSlideToImage(mimeType, true);
+          return this.renderCurrentSlideToImage(mimeType, true, slideIndex);
         }
         return null;
       }
     } catch {
       return null;
     }
+  }
+
+  async exportAllSlidesPngZip(): Promise<{ ok: boolean; count: number; fileName?: string; error?: string }> {
+    try {
+      if (!this.currentFile) {
+        return { ok: false, count: 0, error: 'Chưa có bài thuyết trình nào đang mở.' };
+      }
+      const raw = this.getPresentationContent('presentation.json');
+      const pres = JSON.parse(raw);
+      const slides = Array.isArray(pres?.slides) ? pres.slides : [];
+      if (slides.length === 0) {
+        return { ok: false, count: 0, error: 'Bài thuyết trình không có trang chiếu nào.' };
+      }
+
+      const zip = new JSZip();
+      let renderedCount = 0;
+
+      for (let i = 0; i < slides.length; i++) {
+        const dataUrl = await this.renderCurrentSlideToImage('image/png', false, i);
+        if (!dataUrl) continue;
+        const base64 = dataUrl.split(',')[1];
+        if (!base64) continue;
+        const fileEntry = `slide-${String(i + 1).padStart(2, '0')}.png`;
+        zip.file(fileEntry, base64, { base64: true });
+        renderedCount++;
+      }
+
+      if (renderedCount === 0) {
+        return { ok: false, count: 0, error: 'Không thể kết xuất hình ảnh trang chiếu.' };
+      }
+
+      const baseName = (pres?.title || this.currentFile.name || 'presentation')
+        .replace(/\.[^/.]+$/, '')
+        .replace(/[<>:"/\\|?*]+/g, '_')
+        .trim() || 'presentation';
+      const zipFileName = `${baseName}-slides.zip`;
+
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = zipFileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+
+      this.emit('file:exported', { path: zipFileName, format: 'zip', count: renderedCount });
+      return { ok: true, count: renderedCount, fileName: zipFileName };
+    } catch (err: any) {
+      const msg = err?.message || 'Xuất ZIP PNG thất bại.';
+      this.emit('file:error', msg);
+      return { ok: false, count: 0, error: msg };
+    }
+  }
+
+  setCloudMeta(cloudDocId: string | null, cloudUpdatedAt: string | null = null): void {
+    if (!this.currentFile) {
+      this.newPresentation('blank');
+    }
+    if (this.currentFile) {
+      this.currentFile.cloudDocId = cloudDocId;
+      this.currentFile.cloudUpdatedAt = cloudUpdatedAt;
+      if (cloudDocId) {
+        this.currentFile.isModified = false;
+        this.currentFile.modified = cloudUpdatedAt ? new Date(cloudUpdatedAt) : new Date();
+      }
+      this.emit('file:saved', this.currentFile);
+    }
+  }
+
+  getCloudMeta(): { cloudDocId: string | null; cloudUpdatedAt: string | null } {
+    return {
+      cloudDocId: this.currentFile?.cloudDocId || null,
+      cloudUpdatedAt: this.currentFile?.cloudUpdatedAt || null,
+    };
+  }
+
+  async loadFromCloud(
+    title: string,
+    content: any,
+    cloudDocId: string,
+    cloudUpdatedAt?: string | null
+  ): Promise<boolean> {
+    if (!this.currentFile) {
+      this.newPresentation('blank');
+    }
+    const serialized = typeof content === 'string' ? content : JSON.stringify(content ?? {});
+    if (this.currentFile) {
+      this.currentFile.name = title || this.currentFile.name;
+      this.currentFile.title = title || this.currentFile.title;
+      this.currentFile.path = null;
+      this.currentFile.cloudDocId = cloudDocId;
+      this.currentFile.cloudUpdatedAt = cloudUpdatedAt || new Date().toISOString();
+      this.currentFile.isModified = false;
+      this.currentFile.modified = this.currentFile.cloudUpdatedAt
+        ? new Date(this.currentFile.cloudUpdatedAt)
+        : new Date();
+    }
+    if (this._onLoad) {
+      await this._onLoad(serialized);
+    }
+    this.emit('file:opened', this.currentFile);
+    this.emit('file:renamed', this.currentFile);
+    return true;
   }
 
   // ── Import ──────────────────────────────────────────────────────────

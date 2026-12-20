@@ -6,6 +6,9 @@
  * Word/Character/Reading-time stats, and Accessibility checks.
  */
 
+import { EditorAPI } from '../editorApi';
+import { FileEngine } from '../file/FileEngine';
+
 export interface CommentReply {
   id: string;
   author: string;
@@ -30,6 +33,140 @@ export interface TrackedChange {
   author: string;
   timestamp: number;
   status: 'pending' | 'accepted' | 'rejected';
+  beforeText?: string;
+  afterText?: string;
+  rangeStart?: number;
+  rangeEnd?: number;
+}
+
+export interface TrackedChangeMeta {
+  beforeText?: string;
+  afterText?: string;
+  rangeStart?: number;
+  rangeEnd?: number;
+}
+
+/**
+ * Pure helper: replace [start, end) in a DocModel's flattened paragraph text
+ * while preserving run formatting as much as possible.
+ */
+function replaceDocModelTextRange(doc: any, start: number, end: number, replacement: string): { doc: any; caretPara: number; caretOffset: number } | null {
+  if (!doc || !Array.isArray(doc.paras) || doc.paras.length === 0) return null;
+
+  const paras: any[] = doc.paras.map((p: any) => ({
+    ...p,
+    runs: Array.isArray(p.runs) ? p.runs.map((r: any) => ({ ...r, fmt: { ...(r.fmt || {}) } })) : [{ id: `r_${Date.now()}`, text: '', fmt: {} }],
+  }));
+
+  // Map global offsets to (paraIdx, offsetInPara)
+  const paraStarts: number[] = [];
+  let cursor = 0;
+  for (let i = 0; i < paras.length; i++) {
+    paraStarts.push(cursor);
+    const pLen = paras[i].runs.reduce((sum: number, r: any) => sum + (r.text?.length || 0), 0);
+    cursor += pLen + (i < paras.length - 1 ? 1 : 0); // +1 for '\n'
+  }
+  const totalLen = cursor;
+  if (start < 0 || end < start || end > totalLen) return null;
+
+  const locate = (globalPos: number): { paraIdx: number; offset: number } => {
+    for (let i = 0; i < paras.length; i++) {
+      const pStart = paraStarts[i];
+      const pLen = paras[i].runs.reduce((sum: number, r: any) => sum + (r.text?.length || 0), 0);
+      if (globalPos <= pStart + pLen) {
+        return { paraIdx: i, offset: globalPos - pStart };
+      }
+    }
+    const lastIdx = paras.length - 1;
+    const lastLen = paras[lastIdx].runs.reduce((sum: number, r: any) => sum + (r.text?.length || 0), 0);
+    return { paraIdx: lastIdx, offset: lastLen };
+  };
+
+  const s = locate(start);
+  const e = locate(end);
+
+  const sliceRuns = (runs: any[], from: number, to: number): any[] => {
+    const out: any[] = [];
+    let pos = 0;
+    for (const r of runs) {
+      const t = r.text || '';
+      const rEnd = pos + t.length;
+      if (rEnd <= from || pos >= to) {
+        // outside slice
+      } else {
+        const a = Math.max(0, from - pos);
+        const b = Math.min(t.length, to - pos);
+        if (b > a) {
+          out.push({ ...r, id: `${r.id || 'r'}_${Math.random().toString(36).slice(2, 6)}`, text: t.slice(a, b) });
+        }
+      }
+      pos = rEnd;
+    }
+    return out;
+  };
+
+  const getFmtAt = (runs: any[], offset: number): any => {
+    let pos = 0;
+    for (const r of runs) {
+      const t = r.text || '';
+      if (offset <= pos + t.length) return { ...(r.fmt || {}) };
+      pos += t.length;
+    }
+    return runs.length > 0 ? { ...(runs[runs.length - 1].fmt || {}) } : {};
+  };
+
+  const startPara = paras[s.paraIdx];
+  const endPara = paras[e.paraIdx];
+  const startParaLen = startPara.runs.reduce((sum: number, r: any) => sum + (r.text?.length || 0), 0);
+  const endParaLen = endPara.runs.reduce((sum: number, r: any) => sum + (r.text?.length || 0), 0);
+
+  const prefixRuns = sliceRuns(startPara.runs, 0, s.offset);
+  const suffixRuns = sliceRuns(endPara.runs, e.offset, endParaLen);
+  const insFmt = getFmtAt(startPara.runs, Math.min(s.offset, startParaLen));
+
+  const repLines = replacement.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const mergedParas: any[] = [];
+
+  if (repLines.length === 1) {
+    const midRuns = repLines[0] ? [{ id: `r_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: repLines[0], fmt: insFmt }] : [];
+    const combinedRuns = [...prefixRuns, ...midRuns, ...suffixRuns];
+    mergedParas.push({
+      ...startPara,
+      runs: combinedRuns.length > 0 ? combinedRuns : [{ id: `r_${Date.now()}`, text: '', fmt: insFmt }],
+    });
+  } else {
+    for (let li = 0; li < repLines.length; li++) {
+      const lineText = repLines[li];
+      const lineRun = lineText ? [{ id: `r_${Date.now()}_${li}_${Math.random().toString(36).slice(2, 5)}`, text: lineText, fmt: insFmt }] : [];
+      if (li === 0) {
+        const runs = [...prefixRuns, ...lineRun];
+        mergedParas.push({
+          ...startPara,
+          runs: runs.length > 0 ? runs : [{ id: `r_${Date.now()}_${li}`, text: '', fmt: insFmt }],
+        });
+      } else if (li === repLines.length - 1) {
+        const runs = [...lineRun, ...suffixRuns];
+        mergedParas.push({
+          ...endPara,
+          id: `p_${Date.now()}_${li}_${Math.random().toString(36).slice(2, 5)}`,
+          runs: runs.length > 0 ? runs : [{ id: `r_${Date.now()}_${li}`, text: '', fmt: insFmt }],
+        });
+      } else {
+        mergedParas.push({
+          ...startPara,
+          id: `p_${Date.now()}_${li}_${Math.random().toString(36).slice(2, 5)}`,
+          runs: lineRun.length > 0 ? lineRun : [{ id: `r_${Date.now()}_${li}`, text: '', fmt: insFmt }],
+        });
+      }
+    }
+  }
+
+  paras.splice(s.paraIdx, e.paraIdx - s.paraIdx + 1, ...mergedParas);
+  const caretPara = s.paraIdx + repLines.length - 1;
+  const lastLineLen = repLines[repLines.length - 1].length;
+  const caretOffset = repLines.length === 1 ? s.offset + lastLineLen : lastLineLen;
+
+  return { doc: { ...doc, paras }, caretPara, caretOffset };
 }
 
 export type MarkupMode = 'ALL' | 'SIMPLE' | 'NONE' | 'ORIGINAL';
@@ -75,6 +212,7 @@ class ReviewEngineImpl {
   private events: Record<string, Function[]> = {};
   private listeners = new Set<ReviewListener>();
   private changesByDoc: Map<string, TrackedChange[]> = new Map();
+  private _suppressTracking = false;
   private state: ReviewState = {
     trackChanges: false,
     markupMode: 'ALL',
@@ -215,8 +353,19 @@ class ReviewEngineImpl {
   }
 
   // ── Tracked Changes ───────────────────────────────────────────────
-  recordChange(type: 'insert' | 'delete', text: string, author = 'Talos User') {
-    const clean = text.trim();
+  isTrackingSuppressed(): boolean {
+    return this._suppressTracking;
+  }
+
+  recordChange(
+    type: 'insert' | 'delete',
+    text: string,
+    author = 'Talos User',
+    meta?: TrackedChangeMeta
+  ) {
+    if (this._suppressTracking) return;
+    const raw = text;
+    const clean = raw.trim();
     if (!clean) return;
     const change: TrackedChange = {
       id: `chg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -225,6 +374,10 @@ class ReviewEngineImpl {
       author,
       timestamp: Date.now(),
       status: 'pending',
+      beforeText: meta?.beforeText !== undefined ? meta.beforeText : (type === 'delete' ? raw : ''),
+      afterText: meta?.afterText !== undefined ? meta.afterText : (type === 'insert' ? raw : ''),
+      rangeStart: meta?.rangeStart,
+      rangeEnd: meta?.rangeEnd,
     };
     this.state.changes = [change, ...this.state.changes].slice(0, 100);
     this.state.selectedChangeId = change.id;
@@ -235,6 +388,118 @@ class ReviewEngineImpl {
   selectChange(changeId: string | null) {
     this.state.selectedChangeId = changeId;
     this.emit('ChangeSelected', { changeId });
+  }
+
+  private applyTextChange(start: number, end: number, replacement: string, fullTextAfter: string): boolean {
+    const legacy = EditorAPI.getLegacy();
+    if (!legacy) return false;
+    this._suppressTracking = true;
+    try {
+      const model = legacy.getDocModel?.();
+      if (model && legacy.commitDocModel) {
+        const res = replaceDocModelTextRange(model, start, end, replacement);
+        if (res) {
+          legacy.commitDocModel(res.doc, { paraIdx: res.caretPara, charOffset: res.caretOffset }, null);
+          this.emit('DocumentReverted', { text: fullTextAfter });
+          return true;
+        }
+      }
+      if (legacy.setContent) {
+        legacy.setContent(fullTextAfter);
+        this.emit('DocumentReverted', { text: fullTextAfter });
+        return true;
+      }
+      return false;
+    } finally {
+      this._suppressTracking = false;
+    }
+  }
+
+  acceptChange(changeId: string): { ok: boolean; message: string } {
+    const ch = this.state.changes.find(c => c.id === changeId);
+    if (!ch || ch.status !== 'pending') {
+      return { ok: false, message: 'Không tìm thấy thay đổi đang chờ xử lý.' };
+    }
+    this.setChangeStatus(changeId, 'accepted');
+    const msg = 'Đã chấp nhận thay đổi.';
+    this.emit('Toast', { message: msg });
+    return { ok: true, message: msg };
+  }
+
+  rejectChange(changeId: string, emitToast = true): { ok: boolean; message: string } {
+    const ch = this.state.changes.find(c => c.id === changeId);
+    if (!ch || ch.status !== 'pending') {
+      return { ok: false, message: 'Không tìm thấy thay đổi đang chờ xử lý.' };
+    }
+
+    const currentText = FileEngine.getFullDocumentText() || '';
+    const beforeText = ch.beforeText ?? (ch.type === 'delete' ? ch.text : '');
+    const afterText = ch.afterText ?? (ch.type === 'insert' ? ch.text : '');
+
+    let matchStart = -1;
+    let matchEnd = -1;
+
+    if (typeof ch.rangeStart === 'number' && typeof ch.rangeEnd === 'number') {
+      const expectedEnd = ch.rangeStart + afterText.length;
+      if (
+        ch.rangeStart >= 0 &&
+        expectedEnd <= currentText.length &&
+        currentText.slice(ch.rangeStart, expectedEnd) === afterText
+      ) {
+        matchStart = ch.rangeStart;
+        matchEnd = expectedEnd;
+      }
+    }
+
+    // Fallback: if afterText is non-empty and occurs uniquely, match it safely
+    if (matchStart === -1 && afterText.length > 0) {
+      const firstIdx = currentText.indexOf(afterText);
+      if (firstIdx !== -1 && currentText.indexOf(afterText, firstIdx + 1) === -1) {
+        matchStart = firstIdx;
+        matchEnd = firstIdx + afterText.length;
+      }
+    }
+
+    if (matchStart === -1) {
+      const msg = 'Không thể hoàn tác: vùng văn bản này đã được chỉnh sửa ở nơi khác.';
+      if (emitToast) this.emit('Toast', { message: msg });
+      return { ok: false, message: msg };
+    }
+
+    const nextText = currentText.slice(0, matchStart) + beforeText + currentText.slice(matchEnd);
+    const applied = this.applyTextChange(matchStart, matchEnd, beforeText, nextText);
+    if (!applied) {
+      const msg = 'Không thể cập nhật nội dung trình soạn thảo để hoàn tác thay đổi.';
+      if (emitToast) this.emit('Toast', { message: msg });
+      return { ok: false, message: msg };
+    }
+
+    this.setChangeStatus(changeId, 'rejected');
+    const msg = ch.type === 'insert'
+      ? `Đã hoàn tác (xóa phần thêm mới: "${ch.text.slice(0, 32)}").`
+      : `Đã hoàn tác (khôi phục phần đã xóa: "${ch.text.slice(0, 32)}").`;
+    if (emitToast) this.emit('Toast', { message: msg });
+    return { ok: true, message: msg };
+  }
+
+  rejectAllChanges(): { reverted: number; skipped: number; message: string } {
+    // state.changes is newest-first, so iterating in order reverts in reverse chronological order
+    const pendingIds = this.state.changes.filter(c => c.status === 'pending').map(c => c.id);
+    let reverted = 0;
+    let skipped = 0;
+    for (const id of pendingIds) {
+      const res = this.rejectChange(id, false);
+      if (res.ok) reverted++;
+      else skipped++;
+    }
+    const message =
+      pendingIds.length === 0
+        ? 'Không có thay đổi nào đang chờ xử lý.'
+        : skipped === 0
+          ? `Đã hoàn tác tất cả ${reverted} thay đổi.`
+          : `Đã hoàn tác ${reverted} thay đổi, bỏ qua ${skipped} thay đổi do văn bản đã bị sửa ở nơi khác.`;
+    this.emit('Toast', { message });
+    return { reverted, skipped, message };
   }
 
   setChangeStatus(changeId: string, status: 'accepted' | 'rejected') {
@@ -311,17 +576,19 @@ class ReviewEngineImpl {
   Changes(action: string) {
     const pending = this.state.changes.filter(c => c.status === 'pending');
     if (action === 'acceptall') {
-      this.state.changes = this.state.changes.map(c => ({ ...c, status: 'accepted' }));
+      const count = pending.length;
+      this.state.changes = this.state.changes.map(c => c.status === 'pending' ? { ...c, status: 'accepted' } : c);
+      this.changesByDoc.set(this.state.docKey, this.state.changes.map(ch => ({ ...ch })));
       this.emit('ChangeAccepted', { all: true });
+      this.emit('Toast', { message: count > 0 ? `Đã chấp nhận ${count} thay đổi.` : 'Không có thay đổi nào đang chờ.' });
     } else if (action === 'rejectall') {
-      this.state.changes = this.state.changes.map(c => ({ ...c, status: 'rejected' }));
-      this.emit('ChangeRejected', { all: true });
+      this.rejectAllChanges();
     } else if (action === 'accept') {
       const target = this.state.selectedChangeId || pending[0]?.id;
-      if (target) this.setChangeStatus(target, 'accepted');
+      if (target) this.acceptChange(target);
     } else if (action === 'reject') {
       const target = this.state.selectedChangeId || pending[0]?.id;
-      if (target) this.setChangeStatus(target, 'rejected');
+      if (target) this.rejectChange(target);
     } else if (action === 'next' || action === 'previous') {
       if (this.state.changes.length === 0) return;
       const idx = this.state.changes.findIndex(c => c.id === this.state.selectedChangeId);
@@ -382,8 +649,7 @@ class ReviewEngineImpl {
   }
 
   Compare(action: string) {
-    this.state.panelOpen = true;
-    this.state.panelTab = 'changes';
+    this.emit('CompareRequested', { action });
     this.emit('CompareCompleted', { action });
   }
 

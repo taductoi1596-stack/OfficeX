@@ -14,6 +14,7 @@ const IconComment = (props: any) => <svg width={props.size} height={props.size} 
 const IconProtect = (props: any) => <svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
 const IconAccessibility = (props: any) => <svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>;
 const IconStats = (props: any) => <svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>;
+const IconCompare = (props: any) => <svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>;
 
 function LargeButton({ icon: Icon, label, onClick, active, badge }: any) {
   return (
@@ -131,6 +132,16 @@ export function ReviewRibbon() {
             <SmallButton icon={IconComment} label="Resolve" onClick={() => CommandDispatcher.dispatch('WORD.REVIEW.COMMENT.RESOLVE')} />
             <SmallButton icon={IconComment} label="Delete" onClick={() => CommandDispatcher.dispatch('WORD.REVIEW.COMMENT.DELETE')} />
           </div>
+        </div>
+      </RGroup>
+
+      <RGroup label="Compare">
+        <div className="flex gap-1 mr-1 h-full items-center">
+          <LargeButton
+            icon={IconCompare}
+            label="Compare"
+            onClick={() => CommandDispatcher.dispatch('WORD.REVIEW.COMPARE')}
+          />
         </div>
       </RGroup>
 
