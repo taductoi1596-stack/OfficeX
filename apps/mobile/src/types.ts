@@ -83,6 +83,7 @@ export interface RecentDocument {
   updatedAt: number;
   content?: string;
   cloudDocId?: string;
+  cloudUpdatedAt?: number;
 }
 
 export interface CloudDocumentRecord {

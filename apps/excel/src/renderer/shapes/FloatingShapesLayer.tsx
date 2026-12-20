@@ -28,6 +28,14 @@ export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.key === 'Delete' || e.key === 'Backspace') && activeShapeId && !editingShapeId) {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          !target.id?.startsWith('cell-input-') &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+        ) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         onDeleteShape(activeShapeId);

@@ -498,6 +498,7 @@ export function AIDeckGeneratorModal({
   const isMountedRef = useRef(true);
   const isOpenRef = useRef(isOpen);
   const closeTimerRef = useRef<number | null>(null);
+  const requestIdRef = useRef(0);
 
   isOpenRef.current = isOpen;
 
@@ -505,6 +506,7 @@ export function AIDeckGeneratorModal({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      requestIdRef.current += 1;
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
@@ -513,9 +515,13 @@ export function AIDeckGeneratorModal({
   }, []);
 
   useEffect(() => {
-    if (!isOpen && closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
+    if (!isOpen) {
+      requestIdRef.current += 1;
+      setIsGenerating(false);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
     }
   }, [isOpen]);
 
@@ -557,6 +563,7 @@ export function AIDeckGeneratorModal({
   };
 
   const handleStart = async () => {
+    const reqId = ++requestIdRef.current;
     setIsGenerating(true);
     setAiStatusNote('idle');
     const basePreset = AI_DECK_PRESETS[selectedKey] || AI_DECK_PRESETS.business;
@@ -581,7 +588,7 @@ export function AIDeckGeneratorModal({
             },
           ],
         });
-        if (!isMountedRef.current || !isOpenRef.current) return;
+        if (!isMountedRef.current || !isOpenRef.current || requestIdRef.current !== reqId) return;
         const jsonStr = extractBalancedJsonObject(String(res?.content || ''));
         if (jsonStr) {
           const parsed = JSON.parse(jsonStr);
@@ -681,7 +688,7 @@ export function AIDeckGeneratorModal({
       // Fall through to graceful local preset fallback
     }
 
-    if (!isMountedRef.current || !isOpenRef.current) return;
+    if (!isMountedRef.current || !isOpenRef.current || requestIdRef.current !== reqId) return;
     setAiStatusNote('offline');
     const fallbackTpl = buildFallbackDeck(basePreset, topicText, slideCount);
     onGenerate(fallbackTpl);

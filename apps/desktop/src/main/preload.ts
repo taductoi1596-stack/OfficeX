@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const ALLOWED_INVOKE_CHANNELS = new Set([
-  'ipc-invoke',
   'api:auth:login',
   'api:documents:list',
   'api:documents:create',

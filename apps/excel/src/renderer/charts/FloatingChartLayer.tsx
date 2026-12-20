@@ -532,11 +532,13 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart,
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.key === 'Delete' || e.key === 'Backspace') && activeChartId && !editingChartId) {
         const target = e.target as HTMLElement | null;
-        const isFloatingEditor = Boolean(
-          target?.closest('.floating-chart') &&
-          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-        );
-        if (isFloatingEditor) return;
+        if (
+          target &&
+          !target.id?.startsWith('cell-input-') &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+        ) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         onDeleteChart(activeChartId);

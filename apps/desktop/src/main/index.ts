@@ -51,6 +51,8 @@ const DENIED_BASENAMES = new Set([
   'user_session.json',
   'user_profile_cache.json',
   'device_trials.json',
+  'ai_config.json',
+  'user_license.json',
   '.env',
 ]);
 
@@ -115,8 +117,10 @@ function isDeniedPathCandidate(candidate: string): boolean {
     deniedRoots.push(path.join(winDir, 'System32'));
     deniedRoots.push(path.join(winDir, 'SysWOW64'));
     if (process.env.APPDATA) {
+      deniedRoots.push(path.join(process.env.APPDATA, 'OfficeX'));
       deniedRoots.push(path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup'));
     }
+    deniedRoots.push(path.join(os.homedir(), 'AppData', 'Roaming', 'OfficeX'));
     if (process.env.ProgramData) {
       deniedRoots.push(path.join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'StartUp'));
     }
@@ -174,11 +178,6 @@ function isPathAllowed(rawPath: string | null | undefined): boolean {
       if (isUnderDirectory(normResolved, dir) && isUnderDirectory(normCanonical, dir)) {
         return true;
       }
-    }
-
-    const ext = path.extname(normCanonical).toLowerCase();
-    if (ext && ALLOWED_OFFICE_EXTENSIONS.has(ext)) {
-      return true;
     }
 
     return false;
@@ -2287,6 +2286,7 @@ lifecycle.bootstrap(async () => {
               landscape: payload?.orientation === 'landscape',
             });
             if (payload?.outputPath) {
+              await fsPromises.mkdir(path.dirname(path.resolve(payload.outputPath)), { recursive: true });
               await fsPromises.writeFile(payload.outputPath, pdfBuffer);
               recordRecentDocument(payload.outputPath);
               return { success: true, path: payload.outputPath };

@@ -684,7 +684,10 @@ class FileEngineImpl {
     return out;
   }
 
-  private async renderCurrentSlideToImage(mimeType: 'image/png' | 'image/jpeg'): Promise<string | null> {
+  private async renderCurrentSlideToImage(
+    mimeType: 'image/png' | 'image/jpeg',
+    skipExternalImages = false
+  ): Promise<string | null> {
     try {
       const raw = this.getPresentationContent('presentation.json');
       const pres = JSON.parse(raw);
@@ -747,8 +750,13 @@ class FileEngineImpl {
 
         // Image shape
         if (sh.type === 'image' && sh.imageUrl) {
+          const imgUrlStr = String(sh.imageUrl);
+          if (skipExternalImages && !imgUrlStr.startsWith('data:')) {
+            ctx.restore();
+            continue;
+          }
           try {
-            const img = await this.loadImageForCanvas(String(sh.imageUrl));
+            const img = await this.loadImageForCanvas(imgUrlStr);
             if (img && img.naturalWidth > 0) {
               const imgRatio = img.naturalWidth / img.naturalHeight;
               const boxRatio = sw / Math.max(1, shh);
@@ -872,16 +880,40 @@ class FileEngineImpl {
               }
               cursorY += lineH;
             } else {
+              // Wrap at paragraph-line level across runs so adjacent runs never overlap
+              type Seg = { txt: string; fs: number; fontStr: string; color: string; width: number };
+              const lines: Seg[][] = [[]];
+              let curLineW = 0;
               for (const it of runItems) {
                 ctx.font = it.fontStr;
-                ctx.fillStyle = it.r.color || fmt.color || '#0f172a';
-                const wrapped = this.wrapCanvasLines(ctx, it.txt, innerW);
-                wrapped.forEach((wl, wi) => {
-                  if (wi > 0) cursorY += lineH;
-                  ctx.fillText(wl, x + pad, cursorY + it.fs);
-                });
+                const color = it.r.color || fmt.color || '#0f172a';
+                const tokens = it.txt.split(/(\s+)/).filter(Boolean);
+                for (const tok of tokens) {
+                  const tw = ctx.measureText(tok).width;
+                  const curLine = lines[lines.length - 1];
+                  if (curLineW + tw > innerW && curLine.length > 0 && tok.trim().length > 0) {
+                    lines.push([]);
+                    curLineW = 0;
+                  }
+                  const target = lines[lines.length - 1];
+                  if (target.length === 0 && tok.trim().length === 0) continue;
+                  target.push({ txt: tok, fs: it.fs, fontStr: it.fontStr, color, width: tw });
+                  curLineW += tw;
+                }
               }
-              cursorY += lineH;
+              for (const ln of lines) {
+                const lw = ln.reduce((a, s) => a + s.width, 0);
+                let lx = x + pad;
+                if (pAlign === 'center') lx = x + (sw - lw) / 2;
+                else if (pAlign === 'right') lx = x + sw - pad - lw;
+                for (const seg of ln) {
+                  ctx.font = seg.fontStr;
+                  ctx.fillStyle = seg.color;
+                  ctx.fillText(seg.txt, lx, cursorY + seg.fs);
+                  lx += seg.width;
+                }
+                cursorY += lineH;
+              }
             }
           }
         } else if (sh.content) {
@@ -905,6 +937,9 @@ class FileEngineImpl {
         return canvas.toDataURL(mimeType, 0.92);
       } catch {
         // Fallback if a cross-origin image tainted the canvas: re-render without external images
+        if (!skipExternalImages) {
+          return this.renderCurrentSlideToImage(mimeType, true);
+        }
         return null;
       }
     } catch {

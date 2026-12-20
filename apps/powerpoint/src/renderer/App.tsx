@@ -3050,10 +3050,11 @@ export const PPTApp = () => {
     }
   };
 
-  const handleMouseUpCanvas = () => {
+  const handleMouseUpCanvas = (e: React.MouseEvent) => {
     if (dragState) {
+      e.stopPropagation();
       setDragState(null);
-      pushHistory(presentation);
+      pushHistoryRef.current(presentationRef.current);
     }
   };
 
@@ -3068,32 +3069,24 @@ export const PPTApp = () => {
     return () => window.removeEventListener('mouseup', onWinMouseUp);
   }, [dragState]);
 
-  // Global window mouseup for pen drawing & resize preserving canvas content
+  // Keep pen canvas bitmap synchronized with viewport when pen mode starts or window resizes
+  const penBackupRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     if (!isSlideShow || !penEnabled) return;
+    setPenViewport({ width: window.innerWidth, height: window.innerHeight });
     const onWinMouseUp = () => {
       penDrawingRef.current = false;
     };
     const onWinResize = () => {
       const cvs = penCanvasRef.current;
-      let backup: HTMLCanvasElement | null = null;
       if (cvs && cvs.width > 0 && cvs.height > 0) {
-        backup = document.createElement('canvas');
+        const backup = document.createElement('canvas');
         backup.width = cvs.width;
         backup.height = cvs.height;
         backup.getContext('2d')?.drawImage(cvs, 0, 0);
+        penBackupRef.current = backup;
       }
-      const nextW = window.innerWidth;
-      const nextH = window.innerHeight;
-      setPenViewport({ width: nextW, height: nextH });
-      if (backup) {
-        requestAnimationFrame(() => {
-          const target = penCanvasRef.current;
-          if (target) {
-            target.getContext('2d')?.drawImage(backup!, 0, 0);
-          }
-        });
-      }
+      setPenViewport({ width: window.innerWidth, height: window.innerHeight });
     };
     window.addEventListener('mouseup', onWinMouseUp);
     window.addEventListener('resize', onWinResize);
@@ -3102,6 +3095,15 @@ export const PPTApp = () => {
       window.removeEventListener('resize', onWinResize);
     };
   }, [isSlideShow, penEnabled]);
+
+  useEffect(() => {
+    const backup = penBackupRef.current;
+    const target = penCanvasRef.current;
+    if (backup && target) {
+      target.getContext('2d')?.drawImage(backup, 0, 0, target.width, target.height);
+      penBackupRef.current = null;
+    }
+  }, [penViewport]);
 
   const isTableSelected = selectedShape?.type === 'table';
 

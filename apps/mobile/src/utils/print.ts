@@ -195,7 +195,7 @@ export function printHtmlDocument(title: string, fullHtml: string): 'native' | '
 
   // Web / desktop preview fallback using an isolated hidden iframe
   const iframe = document.createElement('iframe');
-  iframe.setAttribute('sandbox', 'allow-modals');
+  iframe.setAttribute('sandbox', 'allow-same-origin allow-modals');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
   iframe.style.bottom = '0';

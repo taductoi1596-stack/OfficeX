@@ -372,12 +372,15 @@ function WordEditor() {
     const unsubFileNew = FileEngine.on('file:new', () => {
       setIsDirty(false);
       lastTrackedTextRef.current = '';
+      ReviewEngine.setDocumentKey('Document 1');
       ReviewEngine.resetChangesForCurrentDoc();
     });
     const unsubFileModified = FileEngine.on('file:modified', () => setIsDirty(true));
-    const unsubFileOpened = FileEngine.on('file:opened', () => {
+    const unsubFileOpened = FileEngine.on('file:opened', (ev: any) => {
       setIsDirty(false);
       lastTrackedTextRef.current = FileEngine.getFullDocumentText();
+      const file = ev?.file || FileEngine.getCurrentFile?.();
+      ReviewEngine.setDocumentKey(file?.path || file?.name || 'default');
       ReviewEngine.resetChangesForCurrentDoc();
     });
 

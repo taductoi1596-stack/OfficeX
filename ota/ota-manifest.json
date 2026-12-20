@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.14",
-    "releasedAt":  "2026-12-20T21:05:41Z",
-    "sha256":  "c5997243c6db78ff9cc6408ad458f0ae55b924d05a92f9e79641c6c426fddb9e",
-    "sizeBytes":  1523562,
+    "version":  "1.2.15",
+    "releasedAt":  "2026-12-20T21:35:44Z",
+    "sha256":  "cb5eea6758968b644b453b6ebc189cc85b12a0848ee4480bcc9454e650e580fd",
+    "sizeBytes":  1524251,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Office v1.2.14: Sua toan bo 63 loi an \u0026 bao mat (XSS HTML/CSS/PDF/PPTX, fs path guard, WebUtils drag-drop, Word close/stale closure/RTF/ODT/CSV/TrackChanges, Excel Protect Sheet/Undo/Chart/Paste Special/Freeze Panes, PowerPoint AI schema/history/AudioContext/PDF import/Slide Master)"
+    "notes":  "Talos Office v1.2.15: Va 16 loi tinh vi cuoi cung (chan doc ai_config.json, khoa ipc-invoke, Word ReviewEngine docKey, Excel Freeze Panes/onCommit/Protect Sheet/PASTE_TRANSPOSE, PowerPoint double pushHistory/AIDeck requestId/tainted canvas/pen resize)"
 }

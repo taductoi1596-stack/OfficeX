@@ -632,16 +632,21 @@ export default function App() {
         if (doc.cloudDocId) {
           const remoteMatch = remoteById.get(doc.cloudDocId);
           const remoteTime = remoteMatch?.updatedAt ? new Date(remoteMatch.updatedAt).getTime() : 0;
-          if (remoteTime && remoteTime > doc.updatedAt) {
+          const localSyncBaseline = doc.cloudUpdatedAt ?? doc.updatedAt;
+          if (remoteTime && remoteTime > localSyncBaseline) {
             // Remote copy is newer; skip uploading stale local draft so step 3 pulls it down
             continue;
           }
 
           try {
-            await PlatformBridge.cloud.updateDocument(doc.cloudDocId, {
+            const patched = await PlatformBridge.cloud.updateDocument(doc.cloudDocId, {
               title: doc.title,
               content: payloadContent,
             });
+            const serverTs = patched?.updatedAt ? new Date(patched.updatedAt).getTime() : Date.now();
+            const syncedAt = Number.isFinite(serverTs) && serverTs > 0 ? serverTs : Date.now();
+            updatedRecents[i] = { ...doc, cloudUpdatedAt: syncedAt };
+            await PlatformBridge.files.updateRecentDocMeta(doc.id, { cloudUpdatedAt: syncedAt });
             justUploadedIds.add(doc.cloudDocId);
             uploaded += 1;
           } catch (err: any) {
@@ -651,8 +656,10 @@ export default function App() {
                 type: appKindToDocType(doc.app),
                 content: payloadContent,
               });
-              updatedRecents[i] = { ...doc, cloudDocId: created.id };
-              await PlatformBridge.files.updateRecentDocMeta(doc.id, { cloudDocId: created.id });
+              const serverTs = created?.updatedAt ? new Date(created.updatedAt).getTime() : Date.now();
+              const syncedAt = Number.isFinite(serverTs) && serverTs > 0 ? serverTs : Date.now();
+              updatedRecents[i] = { ...doc, cloudDocId: created.id, cloudUpdatedAt: syncedAt };
+              await PlatformBridge.files.updateRecentDocMeta(doc.id, { cloudDocId: created.id, cloudUpdatedAt: syncedAt });
               justUploadedIds.add(created.id);
               uploaded += 1;
             } else {
@@ -666,8 +673,10 @@ export default function App() {
             type: appKindToDocType(doc.app),
             content: payloadContent,
           });
-          updatedRecents[i] = { ...doc, cloudDocId: created.id };
-          await PlatformBridge.files.updateRecentDocMeta(doc.id, { cloudDocId: created.id });
+          const serverTs = created?.updatedAt ? new Date(created.updatedAt).getTime() : Date.now();
+          const syncedAt = Number.isFinite(serverTs) && serverTs > 0 ? serverTs : Date.now();
+          updatedRecents[i] = { ...doc, cloudDocId: created.id, cloudUpdatedAt: syncedAt };
+          await PlatformBridge.files.updateRecentDocMeta(doc.id, { cloudDocId: created.id, cloudUpdatedAt: syncedAt });
           justUploadedIds.add(created.id);
           uploaded += 1;
         }
@@ -685,7 +694,8 @@ export default function App() {
         }
         const existingLocal = localByCloudId.get(rDoc.id);
         const remoteTime = rDoc.updatedAt ? new Date(rDoc.updatedAt).getTime() : 0;
-        if (!existingLocal || (remoteTime && remoteTime > existingLocal.updatedAt)) {
+        const baseline = existingLocal ? (existingLocal.cloudUpdatedAt ?? existingLocal.updatedAt) : 0;
+        if (!existingLocal || (remoteTime && remoteTime > baseline)) {
           const content = extractCloudDraftContent(rDoc);
           const app = docTypeToAppKind(rDoc.type);
           const ext = app === 'word' ? '.docx' : app === 'excel' ? '.xlsx' : '.pptx';
@@ -698,6 +708,7 @@ export default function App() {
             app,
             fileName,
             cloudDocId: rDoc.id,
+            cloudUpdatedAt: remoteTime || Date.now(),
             sizeLabel: `${Math.max(1, Math.round(content.length / 1024))} KB`,
           });
           downloaded += 1;

@@ -1580,6 +1580,7 @@ const ExcelApp = () => {
   };
 
   const handleFontChange = (change: Partial<typeof fontState>) => {
+    if (!canEditSheet()) return;
     const newState = { ...fontState, ...change };
     setFontState(newState);
 
@@ -1994,7 +1995,7 @@ const ExcelApp = () => {
               const raw = buffer[r][c].value;
               const dR = destR - (cbMinR + r);
               const dC = destC - (cbMinC + c);
-              const nextVal = raw.startsWith('=') ? shiftFormulaRelative(raw, dR, dC) : raw;
+              const nextVal = cb.type === 'cut' ? raw : (raw.startsWith('=') ? shiftFormulaRelative(raw, dR, dC) : raw);
               calcEngine.updateCell(sheet, destR, destC, nextVal);
               if (buffer[r][c].format) sheet.getCell(destR, destC).format = { ...buffer[r][c].format };
             }
@@ -3814,6 +3815,7 @@ const ExcelApp = () => {
           {activeTab === 'data' && (
             <DataRibbon
               onImportCsv={() => {
+                if (!canEditSheet()) return;
                 const input = document.createElement('input');
                 input.type = 'file';
                 input.accept = '.csv,.tsv,.txt';
@@ -3878,8 +3880,9 @@ const ExcelApp = () => {
                 setVersion(v => v + 1);
                 showToast(`Đã xóa ${removed} dòng trùng lặp.`);
               }}
-              onTextToColumns={() => setTextToColsOpen(true)}
+              onTextToColumns={() => { if (!canEditSheet()) return; setTextToColsOpen(true); }}
               onOpenDataValidation={() => {
+                if (!canEditSheet()) return;
                 const cell = activeSheet.getCell(activeCell.row, activeCell.col);
                 const existing: string[] = (cell.format as any)?.validationList || [];
                 setValidationInput(existing.join(', '));
@@ -3892,11 +3895,13 @@ const ExcelApp = () => {
               isSheetProtected={isSheetProtected}
               activeCellHasNote={Boolean((activeSheet.getCell(activeCell.row, activeCell.col).format as any)?.note)}
               onEditCellNote={() => {
+                if (!canEditSheet()) return;
                 const existing = (activeSheet.getCell(activeCell.row, activeCell.col).format as any)?.note || '';
                 setNoteInput(existing);
                 setNoteModalOpen(true);
               }}
               onDeleteCellNote={() => {
+                if (!canEditSheet()) return;
                 const cell = activeSheet.getCell(activeCell.row, activeCell.col);
                 if (cell.format && (cell.format as any).note) {
                   delete (cell.format as any).note;
@@ -4125,11 +4130,18 @@ const ExcelApp = () => {
             <div className="w-0 h-0 border-b-[6px] border-l-[6px] border-b-slate-400 border-l-transparent" />
           </div>
           {/* Row number list - synced vertically with grid panel */}
-          <div ref={rowNumPanelRef} className="overflow-hidden flex-1" style={{ zoom }}>
+          <div ref={rowNumPanelRef} className="overflow-hidden flex-1 relative" style={{ zoom }}>
             {Array.from({ length: rowCount }).map((_, rIndex) => {
               const r = rIndex + 1;
               if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) return null;
               const h = rowHeights[r] ?? 24;
+              const isRowFrozen = (freezeTopRow && r === 1) || Boolean(freezePanesAt && r < freezePanesAt.row);
+              let frozenTop = 0;
+              if (isRowFrozen) {
+                for (let rr = 1; rr < r; rr++) {
+                  if (!activeSheet.hiddenRows?.has(rr) && rowHeights[rr] !== 0) frozenTop += (rowHeights[rr] ?? 24);
+                }
+              }
               const isRowSel = selectionRange
                 ? r >= Math.min(selectionRange.start.row, selectionRange.end.row) && r <= Math.max(selectionRange.start.row, selectionRange.end.row)
                 : r === activeCell.row;
@@ -4146,8 +4158,11 @@ const ExcelApp = () => {
                       setSelectionRange({ start: { row: r, col: 1 }, end: { row: r, col: colCount } });
                     }
                   }}
-                  className={`border-b border-border text-center text-xs hover:bg-slate-100 cursor-pointer relative select-none flex items-center justify-center ${isRowSel ? 'bg-green-50 text-green-700 font-semibold' : 'text-slate-500'}`}
-                  style={{ height: h, minHeight: h }}
+                  className={`border-b border-border text-center text-xs hover:bg-slate-100 cursor-pointer relative select-none flex items-center justify-center ${isRowSel ? 'bg-green-50 text-green-700 font-semibold' : 'text-slate-500 bg-card'}`}
+                  style={{
+                    height: h, minHeight: h,
+                    ...(isRowFrozen ? { position: 'sticky', top: frozenTop, zIndex: 30 } : {}),
+                  }}
                 >
                   {r}
                   <div
@@ -4172,6 +4187,13 @@ const ExcelApp = () => {
                     const c = i + 1;
                     const width = colWidths[c] ?? 96;
                     if (width === 0) return null;
+                    const isColFrozen = Boolean(freezePanesAt && c < freezePanesAt.col);
+                    let frozenLeft = 0;
+                    if (isColFrozen) {
+                      for (let cc = 1; cc < c; cc++) {
+                        if (colWidths[cc] !== 0) frozenLeft += (colWidths[cc] ?? 96);
+                      }
+                    }
                     const isColSel = selectionRange
                       ? c >= Math.min(selectionRange.start.col, selectionRange.end.col) && c <= Math.max(selectionRange.start.col, selectionRange.end.col)
                       : c === activeCell.col;
@@ -4189,7 +4211,10 @@ const ExcelApp = () => {
                           }
                         }}
                         className={`bg-card border border-border font-normal py-1 z-10 text-center hover:bg-slate-100 cursor-pointer relative ${isColSel ? 'bg-green-50 text-green-700 font-semibold' : ''}`}
-                        style={{ width, minWidth: width, maxWidth: width }}
+                        style={{
+                          width, minWidth: width, maxWidth: width,
+                          ...(isColFrozen ? { position: 'sticky', left: frozenLeft, zIndex: 30 } : {}),
+                        }}
                       >
                         {getColName(c)}
                         <div
@@ -4215,14 +4240,16 @@ const ExcelApp = () => {
               shapes={activeSheet.shapes || []} 
               zoom={zoom} 
               onUpdateShape={(id, updates) => {
+                if (!canEditSheet()) return;
                 const shape = activeSheet.shapes?.find(s => s.id === id);
                 if (shape) {
                   Object.assign(shape, updates);
-                  saveSnapshot();
                   setVersion(v => v + 1);
                 }
               }}
+              onCommit={saveSnapshot}
               onDeleteShape={(id) => {
+                if (!canEditSheet()) return;
                 if (activeSheet.shapes) {
                   activeSheet.shapes = activeSheet.shapes.filter(s => s.id !== id);
                   saveSnapshot();
@@ -4234,15 +4261,17 @@ const ExcelApp = () => {
               images={(activeSheet as any).images || []}
               zoom={zoom}
               onUpdateImage={(id, updates) => {
+                if (!canEditSheet()) return;
                 const imgs: FloatingImageData[] = (activeSheet as any).images || [];
                 const img = imgs.find(i => i.id === id);
                 if (img) {
                   Object.assign(img, updates);
-                  saveSnapshot();
                   setVersion(v => v + 1);
                 }
               }}
+              onCommit={saveSnapshot}
               onDeleteImage={(id) => {
+                if (!canEditSheet()) return;
                 if (Array.isArray((activeSheet as any).images)) {
                   (activeSheet as any).images = (activeSheet as any).images.filter((i: FloatingImageData) => i.id !== id);
                   saveSnapshot();
@@ -4254,10 +4283,13 @@ const ExcelApp = () => {
               charts={activeSheet.charts || []}
               zoom={zoom}
               onUpdateChart={(id, updates) => {
+                if (!canEditSheet()) return;
                 const chart = activeSheet.charts?.find(c => c.id === id);
-                if (chart) { Object.assign(chart, updates); saveSnapshot(); setVersion(v => v + 1); }
+                if (chart) { Object.assign(chart, updates); setVersion(v => v + 1); }
               }}
+              onCommit={saveSnapshot}
               onDeleteChart={(id) => {
+                if (!canEditSheet()) return;
                 if (activeSheet.charts) {
                   activeSheet.charts = activeSheet.charts.filter(c => c.id !== id);
                   saveSnapshot(); setVersion(v => v + 1);
@@ -4302,11 +4334,36 @@ const ExcelApp = () => {
                     evalFormula: (f) => parser.parseAndEvaluate(f, (ref) => engineRef.current.getCellValue(activeSheet, ref))
                   };
 
+                  const frozenRowTops: Record<number, number> = {};
+                  if (freezeTopRow || freezePanesAt) {
+                    let topAcc = 0;
+                    const maxFreezeR = Math.max(freezeTopRow ? 1 : 0, freezePanesAt ? freezePanesAt.row - 1 : 0);
+                    for (let rr = 1; rr <= maxFreezeR; rr++) {
+                      if (activeSheet.hiddenRows?.has(rr) || rowHeights[rr] === 0) continue;
+                      frozenRowTops[rr] = topAcc;
+                      topAcc += (rowHeights[rr] ?? 24);
+                    }
+                  }
+                  const frozenColLefts: Record<number, number> = {};
+                  if (freezePanesAt) {
+                    let leftAcc = 0;
+                    for (let cc = 1; cc < freezePanesAt.col; cc++) {
+                      if (colWidths[cc] === 0) continue;
+                      frozenColLefts[cc] = leftAcc;
+                      leftAcc += (colWidths[cc] ?? 96);
+                    }
+                  }
+
                   return Array.from({ length: rowCount }).map((_, rIndex) => {
                     const r = rIndex + 1;
                     if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) return null;
+                    const isRowFrozen = (freezeTopRow && r === 1) || Boolean(freezePanesAt && r < freezePanesAt.row);
                     return (
-                      <tr key={r} className={(freezeTopRow && r === 1) || (freezePanesAt && r < freezePanesAt.row) ? 'sticky top-0 z-30 bg-white shadow-sm' : undefined}>
+                      <tr
+                        key={r}
+                        className={isRowFrozen ? 'bg-white shadow-sm' : undefined}
+                        style={isRowFrozen ? { position: 'sticky', top: frozenRowTops[r] ?? 0, zIndex: 30 } : undefined}
+                      >
                         {Array.from({ length: colCount }).map((_, cIndex) => {
                           const c = cIndex + 1;
                           if (colWidths[c] === 0) return null;
@@ -4440,7 +4497,7 @@ const ExcelApp = () => {
                               className={`${showGridlines ? 'border-t border-l border-border' : 'border-0'} p-0 m-0 relative ${isActive ? 'z-30 bg-white' : isSelected ? 'bg-blue-500/20' : ''}`}
                               style={{
                                 width: cellW, minWidth: cellW, maxWidth: cellW, height: cellH, boxShadow, ...cellStyle,
-                                ...(freezePanesAt && c < freezePanesAt.col ? { position: 'sticky', left: 0, zIndex: isActive ? 35 : 25, backgroundColor: cellStyle.backgroundColor || '#ffffff' } : {}),
+                                ...(freezePanesAt && c < freezePanesAt.col ? { position: 'sticky', left: frozenColLefts[c] ?? 0, zIndex: isActive ? 35 : isRowFrozen ? 34 : 25, backgroundColor: cellStyle.backgroundColor || '#ffffff' } : {}),
                               }}
                               title={cellNote ? `Ghi chú: ${cellNote}` : undefined}
                             >
@@ -4508,6 +4565,7 @@ const ExcelApp = () => {
                                           onMouseDown={(e) => e.stopPropagation()}
                                           onClick={(e) => {
                                             e.stopPropagation();
+                                            if (!canEditSheet()) return;
                                             const cur = cell.value === true || cell.value === 'TRUE';
                                             calcEngine.setWorkbook(workbook);
                                             calcEngine.updateCell(activeSheet, r, c, (!cur).toString());
@@ -4686,6 +4744,7 @@ const ExcelApp = () => {
                                       onMouseDown={(e) => e.stopPropagation()}
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        if (!canEditSheet()) return;
                                         const cur = cell.value === true || cell.value === 'TRUE';
                                         calcEngine.setWorkbook(workbook);
                                         calcEngine.updateCell(activeSheet, r, c, (!cur).toString());
@@ -5220,6 +5279,7 @@ const ExcelApp = () => {
                 <>
                   <button
                     onClick={() => {
+                      if (!canEditSheet()) return;
                       const q = findModal.findText;
                       if (!q) return;
                       const cell = activeSheet.getCell(activeCell.row, activeCell.col);
@@ -5241,6 +5301,7 @@ const ExcelApp = () => {
                   </button>
                   <button
                     onClick={() => {
+                      if (!canEditSheet()) return;
                       const q = findModal.findText;
                       if (!q) return;
                       const escQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -5369,6 +5430,7 @@ const ExcelApp = () => {
               <button onClick={() => setTextToColsOpen(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-medium">Hủy</button>
               <button
                 onClick={() => {
+                  if (!canEditSheet()) return;
                   const sr = selectionRange || { start: activeCell, end: activeCell };
                   const minR = Math.min(sr.start.row, sr.end.row);
                   const maxR = Math.max(sr.start.row, sr.end.row);
@@ -5420,6 +5482,7 @@ const ExcelApp = () => {
               <button onClick={() => setValidationOpen(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-medium">Hủy</button>
               <button
                 onClick={() => {
+                  if (!canEditSheet()) return;
                   const list = validationInput.split(',').map(v => v.trim()).filter(Boolean);
                   applyFormatToSelection(cell => {
                     if (!cell.format) cell.format = {};
@@ -5460,6 +5523,7 @@ const ExcelApp = () => {
               <button onClick={() => setNoteModalOpen(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-medium">Hủy</button>
               <button
                 onClick={() => {
+                  if (!canEditSheet()) return;
                   const cell = activeSheet.getCell(activeCell.row, activeCell.col);
                   if (!cell.format) cell.format = {};
                   if (noteInput.trim()) (cell.format as any).note = noteInput.trim();

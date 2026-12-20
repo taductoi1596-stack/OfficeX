@@ -94,17 +94,19 @@ export class DocumentsService {
       throw new ForbiddenException('Not enough permissions to edit');
     }
 
-    if (dto.fileKey !== undefined && dto.fileKey !== null) {
+    if (dto.fileKey !== undefined && dto.fileKey !== null && dto.fileKey !== doc.fileKey) {
       if (typeof dto.fileKey !== 'string') {
         throw new ForbiddenException('Invalid fileKey for this document');
       }
+      const isOwner = userId === doc.ownerId;
       const ownerPrefix = `user-${doc.ownerId}/`;
       const editorPrefix = `user-${userId}/`;
-      const matchedPrefix = dto.fileKey.startsWith(ownerPrefix)
-        ? ownerPrefix
-        : dto.fileKey.startsWith(editorPrefix)
-          ? editorPrefix
-          : null;
+      const matchedPrefix =
+        isOwner && dto.fileKey.startsWith(ownerPrefix)
+          ? ownerPrefix
+          : dto.fileKey.startsWith(editorPrefix)
+            ? editorPrefix
+            : null;
       if (
         !matchedPrefix ||
         dto.fileKey.length <= matchedPrefix.length ||
