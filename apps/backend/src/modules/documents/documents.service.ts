@@ -1,8 +1,21 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
+import { ShareDocumentDto } from './dto/share-document.dto';
 import { Permission } from '@prisma/client';
+
+function permissionToShareRole(permission: Permission): 'OWNER' | 'EDITOR' | 'VIEWER' {
+  if (permission === Permission.OWNER) return 'OWNER';
+  if (permission === Permission.WRITE) return 'EDITOR';
+  return 'VIEWER';
+}
 
 @Injectable()
 export class DocumentsService {
@@ -107,5 +120,125 @@ export class DocumentsService {
         deletedAt: new Date(),
       },
     });
+  }
+
+  async getCollaborators(userId: string, documentId: string) {
+    await this.findOne(userId, documentId);
+    const collaborators = await this.prisma.collaboration.findMany({
+      where: { documentId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            displayName: true,
+            avatarUrl: true,
+          },
+        },
+      },
+      orderBy: { lastAccessed: 'desc' },
+    });
+
+    return collaborators.map((c: any) => ({
+      id: c.id,
+      documentId: c.documentId,
+      userId: c.userId,
+      permission: c.permission,
+      role: permissionToShareRole(c.permission),
+      lastAccessed: c.lastAccessed,
+      user: c.user,
+    }));
+  }
+
+  async shareDocument(ownerId: string, documentId: string, dto: ShareDocumentDto) {
+    const doc = await this.findOne(ownerId, documentId);
+    if (doc.ownerId !== ownerId) {
+      throw new ForbiddenException('Only the document owner can share this document');
+    }
+
+    const email = String(dto.email || '').trim().toLowerCase();
+    const targetUser = await this.prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        email: true,
+        displayName: true,
+        avatarUrl: true,
+      },
+    });
+    if (!targetUser) {
+      throw new NotFoundException('User with that email was not found');
+    }
+    if (targetUser.id === doc.ownerId) {
+      throw new ConflictException('Cannot change permissions of the document owner');
+    }
+
+    const permission = dto.role === 'EDITOR' ? Permission.WRITE : Permission.READ;
+    const collab = await this.prisma.collaboration.upsert({
+      where: {
+        documentId_userId: {
+          documentId,
+          userId: targetUser.id,
+        },
+      },
+      update: { permission },
+      create: {
+        documentId,
+        userId: targetUser.id,
+        permission,
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            displayName: true,
+            avatarUrl: true,
+          },
+        },
+      },
+    });
+
+    return {
+      id: collab.id,
+      documentId: collab.documentId,
+      userId: collab.userId,
+      permission: collab.permission,
+      role: permissionToShareRole(collab.permission),
+      user: collab.user,
+    };
+  }
+
+  async removeCollaborator(ownerId: string, documentId: string, targetUserId: string) {
+    const doc = await this.findOne(ownerId, documentId);
+    if (doc.ownerId !== ownerId) {
+      throw new ForbiddenException('Only the document owner can remove collaborators');
+    }
+    if (targetUserId === doc.ownerId) {
+      throw new BadRequestException('Cannot remove the document owner');
+    }
+
+    const existing = await this.prisma.collaboration.findUnique({
+      where: {
+        documentId_userId: {
+          documentId,
+          userId: targetUserId,
+        },
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException('Collaborator not found');
+    }
+
+    await this.prisma.collaboration.delete({
+      where: {
+        documentId_userId: {
+          documentId,
+          userId: targetUserId,
+        },
+      },
+    });
+
+    return { success: true, removedUserId: targetUserId };
   }
 }

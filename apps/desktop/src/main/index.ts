@@ -146,6 +146,444 @@ function resolveAppUrl(appId: string): string {
 }
 
 
+interface SharedPreferences {
+  language: 'en' | 'vi' | 'zh' | 'ja' | 'ko' | 'fr' | 'de' | 'es';
+  theme: 'light' | 'dark' | 'system';
+  accent: string;
+  compact: boolean;
+  animations: boolean;
+  fontSize: 'small' | 'medium' | 'large';
+  autoSave: boolean;
+  autoSaveInterval: number;
+  spellCheck: boolean;
+  notif: {
+    updates: boolean;
+    reminders: boolean;
+    aiTips: boolean;
+    sound: boolean;
+    desktop?: boolean;
+  };
+  privacy: {
+    analytics: boolean;
+    crash: boolean;
+  };
+}
+
+const DEFAULT_SHARED_PREFERENCES: SharedPreferences = {
+  language: 'vi',
+  theme: 'dark',
+  accent: '#3b82f6',
+  compact: false,
+  animations: true,
+  fontSize: 'medium',
+  autoSave: true,
+  autoSaveInterval: 60,
+  spellCheck: true,
+  notif: {
+    updates: true,
+    reminders: true,
+    aiTips: true,
+    sound: true,
+  },
+  privacy: {
+    analytics: false,
+    crash: true,
+  },
+};
+
+const VALID_PREF_LANGUAGES = new Set<SharedPreferences['language']>([
+  'en', 'vi', 'zh', 'ja', 'ko', 'fr', 'de', 'es',
+]);
+const VALID_PREF_THEMES = new Set<SharedPreferences['theme']>(['light', 'dark', 'system']);
+const VALID_PREF_FONT_SIZES = new Set<SharedPreferences['fontSize']>(['small', 'medium', 'large']);
+const HEX_COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+function getPreferencesFile(): string {
+  const { app: _electronApp } = require('electron');
+  return path.join(_electronApp.getPath('userData'), 'preferences.json');
+}
+
+function mergeSharedPreferences(base: SharedPreferences, patch: any): SharedPreferences {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return base;
+  }
+  const next: SharedPreferences = {
+    ...base,
+    notif: { ...base.notif },
+    privacy: { ...base.privacy },
+  };
+
+  if (typeof patch.language === 'string' && VALID_PREF_LANGUAGES.has(patch.language as any)) {
+    next.language = patch.language as SharedPreferences['language'];
+  }
+  if (typeof patch.theme === 'string' && VALID_PREF_THEMES.has(patch.theme as any)) {
+    next.theme = patch.theme as SharedPreferences['theme'];
+  }
+  if (typeof patch.accent === 'string' && HEX_COLOR_RE.test(patch.accent.trim())) {
+    next.accent = patch.accent.trim();
+  }
+  if (typeof patch.compact === 'boolean') next.compact = patch.compact;
+  if (typeof patch.animations === 'boolean') next.animations = patch.animations;
+  if (typeof patch.fontSize === 'string' && VALID_PREF_FONT_SIZES.has(patch.fontSize as any)) {
+    next.fontSize = patch.fontSize as SharedPreferences['fontSize'];
+  }
+  if (typeof patch.autoSave === 'boolean') next.autoSave = patch.autoSave;
+  if (typeof patch.autoSaveInterval === 'number' && Number.isFinite(patch.autoSaveInterval)) {
+    next.autoSaveInterval = Math.min(3600, Math.max(1, Math.round(patch.autoSaveInterval)));
+  }
+  if (typeof patch.spellCheck === 'boolean') next.spellCheck = patch.spellCheck;
+
+  if (patch.notif && typeof patch.notif === 'object' && !Array.isArray(patch.notif)) {
+    if (typeof patch.notif.updates === 'boolean') next.notif.updates = patch.notif.updates;
+    if (typeof patch.notif.reminders === 'boolean') next.notif.reminders = patch.notif.reminders;
+    if (typeof patch.notif.aiTips === 'boolean') next.notif.aiTips = patch.notif.aiTips;
+    if (typeof patch.notif.sound === 'boolean') next.notif.sound = patch.notif.sound;
+    if (typeof patch.notif.desktop === 'boolean') next.notif.desktop = patch.notif.desktop;
+  }
+
+  if (patch.privacy && typeof patch.privacy === 'object' && !Array.isArray(patch.privacy)) {
+    if (typeof patch.privacy.analytics === 'boolean') next.privacy.analytics = patch.privacy.analytics;
+    if (typeof patch.privacy.crash === 'boolean') next.privacy.crash = patch.privacy.crash;
+  }
+
+  return next;
+}
+
+function readSharedPreferences(): SharedPreferences {
+  const fs = require('fs');
+  try {
+    const file = getPreferencesFile();
+    if (!fs.existsSync(file)) {
+      return {
+        ...DEFAULT_SHARED_PREFERENCES,
+        notif: { ...DEFAULT_SHARED_PREFERENCES.notif },
+        privacy: { ...DEFAULT_SHARED_PREFERENCES.privacy },
+      };
+    }
+    const raw = fs.readFileSync(file, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return mergeSharedPreferences(
+      {
+        ...DEFAULT_SHARED_PREFERENCES,
+        notif: { ...DEFAULT_SHARED_PREFERENCES.notif },
+        privacy: { ...DEFAULT_SHARED_PREFERENCES.privacy },
+      },
+      parsed,
+    );
+  } catch (err) {
+    console.warn('[Preferences] Read failed, using defaults:', err);
+    return {
+      ...DEFAULT_SHARED_PREFERENCES,
+      notif: { ...DEFAULT_SHARED_PREFERENCES.notif },
+      privacy: { ...DEFAULT_SHARED_PREFERENCES.privacy },
+    };
+  }
+}
+
+function writeSharedPreferencesAtomic(prefs: SharedPreferences): void {
+  const fs = require('fs');
+  const file = getPreferencesFile();
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpFile = `${file}.tmp.${process.pid}.${Date.now()}`;
+  const content = JSON.stringify(prefs, null, 2);
+  fs.writeFileSync(tmpFile, content, 'utf-8');
+  try {
+    fs.renameSync(tmpFile, file);
+  } catch {
+    try {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+      fs.renameSync(tmpFile, file);
+    } catch (err) {
+      try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+      throw err;
+    }
+  }
+}
+
+function broadcastSharedPreferences(prefs: SharedPreferences): void {
+  try {
+    const { BrowserWindow } = require('electron');
+    BrowserWindow.getAllWindows().forEach((win: any) => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('preferences:changed', prefs);
+      }
+    });
+  } catch {}
+}
+
+// ── PDF Unicode Decoding Helpers ─────────────────────────────────────────────
+function decodeUtf16BeBuffer(buf: Buffer): string {
+  if (buf.length < 2) return '';
+  const evenLen = buf.length - (buf.length % 2);
+  const copy = Buffer.from(buf.subarray(0, evenLen));
+  copy.swap16();
+  return copy.toString('utf16le');
+}
+
+function hexToUtf16BeString(hex: string): string {
+  const clean = hex.replace(/\s+/g, '');
+  if (!clean) return '';
+  const padded = clean.length % 2 === 0 ? clean : `${clean}0`;
+  const raw = Buffer.from(padded, 'hex');
+  if (raw.length >= 2) {
+    if (raw[0] === 0xfe && raw[1] === 0xff) {
+      return decodeUtf16BeBuffer(raw.subarray(2));
+    }
+    if (raw.length % 2 === 0) {
+      return decodeUtf16BeBuffer(raw);
+    }
+  }
+  return raw.toString('latin1');
+}
+
+function parseToUnicodeCMap(cmapText: string, target: Map<string, string>): void {
+  // beginbfchar ... endbfchar
+  const bfcharBlocks = cmapText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g);
+  for (const block of bfcharBlocks) {
+    const pairs = block[1].matchAll(/<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]+)>/g);
+    for (const pair of pairs) {
+      const src = pair[1].replace(/\s+/g, '').toUpperCase();
+      const dst = hexToUtf16BeString(pair[2]);
+      if (src && dst) target.set(src, dst);
+    }
+  }
+
+  // beginbfrange ... endbfrange
+  const bfrangeBlocks = cmapText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g);
+  for (const block of bfrangeBlocks) {
+    const body = block[1];
+    // Form 1: <start> <end> <dstStart>
+    const rangeRe = /<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]+)>/g;
+    let m: RegExpExecArray | null;
+    while ((m = rangeRe.exec(body)) !== null) {
+      const startHex = m[1].replace(/\s+/g, '').toUpperCase();
+      const endHex = m[2].replace(/\s+/g, '').toUpperCase();
+      const dstHex = m[3].replace(/\s+/g, '').toUpperCase();
+      const start = parseInt(startHex, 16);
+      const end = parseInt(endHex, 16);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 4096) continue;
+      const dstBuf = Buffer.from(dstHex.length % 2 === 0 ? dstHex : `${dstHex}0`, 'hex');
+      const srcLen = startHex.length;
+      if (dstBuf.length === 2 || dstBuf.length === 4) {
+        const lastIdx = dstBuf.length - 2;
+        const baseUnit = dstBuf.readUInt16BE(lastIdx);
+        for (let code = start; code <= end; code++) {
+          const outBuf = Buffer.from(dstBuf);
+          const nextUnit = baseUnit + (code - start);
+          if (nextUnit > 0xffff) break;
+          outBuf.writeUInt16BE(nextUnit, lastIdx);
+          target.set(code.toString(16).toUpperCase().padStart(srcLen, '0'), decodeUtf16BeBuffer(outBuf));
+        }
+      }
+    }
+
+    // Form 2: <start> <end> [<dst1> <dst2> ...]
+    const arrRangeRe = /<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]+)>\s*\[([\s\S]*?)\]/g;
+    while ((m = arrRangeRe.exec(body)) !== null) {
+      const startHex = m[1].replace(/\s+/g, '').toUpperCase();
+      const endHex = m[2].replace(/\s+/g, '').toUpperCase();
+      const start = parseInt(startHex, 16);
+      const end = parseInt(endHex, 16);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 4096) continue;
+      const srcLen = startHex.length;
+      const dstItems = [...m[3].matchAll(/<([0-9A-Fa-f\s]+)>/g)];
+      for (let i = 0; i < dstItems.length && start + i <= end; i++) {
+        const dst = hexToUtf16BeString(dstItems[i][1]);
+        if (dst) {
+          target.set((start + i).toString(16).toUpperCase().padStart(srcLen, '0'), dst);
+        }
+      }
+    }
+  }
+}
+
+function decodePdfHexString(rawHex: string, cmap: Map<string, string>): string {
+  const clean = rawHex.replace(/\s+/g, '').toUpperCase();
+  if (!clean) return '';
+  const padded = clean.length % 2 === 0 ? clean : `${clean}0`;
+
+  // 1. Explicit UTF-16BE BOM (<FEFF...>)
+  if (padded.startsWith('FEFF')) {
+    const raw = Buffer.from(padded.slice(4), 'hex');
+    return decodeUtf16BeBuffer(raw);
+  }
+
+  // 2. Explicit UTF-8 BOM (<EFBBBF...>)
+  if (padded.startsWith('EFBBBF')) {
+    return Buffer.from(padded.slice(6), 'hex').toString('utf-8');
+  }
+
+  // 3. ToUnicode CMap lookup (try 2-byte CID keys first, then 1-byte)
+  if (cmap.size > 0) {
+    let mapped = '';
+    let hitCount = 0;
+    let totalUnits = 0;
+    if (padded.length % 4 === 0) {
+      for (let i = 0; i < padded.length; i += 4) {
+        const key = padded.slice(i, i + 4);
+        totalUnits++;
+        const ch = cmap.get(key);
+        if (ch !== undefined) {
+          mapped += ch;
+          hitCount++;
+        } else {
+          const code = parseInt(key, 16);
+          mapped += code >= 0x20 ? String.fromCharCode(code) : '';
+        }
+      }
+      if (hitCount > 0 && hitCount >= totalUnits * 0.5) return mapped;
+    }
+
+    mapped = '';
+    hitCount = 0;
+    totalUnits = 0;
+    for (let i = 0; i < padded.length; i += 2) {
+      const key = padded.slice(i, i + 2);
+      totalUnits++;
+      const ch = cmap.get(key);
+      if (ch !== undefined) {
+        mapped += ch;
+        hitCount++;
+      } else {
+        mapped += String.fromCharCode(parseInt(key, 16));
+      }
+    }
+    if (hitCount > 0) return mapped;
+  }
+
+  // 4. Heuristic UTF-16BE without BOM (common for Vietnamese Unicode ranges 0x00xx, 0x01xx, 0x1Exx)
+  const buf = Buffer.from(padded, 'hex');
+  if (buf.length >= 4 && buf.length % 2 === 0) {
+    let unicodeHighBytes = 0;
+    const pairs = buf.length / 2;
+    for (let i = 0; i < buf.length; i += 2) {
+      const hi = buf[i];
+      if (hi === 0x00 || hi === 0x01 || hi === 0x1e || hi === 0x1f || hi === 0x20) {
+        unicodeHighBytes++;
+      }
+    }
+    if (unicodeHighBytes / pairs >= 0.7) {
+      return decodeUtf16BeBuffer(buf);
+    }
+  }
+
+  return buf.toString('latin1');
+}
+
+function unescapePdfLiteralBytes(raw: string): Buffer {
+  const bytes: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '\\' && i + 1 < raw.length) {
+      const next = raw[i + 1];
+      if (next === 'n') { bytes.push(0x0a); i++; }
+      else if (next === 'r') { bytes.push(0x0d); i++; }
+      else if (next === 't') { bytes.push(0x09); i++; }
+      else if (next === 'b') { bytes.push(0x08); i++; }
+      else if (next === 'f') { bytes.push(0x0c); i++; }
+      else if (next === '(') { bytes.push(0x28); i++; }
+      else if (next === ')') { bytes.push(0x29); i++; }
+      else if (next === '\\') { bytes.push(0x5c); i++; }
+      else if (next === '\r') {
+        i++;
+        if (i + 1 < raw.length && raw[i + 1] === '\n') i++;
+      } else if (next === '\n') {
+        i++;
+      } else if (next >= '0' && next <= '7') {
+        let oct = next;
+        let step = 1;
+        if (i + 2 < raw.length && raw[i + 2] >= '0' && raw[i + 2] <= '7') {
+          oct += raw[i + 2];
+          step++;
+          if (i + 3 < raw.length && raw[i + 3] >= '0' && raw[i + 3] <= '7') {
+            oct += raw[i + 3];
+            step++;
+          }
+        }
+        bytes.push(parseInt(oct, 8) & 0xff);
+        i += step;
+      } else {
+        bytes.push(raw.charCodeAt(i + 1) & 0xff);
+        i++;
+      }
+    } else {
+      bytes.push(raw.charCodeAt(i) & 0xff);
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function decodePdfLiteralString(raw: string, cmap: Map<string, string>): string {
+  const buf = unescapePdfLiteralBytes(raw);
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return decodeUtf16BeBuffer(buf.subarray(2));
+  }
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString('utf-8');
+  }
+  if (cmap.size > 0) {
+    let hit = 0;
+    let mapped = '';
+    for (let i = 0; i < buf.length; i++) {
+      const k = buf[i].toString(16).toUpperCase().padStart(2, '0');
+      const ch = cmap.get(k);
+      if (ch !== undefined) {
+        mapped += ch;
+        hit++;
+      } else {
+        mapped += String.fromCharCode(buf[i]);
+      }
+    }
+    if (hit > 0) return mapped;
+  }
+  return buf.toString('latin1');
+}
+
+function extractPdfStringsFromOperand(operand: string, cmap: Map<string, string>): string {
+  const parts: string[] = [];
+  let i = 0;
+  const len = operand.length;
+  while (i < len) {
+    const ch = operand[i];
+    if (ch === '(') {
+      let depth = 1;
+      let start = i + 1;
+      i++;
+      while (i < len && depth > 0) {
+        if (operand[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (operand[i] === '(') depth++;
+        else if (operand[i] === ')') depth--;
+        i++;
+      }
+      const rawLit = operand.slice(start, depth === 0 ? i - 1 : i);
+      const decoded = decodePdfLiteralString(rawLit, cmap);
+      if (decoded) parts.push(decoded);
+    } else if (ch === '<' && operand[i + 1] !== '<') {
+      const closeIdx = operand.indexOf('>', i + 1);
+      if (closeIdx === -1) break;
+      const rawHex = operand.slice(i + 1, closeIdx);
+      const decoded = decodePdfHexString(rawHex, cmap);
+      if (decoded) parts.push(decoded);
+      i = closeIdx + 1;
+    } else if (ch === '-' || (ch >= '0' && ch <= '9')) {
+      const start = i;
+      i++;
+      while (i < len && (operand[i] === '.' || (operand[i] >= '0' && operand[i] <= '9'))) i++;
+      const num = parseFloat(operand.slice(start, i));
+      if (Number.isFinite(num) && num < -150) {
+        parts.push(' ');
+      }
+    } else {
+      i++;
+    }
+  }
+  return parts.join('');
+}
+
 interface RecentDocumentEntry {
   id: string;
   title: string;
@@ -449,6 +887,23 @@ lifecycle.bootstrap(async () => {
             });
           } catch {}
         };
+
+        // ── Cross-app Shared Preferences IPC Handlers ─────────────────────────
+        registerBoth('preferences:get', async () => {
+          return readSharedPreferences();
+        });
+
+        registerBoth('preferences:set', async (patch: any) => {
+          const current = readSharedPreferences();
+          const next = mergeSharedPreferences(current, patch);
+          try {
+            writeSharedPreferencesAtomic(next);
+          } catch (err) {
+            console.error('[Preferences] Atomic write failed:', err);
+          }
+          broadcastSharedPreferences(next);
+          return next;
+        });
 
         // Window & App management
         registerBoth('open-settings', async () => {
@@ -1412,37 +1867,50 @@ lifecycle.bootstrap(async () => {
             const zlib = require('zlib');
             const str = buf.toString('binary');
             const matches = [...str.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)];
-            const textParts: string[] = [];
+            const MAX_STREAM_OUT = 16 * 1024 * 1024;
+            const decompressedStreams: string[] = [];
+
             for (const m of matches) {
               let decompressed: Buffer | null = null;
               const rawData = Buffer.from(m[1], 'binary');
               try {
-                decompressed = zlib.inflateSync(rawData, { maxOutputLength: 16 * 1024 * 1024 });
+                decompressed = zlib.inflateSync(rawData, { maxOutputLength: MAX_STREAM_OUT });
               } catch {
                 try {
-                  decompressed = zlib.inflateRawSync(rawData, { maxOutputLength: 16 * 1024 * 1024 });
+                  decompressed = zlib.inflateRawSync(rawData, { maxOutputLength: MAX_STREAM_OUT });
                 } catch {
                   decompressed = rawData;
                 }
               }
               if (decompressed) {
-                const s = decompressed.toString('latin1');
-                const tjRegex = /\(([^)]+)\)\s*Tj/g;
-                let tjMatch;
-                while ((tjMatch = tjRegex.exec(s)) !== null) {
-                  if (tjMatch[1] && tjMatch[1].length > 1) textParts.push(tjMatch[1]);
-                }
-                const arrRegex = /\[(.*?)\]\s*TJ/g;
-                let arrMatch;
-                while ((arrMatch = arrRegex.exec(s)) !== null) {
-                  const subMatches = arrMatch[1].match(/\(([^)]+)\)/g);
-                  if (subMatches) {
-                    const joined = subMatches.map(p => p.slice(1, -1)).join('');
-                    if (joined && joined.length > 1) textParts.push(joined);
-                  }
-                }
+                decompressedStreams.push(decompressed.toString('latin1'));
               }
             }
+
+            // Pass 1: Build merged ToUnicode CMap (<src> <dst> and bfrange)
+            const cmap = new Map<string, string>();
+            for (const s of decompressedStreams) {
+              if (s.includes('beginbfchar') || s.includes('beginbfrange')) {
+                parseToUnicodeCMap(s, cmap);
+              }
+            }
+
+            // Pass 2: Extract text in reading order from literal (...) and hex <...> strings in Tj / ' / " / TJ
+            const textParts: string[] = [];
+            const combinedTextOpRegex = /\[([\s\S]*?)\]\s*TJ(?=\s|$)|\((?:\\.|[^\\)])*\)\s*(?:Tj|'|")(?=\s|$)|<[0-9A-Fa-f\s]+>\s*(?:Tj|'|")(?=\s|$)/g;
+            for (const s of decompressedStreams) {
+              if (s.includes('begincmap') || s.includes('beginbfchar') || s.includes('beginbfrange')) {
+                continue;
+              }
+              combinedTextOpRegex.lastIndex = 0;
+              let opMatch: RegExpExecArray | null;
+              while ((opMatch = combinedTextOpRegex.exec(s)) !== null) {
+                const operand = opMatch[1] !== undefined ? opMatch[1] : opMatch[0];
+                const decoded = extractPdfStringsFromOperand(operand, cmap);
+                if (decoded && decoded.trim()) textParts.push(decoded);
+              }
+            }
+
             return textParts.join(' ').replace(/\s+/g, ' ').trim();
           } catch (e) {
             console.error('[pdf:extractText Error]', e);

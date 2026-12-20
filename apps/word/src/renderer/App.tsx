@@ -80,11 +80,17 @@ import { ReferenceCommandRegistry } from './references/referenceCommands';
 import { ReferenceEngine } from './references/ReferenceEngine';
 import { ReferencesRibbon } from './references/ReferencesRibbon';
 import { ReviewCommandRegistry } from './review/reviewCommands';
-import { ReviewEngine } from './review/ReviewEngine';
+import { ReviewEngine, ReviewState } from './review/ReviewEngine';
 import { ReviewRibbon } from './review/ReviewRibbon';
+import { ReviewPanel } from './review/ReviewPanel';
 import { ViewCommandRegistry } from './view/viewCommands';
-import { ViewEngine } from './view/ViewEngine';
+import { ViewEngine, ViewState } from './view/ViewEngine';
 import { ViewRibbon } from './view/ViewRibbon';
+import { NavigationPane, extractHeadings } from './view/NavigationPane';
+import { DesignEngine, DesignState } from './design/DesignEngine';
+import { OnlineImageModal } from './insert/OnlineImageModal';
+import { InsertPictureEngine } from './insert/InsertPictureEngine';
+import { applySharedPreferences, loadAndSubscribePreferences } from './preferences';
 import { ContextCommandRegistry } from './context/contextCommands';
 import { ContextEngine } from './context/ContextEngine';
 import { ContextMenuProvider } from './context/ContextMenuProvider';
@@ -94,7 +100,6 @@ import { AICommandRegistry } from './ai_commands/aiCommands';
 import { AIEngine } from './ai_commands/AIEngine';
 import { AIRibbon } from './ai_commands/AIRibbon';
 import { InsertPictureCommandRegistry } from './insert/insertPictureCommands';
-import { InsertPictureEngine } from './insert/InsertPictureEngine';
 import { DrawRibbon } from './draw/DrawRibbon';
 import { DrawPensCommandRegistry } from './draw/drawPensCommands';
 import { DrawHighlighterCommandRegistry } from './draw/drawHighlighterCommands';
@@ -168,6 +173,7 @@ const ribbonTabs = [
   { id: 'layout', label: 'Layout' },
   { id: 'design', label: 'Design' },
   { id: 'references', label: 'References' },
+  { id: 'mailings', label: 'Mailings' },
   { id: 'review', label: 'Review' },
   { id: 'view', label: 'View' },
   { id: 'ai', label: 'AI' },
@@ -198,6 +204,20 @@ function WordEditor() {
   const [fileMenuSection, setFileMenuSection] = useState<any>('new');
   const [isInHeaderFooter, setIsInHeaderFooter] = useState(false);
   const [showEquationPanel, setShowEquationPanel] = useState(false);
+  const [showOnlineImageModal, setShowOnlineImageModal] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [accentColor, setAccentColor] = useState<string>('#2b579a');
+  const [viewState, setViewState] = useState<ViewState>(() => ViewEngine.getState());
+  const [designState, setDesignState] = useState<DesignState>(() => DesignEngine.getState());
+  const [reviewState, setReviewState] = useState<ReviewState>(() => ReviewEngine.getState());
+  const [docVersion, setDocVersion] = useState(0);
+  const lastTrackedTextRef = useRef<string>('');
+  const toastTimerRef = useRef<any>(null);
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3200);
+  }, []);
   // Dialog xác nhận lưu khi đóng
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
   const pendingCloseRef = useRef<(() => void) | null>(null);
@@ -622,16 +642,239 @@ function WordEditor() {
     const u2 = FileEngine.on('file:saved', updateInfo);
     const u3 = FileEngine.on('file:new', () => { setDocName('Document 1'); setDocPath(null); });
     const u4 = FileEngine.on('file:renamed', updateInfo);
-    return () => { u1(); u2(); u3(); u4(); };
-  }, []);
+    const u5 = FileEngine.on('file:error', (err: any) => {
+      if (err) showToast(String(err));
+    });
+    return () => { u1(); u2(); u3(); u4(); u5(); };
+  }, [showToast]);
+
+  // ── Subscribe to ViewEngine, DesignEngine, ReviewEngine, ReferenceEngine ──
+  useEffect(() => {
+    const unsubView = ViewEngine.subscribe((vs) => {
+      setViewState(vs);
+      if (vs.darkMode !== 'light') {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+    });
+    const unsubZoom = ViewEngine.on('ZoomChanged', (payload: any) => {
+      const legacy = EditorAPI.getLegacy();
+      if (!legacy) return;
+      if (payload?.level === 'pagewidth') {
+        const el = document.getElementById('canvas-editor');
+        const w = el ? el.clientWidth : 1000;
+        const pct = Math.max(50, Math.min(200, Math.round(((w - 80) / 816) * 100)));
+        legacy.setZoom?.(pct);
+      } else if (payload?.level === 'wholepage') {
+        legacy.setZoom?.(68);
+      } else if (payload?.level === 'multipage') {
+        legacy.setZoom?.(52);
+      } else if (typeof payload?.zoomLevel === 'number') {
+        legacy.setZoom?.(payload.zoomLevel);
+      }
+    });
+    const unsubDesign = DesignEngine.subscribe((ds) => {
+      setDesignState(ds);
+      const theme = DesignEngine.getActiveTheme();
+      setAccentColor(theme.primary);
+    });
+    const unsubReview = ReviewEngine.subscribe((rsNext) => {
+      setReviewState(rsNext);
+      document.documentElement.dataset.spellcheck = String(rsNext.spellCheck);
+      document.documentElement.lang = rsNext.language;
+      if (rsNext.trackChanges) {
+        if (!lastTrackedTextRef.current) {
+          lastTrackedTextRef.current = FileEngine.getFullDocumentText();
+        }
+      }
+    });
+    const unsubImgModal = InsertPictureEngine.on('OnlineImageModalRequested', () => setShowOnlineImageModal(true));
+    const unsubImgErr = InsertPictureEngine.on('ImageError', (e: any) => e?.message && showToast(e.message));
+    const onImgModalEvt = () => setShowOnlineImageModal(true);
+    window.addEventListener('officex:open-online-image-modal', onImgModalEvt);
+
+    // References Engine real document insertions
+    const insertRefText = (txt: string) => EditorAPI.getLegacy()?.insertTextAtSelection?.(txt);
+    const unsubToc = ReferenceEngine.on('TOCInserted', () => {
+      const headings = extractHeadings();
+      if (headings.length === 0) {
+        insertRefText('\nMỤC LỤC\n(Chưa tìm thấy tiêu đề — hãy định dạng Heading 1/2 trước khi tạo Mục lục)\n');
+        showToast('Chưa có tiêu đề Heading trong tài liệu.');
+        return;
+      }
+      const lines = headings.map((h, i) => {
+        const indent = '  '.repeat(Math.max(0, h.level - 1));
+        const approxPage = Math.max(1, Math.floor(h.paraIdx / 18) + 1);
+        return `${indent}${i + 1}. ${h.text} ........ ${approxPage}`;
+      });
+      insertRefText(`\nMỤC LỤC\n${lines.join('\n')}\n\n`);
+      showToast(`Đã tạo Mục lục (${headings.length} mục).`);
+    });
+    const unsubTocUpd = ReferenceEngine.on('TOCUpdated', () => {
+      const headings = extractHeadings();
+      const lines = headings.map((h, i) => `${'  '.repeat(Math.max(0, h.level - 1))}${i + 1}. ${h.text}`);
+      showToast(`Mục lục có ${lines.length} tiêu đề.`);
+      if (headings.length > 0) {
+        insertRefText(`\nMỤC LỤC (CẬP NHẬT)\n${lines.join('\n')}\n\n`);
+      }
+    });
+    const unsubFootnote = ReferenceEngine.on('FootnoteAction', (p: any) => {
+      if (p?.action !== 'insert') return;
+      const note = ReferenceEngine.addNote('footnote', 'Nội dung chú thích chân trang...');
+      insertRefText(`[${note.number}]`);
+      const doc = EditorAPI.getLegacy()?.getDocModel?.();
+      if (doc?.paras) {
+        const newDoc = {
+          ...doc,
+          paras: [
+            ...doc.paras,
+            {
+              id: `fn_${Date.now()}`,
+              runs: [{ id: `fnr_${Date.now()}`, text: `[${note.number}] Chú thích chân trang: ${note.text}`, fmt: { fontSize: 10, italic: true, color: '#475569' } }],
+              fmt: { spaceBefore: 6 },
+            },
+          ],
+        };
+        EditorAPI.getLegacy()?.setDocModel?.(newDoc);
+      }
+      showToast(`Đã chèn Footnote [${note.number}].`);
+    });
+    const unsubEndnote = ReferenceEngine.on('EndnoteAction', (p: any) => {
+      if (p?.action !== 'insert') return;
+      const note = ReferenceEngine.addNote('endnote', 'Nội dung chú thích cuối bài...');
+      insertRefText(`(i${note.number})`);
+      const doc = EditorAPI.getLegacy()?.getDocModel?.();
+      if (doc?.paras) {
+        const newDoc = {
+          ...doc,
+          paras: [
+            ...doc.paras,
+            {
+              id: `en_${Date.now()}`,
+              runs: [{ id: `enr_${Date.now()}`, text: `(i${note.number}) Chú thích cuối bài: ${note.text}`, fmt: { fontSize: 10, italic: true, color: '#475569' } }],
+              fmt: { spaceBefore: 6 },
+            },
+          ],
+        };
+        EditorAPI.getLegacy()?.setDocModel?.(newDoc);
+      }
+      showToast(`Đã chèn Endnote (i${note.number}).`);
+    });
+    const unsubCaption = ReferenceEngine.on('CaptionInserted', (p: any) => {
+      const kind = p?.action === 'table' ? 'table' : p?.action === 'equation' ? 'equation' : 'figure';
+      const label = ReferenceEngine.nextCaption(kind);
+      insertRefText(`\n${label}: Mô tả nội dung\n`);
+      showToast(`Đã chèn chú thích ${label}.`);
+    });
+    const unsubCitation = ReferenceEngine.on('CitationAction', () => {
+      const sources = ReferenceEngine.getSources();
+      const src = sources[0];
+      if (!src) return;
+      const cite = ReferenceEngine.formatInlineCitation(src);
+      insertRefText(` ${cite} `);
+      showToast(`Đã chèn trích dẫn ${cite} (${ReferenceEngine.getStyle()}).`);
+    });
+    const unsubBib = ReferenceEngine.on('BibliographyUpdated', () => {
+      const sources = ReferenceEngine.getSources();
+      const style = ReferenceEngine.getStyle();
+      const entries = sources.map((s, i) => ReferenceEngine.formatBibliographyEntry(s, i, style));
+      insertRefText(`\nTÀI LIỆU THAM KHẢO (${style})\n${entries.join('\n')}\n`);
+      showToast(`Đã chèn Danh mục tài liệu tham khảo (${style}).`);
+    });
+    const unsubCross = ReferenceEngine.on('CrossReferenceInserted', () => {
+      const headings = extractHeadings();
+      const target = headings[0]?.text || 'Mục 1';
+      insertRefText(` (xem: "${target}") `);
+    });
+    const unsubFigTbl = ReferenceEngine.on('TableFiguresInserted', () => {
+      insertRefText('\nDANH MỤC HÌNH ẢNH\nHình 1: Mô tả hình minh họa ........ 1\n');
+    });
+    const unsubBookmark = ReferenceEngine.on('BookmarkAction', (p: any) => {
+      if (p?.action === 'insert') {
+        const bm = `bookmark_${ReferenceEngine.getBookmarks().length + 1}`;
+        ReferenceEngine.addBookmark(bm);
+        insertRefText(` [🔖 ${bm}] `);
+        showToast(`Đã thêm bookmark: ${bm}`);
+      }
+    });
+    const unsubIndex = ReferenceEngine.on('IndexAction', (p: any) => {
+      const selText = EditorAPI.getLegacy()?.getSelectedText?.()?.trim();
+      if (p?.action === 'mark' && selText) {
+        ReferenceEngine.addIndexEntry(selText);
+        showToast(`Đã đánh dấu chỉ mục: ${selText}`);
+      } else {
+        const entries = ReferenceEngine.getIndexEntries();
+        insertRefText(`\nCHỈ MỤC (INDEX)\n${entries.length ? entries.join('\n') : '(Chưa có mục đánh dấu)'}\n`);
+      }
+    });
+    const unsubRefStyle = ReferenceEngine.on('AcademicStyleChanged', (p: any) => {
+      if (p?.style) showToast(`Đã đổi chuẩn trích dẫn sang ${p.style}.`);
+    });
+    const unsubRefAi = ReferenceEngine.on('ReferenceValidated', () => {
+      showToast(`Đã kiểm tra ${ReferenceEngine.getSources().length} nguồn trích dẫn hợp lệ.`);
+    });
+
+    // Shared Preferences subscription
+    let unsubPrefs: (() => void) | undefined;
+    loadAndSubscribePreferences((prefs) => {
+      applySharedPreferences(prefs, {
+        onTheme: (isDark) => ViewEngine.DarkMode(isDark ? 'dark' : 'light'),
+        onAccent: (color) => setAccentColor(color),
+        onAutoSave: (enabled, intervalMs) => {
+          if (enabled) FileEngine.enableAutoSave();
+          else FileEngine.disableAutoSave();
+          if (intervalMs) FileEngine.setAutoSaveInterval(intervalMs);
+        },
+        onSpellCheck: (enabled) => ReviewEngine.setSpellCheck(enabled),
+      });
+    }).then((fn) => { unsubPrefs = fn; });
+
+    // Track doc changes for NavigationPane, ReviewPanel, and Track Changes diffing
+    const unsubEditor = EditorAPI.subscribe((st) => {
+      if (typeof st.zoom === 'number') {
+        ViewEngine.SyncZoomFromEditor(st.zoom);
+      }
+      setDocVersion(v => v + 1);
+      if (ReviewEngine.getState().trackChanges) {
+        const nowText = FileEngine.getFullDocumentText();
+        const prevText = lastTrackedTextRef.current;
+        if (nowText !== prevText) {
+          if (nowText.length > prevText.length && nowText.startsWith(prevText)) {
+            ReviewEngine.recordChange('insert', nowText.slice(prevText.length));
+          } else if (prevText.length > nowText.length && prevText.startsWith(nowText)) {
+            ReviewEngine.recordChange('delete', prevText.slice(nowText.length));
+          } else if (nowText.length !== prevText.length) {
+            ReviewEngine.recordChange(nowText.length > prevText.length ? 'insert' : 'delete', (nowText.length > prevText.length ? nowText : prevText).slice(-60));
+          }
+          lastTrackedTextRef.current = nowText;
+        }
+      }
+    });
+
+    return () => {
+      unsubView(); unsubZoom(); unsubDesign(); unsubReview();
+      unsubImgModal(); unsubImgErr();
+      window.removeEventListener('officex:open-online-image-modal', onImgModalEvt);
+      unsubToc(); unsubTocUpd(); unsubFootnote(); unsubEndnote();
+      unsubCaption(); unsubCitation(); unsubBib(); unsubCross();
+      unsubFigTbl(); unsubBookmark(); unsubIndex(); unsubRefStyle(); unsubRefAi();
+      unsubPrefs?.();
+      unsubEditor();
+    };
+  }, [showToast]);
+
+  useEffect(() => {
+    ReviewEngine.setDocumentKey(docPath || docName || 'default');
+  }, [docPath, docName]);
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden font-sans">
 
       {/* ── Title Bar ─────────────────────────────────────────────── */}
       <div
-        className="h-8 bg-[#2b579a] text-white flex items-center px-3 shrink-0 select-none no-print"
-        style={{ WebkitAppRegion: 'drag' } as any}
+        className="h-8 text-white flex items-center px-3 shrink-0 select-none no-print"
+        style={{ WebkitAppRegion: 'drag', background: viewState.darkMode !== 'light' ? '#0f172a' : accentColor } as any}
       >
         <div className="flex items-center gap-2">
           <IconWord size={20} />
@@ -857,6 +1100,87 @@ function WordEditor() {
 
 
 
+      {/* ── Dynamic View & Design Styles ───────────────────────────── */}
+      <style>{`
+        ${!viewState.showRuler ? '.ox-ruler-bar, .ox-ruler-col { display: none !important; }' : ''}
+        ${viewState.showGridlines ? `
+          .ox-page-box::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 15;
+            background-image:
+              linear-gradient(to right, rgba(43,87,154,0.12) 1px, transparent 1px),
+              linear-gradient(to bottom, rgba(43,87,154,0.12) 1px, transparent 1px);
+            background-size: 24px 24px;
+          }
+        ` : ''}
+        ${viewState.mode === 'web' ? `
+          #canvas-editor { background: #ffffff !important; padding: 0 !important; }
+          .ox-page-box { box-shadow: none !important; margin-bottom: 0 !important; width: 100% !important; max-width: 1180px !important; }
+        ` : ''}
+        ${viewState.mode === 'read' ? `
+          #canvas-editor { background: #f3efe6 !important; padding: 32px 0 !important; }
+          .ox-page-box { background: #fffdf8 !important; box-shadow: 0 4px 24px rgba(0,0,0,0.08) !important; }
+        ` : ''}
+        ${viewState.mode === 'draft' ? `
+          #canvas-editor { background: #f8fafc !important; padding: 8px 0 !important; }
+          .ox-page-box { box-shadow: none !important; border: 1px dashed #cbd5e1 !important; margin-bottom: 6px !important; }
+        ` : ''}
+        ${viewState.darkMode === 'dark' ? `
+          #canvas-editor { background: #0f172a !important; }
+        ` : ''}
+        ${viewState.darkMode === 'page' ? `
+          #canvas-editor { background: #020617 !important; }
+          .ox-page-box { filter: invert(0.9) hue-rotate(180deg); }
+        ` : ''}
+        ${(designState.pageBackgroundImage || (designState.pageColor && designState.pageColor !== '#ffffff')) ? `
+          .ox-page-box {
+            background: ${designState.pageBackgroundImage || designState.pageColor} !important;
+          }
+        ` : ''}
+        ${designState.pageBorder.style !== 'none' ? `
+          .ox-page-box {
+            outline: ${designState.pageBorder.width}px ${
+              designState.pageBorder.style === 'dashed' ? 'dashed' :
+              designState.pageBorder.style === 'double' ? 'double' :
+              designState.pageBorder.style === 'dotted' ? 'dotted' :
+              designState.pageBorder.style === '3d' ? 'ridge' : 'solid'
+            } ${designState.pageBorder.color} !important;
+            outline-offset: -14px !important;
+            ${designState.pageBorder.style === 'shadow' ? 'box-shadow: 8px 8px 20px rgba(0,0,0,0.28) !important;' : ''}
+            ${designState.pageBorder.style === 'art' ? `box-shadow: inset 0 0 0 6px ${designState.pageBorder.color}, inset 0 0 0 10px #fff, inset 0 0 0 12px ${designState.pageBorder.color} !important;` : ''}
+          }
+        ` : ''}
+        ${designState.watermark.enabled ? `
+          .ox-page-box::before {
+            content: "${designState.watermark.imageUrl ? '' : (designState.watermark.text || '').replace(/"/g, '\\"')}";
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) rotate(${designState.watermark.angle}deg);
+            font-size: ${designState.watermark.fontSize}px;
+            font-weight: 800;
+            letter-spacing: 0.12em;
+            color: ${designState.watermark.color};
+            opacity: ${designState.watermark.opacity};
+            pointer-events: none;
+            z-index: 25;
+            white-space: nowrap;
+            user-select: none;
+            ${designState.watermark.imageUrl ? `
+              width: 320px;
+              height: 320px;
+              background: url("${designState.watermark.imageUrl}") center/contain no-repeat;
+            ` : ''}
+          }
+        ` : ''}
+        ${designState.fontSetId !== 'default' || designState.customBodyFont ? `
+          .ox-page-box { font-family: ${DesignEngine.getActiveFontSet().bodyFont} !important; }
+        ` : ''}
+      `}</style>
+
       <div className="flex-1 bg-gray-100 dark:bg-slate-900 relative flex overflow-hidden">
         {/* Left Side: Clipboard Panel */}
         {rs.editorState.clipboardPanelOpen && (
@@ -911,56 +1235,88 @@ function WordEditor() {
         {/* Main Editor Canvas */}
         {/* ─── Document Area & Sidebars ────────────────────────────────────────────── */}
         <div className="flex flex-1 overflow-hidden relative bg-[#E6E6E6]">
+          {viewState.showNavigation && (
+            <NavigationPane docVersion={docVersion} onClose={() => ViewEngine.SetShow('navigation', false)} />
+          )}
           {showFindPane && (
             <FindPane onClose={() => setShowFindPane(false)} />
           )}
           <div className="flex-1 relative flex flex-col overflow-hidden min-h-0">
-            <ContextMenuProvider>
-              <CanvasEditor />
-            </ContextMenuProvider>
+            {reviewState.readOnly && (
+              <div className="bg-amber-100 border-b border-amber-300 text-amber-900 text-xs px-4 py-1 flex items-center justify-between shrink-0 no-print">
+                <span>🔒 Chế độ chỉ đọc (Protected View) — tài liệu đang được bảo vệ khỏi chỉnh sửa.</span>
+                <button
+                  onClick={() => ReviewEngine.setReadOnly(false)}
+                  className="px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-semibold hover:bg-amber-700"
+                >
+                  Mở khóa chỉnh sửa
+                </button>
+              </div>
+            )}
+            <div className="flex-1 relative flex flex-col overflow-hidden min-h-0" style={reviewState.readOnly ? { pointerEvents: 'none', opacity: 0.96 } : undefined}>
+              <ContextMenuProvider>
+                <CanvasEditor />
+              </ContextMenuProvider>
+            </div>
+            {viewState.splitWindow && (
+              <div className="h-44 border-t-2 border-blue-500 bg-white dark:bg-slate-900 overflow-y-auto p-4 text-xs text-slate-800 dark:text-slate-100 shrink-0 no-print">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-semibold text-blue-700 dark:text-blue-400">Split View (Xem tham chiếu)</span>
+                  <button onClick={() => ViewEngine.Window('remove_split')} className="text-[10px] px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-100">Đóng Split</button>
+                </div>
+                <pre className="whitespace-pre-wrap font-sans leading-relaxed">{FileEngine.getFullDocumentText() || '(Tài liệu trống)'}</pre>
+              </div>
+            )}
           </div>
+          {reviewState.panelOpen && (
+            <ReviewPanel state={reviewState} docVersion={docVersion} />
+          )}
           {showEquationPanel && <EquationPanel onClose={() => setShowEquationPanel(false)} />}
           <AIPanelHost />
         </div>
       </div>
 
-      {/* ── Status Bar ─────────────────────────────────────────────── */}
-      <div className="h-5 bg-[#2b579a] text-white flex items-center px-4 text-[10px] shrink-0">
-        <span className="opacity-80">Trang <strong style={{ fontWeight: 800, fontSize: 11, opacity: 1, color: '#fff' }}>{rs.currentPage}</strong> / <strong style={{ fontWeight: 800, fontSize: 11, opacity: 1, color: '#fff' }}>{rs.pageCount}</strong> &nbsp;&nbsp;|&nbsp;&nbsp; {rs.wordCount} từ</span>
-        
-        {/* MOCK CONTEXT TOGGLE */}
-        <div className="ml-4 flex items-center gap-1 opacity-80">
-          <label>Mock Context:</label>
-          <select 
-            className="bg-[#1e3f70] text-white outline-none border-none text-[10px] rounded"
-            onChange={(e) => {
-              const val = e.target.value as any;
-              ContextEngine.Open(val);
-            }}
-          >
-            <option value="Text">Text</option>
-            <option value="Image">Image</option>
-            <option value="Table">Table</option>
-            <option value="Paragraph">Paragraph</option>
-          </select>
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-[9998] bg-slate-900 text-white text-xs px-4 py-2 rounded-full shadow-lg no-print">
+          {toastMsg}
         </div>
+      )}
 
-        <div className="ml-auto flex items-center gap-2">
-          <button onClick={() => exec('WORD.VIEW.ZOOM.OUT')} className="hover:bg-white/20 px-1 rounded">-</button>
-          <input 
-            type="range" 
-            min="25" max="400" step="5" 
-            value={rs.editorState?.zoom ?? 100} 
-            onChange={(e) => {
-              const val = parseInt(e.target.value);
-              EditorAPI.getLegacy()?.setZoom(val);
-            }}
-            className="w-24 h-1 bg-blue-300 rounded-lg appearance-none cursor-pointer"
-          />
-          <button onClick={() => exec('WORD.VIEW.ZOOM.IN')} className="hover:bg-white/20 px-1 rounded">+</button>
-          <span className="w-8 text-right">{Math.round(rs.editorState?.zoom ?? 100)}%</span>
+      {/* Online Image URL Modal */}
+      <OnlineImageModal isOpen={showOnlineImageModal} onClose={() => setShowOnlineImageModal(false)} />
+
+      {/* ── Status Bar ─────────────────────────────────────────────── */}
+      {viewState.showStatusBar && (
+        <div
+          className="h-5 text-white flex items-center px-4 text-[10px] shrink-0 no-print"
+          style={{ background: viewState.darkMode !== 'light' ? '#0f172a' : accentColor }}
+        >
+          <span className="opacity-90">
+            Trang <strong style={{ fontWeight: 800, fontSize: 11, color: '#fff' }}>{rs.currentPage}</strong> / <strong style={{ fontWeight: 800, fontSize: 11, color: '#fff' }}>{rs.pageCount}</strong>
+            &nbsp;&nbsp;|&nbsp;&nbsp;{rs.wordCount} từ
+            &nbsp;&nbsp;|&nbsp;&nbsp;{viewState.mode.toUpperCase()}
+            {reviewState.trackChanges && <span className="ml-2 px-1.5 py-0.2 bg-amber-400 text-slate-900 rounded font-semibold">TRACKING</span>}
+            {reviewState.readOnly && <span className="ml-2 px-1.5 py-0.2 bg-red-400 text-white rounded font-semibold">READ-ONLY</span>}
+          </span>
+
+          <div className="ml-auto flex items-center gap-2">
+            <button onClick={() => exec('WORD.VIEW.ZOOM.OUT')} className="hover:bg-white/20 px-1 rounded">-</button>
+            <input 
+              type="range" 
+              min="25" max="400" step="5" 
+              value={rs.editorState?.zoom ?? 100} 
+              onChange={(e) => {
+                const val = parseInt(e.target.value);
+                EditorAPI.getLegacy()?.setZoom(val);
+              }}
+              className="w-24 h-1 bg-blue-300 rounded-lg appearance-none cursor-pointer"
+            />
+            <button onClick={() => exec('WORD.VIEW.ZOOM.IN')} className="hover:bg-white/20 px-1 rounded">+</button>
+            <span className="w-8 text-right">{Math.round(rs.editorState?.zoom ?? 100)}%</span>
+          </div>
         </div>
-      </div>
+      )}
       
       <ParagraphDialog isOpen={showParaDialog} onClose={() => setShowParaDialog(false)} />
       {showStyleManager && <StyleManagerDialog onClose={() => setShowStyleManager(false)} />}

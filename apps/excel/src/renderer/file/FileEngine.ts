@@ -476,14 +476,18 @@ class FileEngineImpl {
       xls:      { name: 'Excel 97-2003', ext: 'xls' },
       ods:      { name: 'OpenDocument Spreadsheet', ext: 'ods' },
       csv:      { name: 'CSV File', ext: 'csv' },
+      tsv:      { name: 'TSV File', ext: 'tsv' },
       html:     { name: 'HTML Workbook', ext: 'html' },
       markdown: { name: 'Markdown', ext: 'md' },
       txt:      { name: 'Plain Text', ext: 'txt' },
-      xml:      { name: 'XML Workbook', ext: 'xml' },
+      xml:      { name: 'XML SpreadsheetML', ext: 'xml' },
+      json:     { name: 'JSON', ext: 'json' },
+      png:      { name: 'PNG Image', ext: 'png' },
+      jpg:      { name: 'JPEG Image', ext: 'jpg' },
     };
     
-    const filter = filterMap[format];
-    if (!filter) return false;
+    const fmtKey = format.toLowerCase();
+    const filter = filterMap[fmtKey] || { name: `${fmtKey.toUpperCase()} File`, ext: fmtKey };
 
     const path = await FileStorageEngine.showSaveDialog(
       this.currentFile.name.replace(/\.[^/.]+$/, "") + "." + filter.ext,
@@ -492,7 +496,7 @@ class FileEngineImpl {
     
     if (!path) return false;
 
-    if (format === 'pdf') {
+    if (fmtKey === 'pdf') {
       const html = this.getWorkbookContent(path);
       const ipc = (window as any).ipc || (window as any).electronAPI;
       if (ipc?.invoke) {
@@ -507,6 +511,21 @@ class FileEngineImpl {
         }
       }
       return false;
+    }
+
+    if (fmtKey === 'png' || fmtKey === 'jpg') {
+      const dataUrl = this.renderSheetToImageDataUrl(fmtKey === 'png' ? 'image/png' : 'image/jpeg');
+      if (!dataUrl) return false;
+      const base64 = dataUrl.split(',')[1] || '';
+      const res = await FileStorageEngine.writeFile(path, { isBinary: true, base64, fileType: fmtKey }, 'local');
+      if (!res.success) {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = path.split(/[\\/]/).pop() || `sheet.${filter.ext}`;
+        a.click();
+      }
+      this.emit('file:saved', this.currentFile);
+      return true;
     }
 
     const content = await this.getWorkbookExportContent(path);
@@ -558,16 +577,21 @@ class FileEngineImpl {
       pdf:      { name: 'PDF Workbook', ext: 'pdf' },
       xlsx:     { name: 'Excel Workbook', ext: 'xlsx' },
       xls:      { name: 'Excel 97-2003', ext: 'xls' },
+      ods:      { name: 'OpenDocument Spreadsheet', ext: 'ods' },
       csv:      { name: 'CSV File', ext: 'csv' },
       tsv:      { name: 'TSV File', ext: 'tsv' },
       html:     { name: 'HTML Workbook', ext: 'html' },
       markdown: { name: 'Markdown', ext: 'md' },
       txt:      { name: 'Plain Text', ext: 'txt' },
+      xml:      { name: 'XML SpreadsheetML', ext: 'xml' },
       json:     { name: 'JSON', ext: 'json' },
+      png:      { name: 'PNG Image', ext: 'png' },
+      jpg:      { name: 'JPEG Image', ext: 'jpg' },
+      jpeg:     { name: 'JPEG Image', ext: 'jpg' },
     };
 
-    const filter = filterMap[format];
-    if (!filter) return false;
+    const fmtKey = format.toLowerCase();
+    const filter = filterMap[fmtKey] || { name: `${fmtKey.toUpperCase()} File`, ext: fmtKey };
 
     const path = await FileStorageEngine.showSaveDialog(
       `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`,
@@ -575,23 +599,122 @@ class FileEngineImpl {
     );
     if (!path) return false;
 
-    if (format === 'pdf') {
+    if (fmtKey === 'pdf') {
       const html = this.getWorkbookContent(path);
       const ipc = (window as any).ipc || (window as any).electronAPI;
       if (ipc?.invoke) {
         const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html }).catch(() => null);
         if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) {
-          this.emit('file:exported', { path, format });
+          this.emit('file:exported', { path, format: fmtKey });
           return true;
         }
       }
       return false;
     }
 
+    if (fmtKey === 'png' || fmtKey === 'jpg' || fmtKey === 'jpeg') {
+      const dataUrl = this.renderSheetToImageDataUrl(fmtKey === 'png' ? 'image/png' : 'image/jpeg');
+      if (!dataUrl) return false;
+      const base64 = dataUrl.split(',')[1] || '';
+      const res = await FileStorageEngine.writeFile(path, { isBinary: true, base64, fileType: fmtKey }, 'local');
+      if (res.success) {
+        this.emit('file:exported', { path, format: fmtKey });
+        return true;
+      }
+      // Fallback browser download if writeFile rejected binary object
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = path.split(/[\\/]/).pop() || `sheet.${filter.ext}`;
+      a.click();
+      this.emit('file:exported', { path, format: fmtKey });
+      return true;
+    }
+
     const content = await this.getWorkbookExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
-    if (result.success) this.emit('file:exported', { path, format });
+    if (result.success) this.emit('file:exported', { path, format: fmtKey });
     return result.success;
+  }
+
+  private renderSheetToImageDataUrl(mimeType: 'image/png' | 'image/jpeg'): string | null {
+    try {
+      const jsonStr = this.getWorkbookContent('export.json');
+      let rows: string[][] = [];
+      let sheetTitle = this.currentFile?.name || 'Sheet1';
+      try {
+        const parsed = JSON.parse(jsonStr);
+        const sheet = parsed?.sheets?.find((s: any) => s.id === parsed?.activeSheetId) || parsed?.sheets?.[0];
+        if (sheet) {
+          sheetTitle = sheet.name || sheetTitle;
+          const cellsArr: Array<[string, any]> = Array.isArray(sheet.cells)
+            ? sheet.cells
+            : Object.entries(sheet.cells || {});
+          let maxR = 1;
+          let maxC = 1;
+          const map = new Map<string, string>();
+          for (const [k, cell] of cellsArr) {
+            const val = cell?.value;
+            if (val === null || val === undefined || val === '') continue;
+            const [rStr, cStr] = String(k).split(',');
+            const r = Number(rStr) || cell?.row || 1;
+            const c = Number(cStr) || cell?.col || 1;
+            maxR = Math.max(maxR, r);
+            maxC = Math.max(maxC, c);
+            map.set(`${r},${c}`, String(val));
+          }
+          maxR = Math.min(Math.max(maxR, 5), 60);
+          maxC = Math.min(Math.max(maxC, 4), 20);
+          for (let r = 1; r <= maxR; r++) {
+            const row: string[] = [];
+            for (let c = 1; c <= maxC; c++) row.push(map.get(`${r},${c}`) || '');
+            rows.push(row);
+          }
+        }
+      } catch {
+        rows = [['Không có dữ liệu bảng tính']];
+      }
+
+      const colW = 110;
+      const rowH = 26;
+      const headerH = 38;
+      const pad = 16;
+      const numCols = Math.max(1, rows[0]?.length || 1);
+      const numRows = Math.max(1, rows.length);
+      const canvas = document.createElement('canvas');
+      canvas.width = numCols * colW + pad * 2;
+      canvas.height = numRows * rowH + headerH + pad * 2;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = '#107C41';
+      ctx.fillRect(pad, pad, numCols * colW, headerH - 6);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 14px Segoe UI, sans-serif';
+      ctx.fillText(sheetTitle, pad + 10, pad + 21);
+
+      ctx.font = '12px Calibri, Segoe UI, sans-serif';
+      for (let r = 0; r < numRows; r++) {
+        const y = pad + headerH + r * rowH;
+        for (let c = 0; c < numCols; c++) {
+          const x = pad + c * colW;
+          if (r === 0) {
+            ctx.fillStyle = '#f1f5f9';
+            ctx.fillRect(x, y, colW, rowH);
+          }
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.strokeRect(x, y, colW, rowH);
+          ctx.fillStyle = '#1e293b';
+          const text = String(rows[r]?.[c] ?? '').slice(0, 18);
+          ctx.fillText(text, x + 6, y + 17);
+        }
+      }
+      return canvas.toDataURL(mimeType, 0.92);
+    } catch {
+      return null;
+    }
   }
 
   // ── Import ──────────────────────────────────────────────────────────

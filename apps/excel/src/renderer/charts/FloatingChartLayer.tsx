@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { ChartData } from '@officex/spreadsheet-core';
-import { X, GripVertical } from 'lucide-react';
+import { X, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react';
 
 const CHART_COLORS = [
   '#3B82F6', '#EF4444', '#10B981', '#F59E0B',
@@ -403,21 +403,60 @@ export interface FloatingChartLayerProps {
 
 export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart }: FloatingChartLayerProps) {
   const [activeChartId, setActiveChartId] = useState<string | null>(null);
+  const [editingChartId, setEditingChartId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editLabels, setEditLabels] = useState<string[]>([]);
+  const [editSeries, setEditSeries] = useState<Array<{ name: string; values: string; color?: string }>>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState<{ mx: number, my: number, ix: number, iy: number } | null>(null);
   const [isResizing, setIsResizing] = useState<string | null>(null);
   const [resizeStart, setResizeStart] = useState<{ mx: number, my: number, iw: number, ih: number, ix: number, iy: number } | null>(null);
 
+  const openEditor = (chart: ChartData) => {
+    setEditingChartId(chart.id);
+    setEditTitle(chart.title || '');
+    setEditLabels([...(chart.labels || [])]);
+    setEditSeries(
+      (chart.series || []).map((s) => ({
+        name: s.name || 'Chuỗi',
+        values: (s.values || []).join(', '),
+        color: s.color,
+      }))
+    );
+  };
+
+  const saveEditor = () => {
+    if (!editingChartId) return;
+    const parsedSeries = editSeries.map((s, idx) => ({
+      name: s.name.trim() || `Chuỗi ${idx + 1}`,
+      values: s.values
+        .split(/[,;\s]+/)
+        .map((v) => v.trim())
+        .filter(Boolean)
+        .map((v) => Number(v) || 0),
+      color: s.color || CHART_COLORS[idx % CHART_COLORS.length],
+    }));
+    const cleanedLabels = editLabels.map((l) => l.trim());
+    onUpdateChart(editingChartId, {
+      title: editTitle.trim() || 'Biểu đồ',
+      labels: cleanedLabels,
+      series: parsedSeries,
+    });
+    setEditingChartId(null);
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && activeChartId) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && activeChartId && !editingChartId) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         onDeleteChart(activeChartId);
         setActiveChartId(null);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [activeChartId, onDeleteChart]);
+  }, [activeChartId, editingChartId, onDeleteChart]);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -494,22 +533,42 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
           >
             <ChartRenderer chart={chart} />
 
-            {/* Delete button */}
+            {/* Action buttons */}
             {isActive && (
-              <button
+              <div
                 className="chart-resize-handle"
                 style={{
                   position: 'absolute', top: 4, right: 4,
-                  width: 20, height: 20,
-                  background: '#ef4444', border: 'none', borderRadius: '50%',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  cursor: 'pointer', zIndex: 10, color: 'white'
+                  display: 'flex', alignItems: 'center', gap: 4, zIndex: 10
                 }}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => { e.stopPropagation(); onDeleteChart(chart.id); setActiveChartId(null); }}
               >
-                <X size={11} />
-              </button>
+                <button
+                  title="Sửa dữ liệu biểu đồ"
+                  style={{
+                    height: 20, padding: '0 6px',
+                    background: '#107C41', border: 'none', borderRadius: 10,
+                    display: 'flex', alignItems: 'center', gap: 3,
+                    cursor: 'pointer', color: 'white', fontSize: 10, fontWeight: 600
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); openEditor(chart); }}
+                >
+                  <Pencil size={10} /> Sửa dữ liệu
+                </button>
+                <button
+                  title="Xóa biểu đồ"
+                  style={{
+                    width: 20, height: 20,
+                    background: '#ef4444', border: 'none', borderRadius: '50%',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    cursor: 'pointer', color: 'white'
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); onDeleteChart(chart.id); setActiveChartId(null); }}
+                >
+                  <X size={11} />
+                </button>
+              </div>
             )}
 
             {/* Resize handles */}
@@ -542,6 +601,126 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
           </div>
         );
       })}
+
+      {/* Chart Data Editor Modal */}
+      {editingChartId && (
+        <div
+          className="floating-chart fixed inset-0 z-[9999] bg-black/45 flex items-center justify-center p-4"
+          style={{ position: 'fixed', inset: 0 }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => setEditingChartId(null)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-xl shadow-2xl w-[520px] max-h-[85vh] flex flex-col overflow-hidden text-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="font-bold text-sm text-slate-800">📊 Sửa dữ liệu biểu đồ</div>
+              <button
+                onClick={() => setEditingChartId(null)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 flex flex-col gap-3 overflow-y-auto text-xs">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Tiêu đề biểu đồ</label>
+                <input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg outline-none focus:border-green-600"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Nhãn trục X (cách nhau bởi dấu phẩy)</label>
+                <input
+                  value={editLabels.join(', ')}
+                  onChange={(e) => setEditLabels(e.target.value.split(','))}
+                  placeholder="T1, T2, T3, T4"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg outline-none focus:border-green-600"
+                />
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <label className="font-semibold text-slate-600">Các chuỗi dữ liệu (Series)</label>
+                  <button
+                    onClick={() =>
+                      setEditSeries((prev) => [
+                        ...prev,
+                        {
+                          name: `Chuỗi ${prev.length + 1}`,
+                          values: editLabels.map(() => '10').join(', ') || '10, 20, 30',
+                          color: CHART_COLORS[prev.length % CHART_COLORS.length],
+                        },
+                      ])
+                    }
+                    className="flex items-center gap-1 px-2 py-1 rounded bg-green-50 text-green-700 hover:bg-green-100 font-semibold"
+                  >
+                    <Plus size={12} /> Thêm chuỗi
+                  </button>
+                </div>
+
+                {editSeries.map((s, idx) => (
+                  <div key={idx} className="p-2.5 border border-slate-200 rounded-lg bg-slate-50 flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={s.color || CHART_COLORS[idx % CHART_COLORS.length]}
+                        onChange={(e) =>
+                          setEditSeries((prev) => prev.map((it, i) => (i === idx ? { ...it, color: e.target.value } : it)))
+                        }
+                        className="w-6 h-6 rounded border border-slate-300 cursor-pointer"
+                      />
+                      <input
+                        value={s.name}
+                        onChange={(e) =>
+                          setEditSeries((prev) => prev.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it)))
+                        }
+                        placeholder="Tên chuỗi"
+                        className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white outline-none focus:border-green-600 font-medium"
+                      />
+                      {editSeries.length > 1 && (
+                        <button
+                          onClick={() => setEditSeries((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1 text-red-500 hover:bg-red-50 rounded"
+                          title="Xóa chuỗi"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      value={s.values}
+                      onChange={(e) =>
+                        setEditSeries((prev) => prev.map((it, i) => (i === idx ? { ...it, values: e.target.value } : it)))
+                      }
+                      placeholder="120, 190, 150, 210"
+                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white outline-none focus:border-green-600 font-mono"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="px-4 py-3 border-t border-slate-200 flex justify-end gap-2 bg-slate-50">
+              <button
+                onClick={() => setEditingChartId(null)}
+                className="px-3 py-1.5 rounded-lg text-xs bg-slate-200 hover:bg-slate-300 text-slate-700 font-medium"
+              >
+                Hủy
+              </button>
+              <button
+                onClick={saveEditor}
+                className="px-4 py-1.5 rounded-lg text-xs bg-green-700 hover:bg-green-800 text-white font-semibold"
+              >
+                Lưu & Cập nhật
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

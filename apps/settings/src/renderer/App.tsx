@@ -34,6 +34,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     back_to_login: 'Back to Sign In',
     edit_profile: 'Edit Profile', notif_updates: 'App Updates', notif_updates_desc: 'New version available.',
     notif_reminders: 'Reminders', notif_reminders_desc: 'Auto-save and recovery.',
+    notif_aiTips: 'AI Tips', notif_aiTips_desc: 'Helpful AI productivity suggestions.',
     notif_sound: 'Sound Effects', notif_sound_desc: 'Play sound on notifications.',
     notif_desktop: 'Desktop Notifications', notif_desktop_desc: 'Show native OS notifications.',
     analytics: 'Usage Analytics', analytics_desc: 'Share anonymous data.',
@@ -74,6 +75,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     back_to_login: 'Quay lại Đăng nhập',
     edit_profile: 'Sửa hồ sơ', notif_updates: 'Cập nhật ứng dụng', notif_updates_desc: 'Phiên bản mới có sẵn.',
     notif_reminders: 'Nhắc nhở', notif_reminders_desc: 'Lưu tự động và phục hồi.',
+    notif_aiTips: 'Gợi ý AI', notif_aiTips_desc: 'Mẹo năng suất từ trợ lý AI.',
     notif_sound: 'Âm thanh', notif_sound_desc: 'Phát âm khi có thông báo.',
     notif_desktop: 'Thông báo hệ thống', notif_desktop_desc: 'Hiển thị thông báo từ HĐH.',
     analytics: 'Phân tích sử dụng', analytics_desc: 'Chia sẻ dữ liệu ẩn danh.',
@@ -338,22 +340,154 @@ const LANG_LABELS: Record<Lang, string> = {
   de: '🇩🇪 Deutsch', es: '🇪🇸 Español',
 };
 
+// ─── Shared Preferences Types & Sync ──────────────────────────────────────────
+export interface SharedPreferences {
+  language: Lang;
+  theme: 'light' | 'dark' | 'system';
+  accent: string;
+  compact: boolean;
+  animations: boolean;
+  fontSize: 'small' | 'medium' | 'large';
+  autoSave: boolean;
+  autoSaveInterval: number;
+  spellCheck: boolean;
+  notif: {
+    updates: boolean;
+    reminders: boolean;
+    aiTips: boolean;
+    sound: boolean;
+    desktop?: boolean;
+  };
+  privacy: {
+    analytics: boolean;
+    crash: boolean;
+  };
+}
+
+type SharedPreferencesPatch = Partial<Omit<SharedPreferences, 'notif' | 'privacy'>> & {
+  notif?: Partial<SharedPreferences['notif']>;
+  privacy?: Partial<SharedPreferences['privacy']>;
+};
+
+const DEFAULT_SHARED_PREFERENCES: SharedPreferences = {
+  language: 'vi',
+  theme: 'dark',
+  accent: '#3b82f6',
+  compact: false,
+  animations: true,
+  fontSize: 'medium',
+  autoSave: true,
+  autoSaveInterval: 60,
+  spellCheck: true,
+  notif: {
+    updates: true,
+    reminders: true,
+    aiTips: true,
+    sound: true,
+    desktop: true,
+  },
+  privacy: {
+    analytics: false,
+    crash: true,
+  },
+};
+
+const readStoredSetting = <T,>(key: string, def: T): T => {
+  try {
+    const stored = localStorage.getItem(`officex.${key}`);
+    if (stored === null) return def;
+    try { return JSON.parse(stored) as T; } catch { return stored as unknown as T; }
+  } catch {
+    return def;
+  }
+};
+
+const readLocalSharedPreferences = (): SharedPreferences => ({
+  language: (localStorage.getItem('officex.language') as Lang) || DEFAULT_SHARED_PREFERENCES.language,
+  theme: readStoredSetting<'light' | 'dark' | 'system'>('theme', DEFAULT_SHARED_PREFERENCES.theme),
+  accent: readStoredSetting<string>('accent', DEFAULT_SHARED_PREFERENCES.accent),
+  compact: readStoredSetting<boolean>('compact', DEFAULT_SHARED_PREFERENCES.compact),
+  animations: readStoredSetting<boolean>('animations', DEFAULT_SHARED_PREFERENCES.animations),
+  fontSize: readStoredSetting<'small' | 'medium' | 'large'>('fontSize', DEFAULT_SHARED_PREFERENCES.fontSize),
+  autoSave: readStoredSetting<boolean>('autoSave', DEFAULT_SHARED_PREFERENCES.autoSave),
+  autoSaveInterval: readStoredSetting<number>('autoSaveInterval', DEFAULT_SHARED_PREFERENCES.autoSaveInterval),
+  spellCheck: readStoredSetting<boolean>('spellCheck', DEFAULT_SHARED_PREFERENCES.spellCheck),
+  notif: {
+    updates: readStoredSetting<boolean>('notif.updates', DEFAULT_SHARED_PREFERENCES.notif.updates),
+    reminders: readStoredSetting<boolean>('notif.reminders', DEFAULT_SHARED_PREFERENCES.notif.reminders),
+    aiTips: readStoredSetting<boolean>('notif.aiTips', DEFAULT_SHARED_PREFERENCES.notif.aiTips),
+    sound: readStoredSetting<boolean>('notif.sound', DEFAULT_SHARED_PREFERENCES.notif.sound),
+    desktop: readStoredSetting<boolean>('notif.desktop', DEFAULT_SHARED_PREFERENCES.notif.desktop ?? true),
+  },
+  privacy: {
+    analytics: readStoredSetting<boolean>('privacy.analytics', DEFAULT_SHARED_PREFERENCES.privacy.analytics),
+    crash: readStoredSetting<boolean>('privacy.crash', DEFAULT_SHARED_PREFERENCES.privacy.crash),
+  },
+});
+
+const mergeLocalPrefs = (base: SharedPreferences, patch: SharedPreferencesPatch): SharedPreferences => ({
+  ...base,
+  ...patch,
+  notif: { ...base.notif, ...(patch.notif || {}) },
+  privacy: { ...base.privacy, ...(patch.privacy || {}) },
+});
+
+const mirrorPrefsToLocalStorage = (prefs: SharedPreferences) => {
+  try {
+    localStorage.setItem('officex.language', prefs.language);
+    localStorage.setItem('officex.theme', JSON.stringify(prefs.theme));
+    localStorage.setItem('officex.accent', JSON.stringify(prefs.accent));
+    localStorage.setItem('officex.compact', JSON.stringify(prefs.compact));
+    localStorage.setItem('officex.animations', JSON.stringify(prefs.animations));
+    localStorage.setItem('officex.fontSize', JSON.stringify(prefs.fontSize));
+    localStorage.setItem('officex.autoSave', JSON.stringify(prefs.autoSave));
+    localStorage.setItem('officex.autoSaveInterval', JSON.stringify(prefs.autoSaveInterval));
+    localStorage.setItem('officex.spellCheck', JSON.stringify(prefs.spellCheck));
+    localStorage.setItem('officex.notif.updates', JSON.stringify(prefs.notif.updates));
+    localStorage.setItem('officex.notif.reminders', JSON.stringify(prefs.notif.reminders));
+    localStorage.setItem('officex.notif.aiTips', JSON.stringify(prefs.notif.aiTips));
+    localStorage.setItem('officex.notif.sound', JSON.stringify(prefs.notif.sound));
+    if (typeof prefs.notif.desktop === 'boolean') {
+      localStorage.setItem('officex.notif.desktop', JSON.stringify(prefs.notif.desktop));
+    }
+    localStorage.setItem('officex.privacy.analytics', JSON.stringify(prefs.privacy.analytics));
+    localStorage.setItem('officex.privacy.crash', JSON.stringify(prefs.privacy.crash));
+    localStorage.setItem('officex.preferences', JSON.stringify(prefs));
+  } catch {}
+};
+
+// ─── Preferences Context ──────────────────────────────────────────────────────
+type PrefsCtx = {
+  prefs: SharedPreferences;
+  updatePrefs: (patch: SharedPreferencesPatch) => Promise<void>;
+  saveAllPrefs: () => Promise<void>;
+};
+
+const PreferencesContext = createContext<PrefsCtx>({
+  prefs: DEFAULT_SHARED_PREFERENCES,
+  updatePrefs: async () => {},
+  saveAllPrefs: async () => {},
+});
+
+const usePreferences = () => useContext(PreferencesContext);
+
 // ─── i18n Context ─────────────────────────────────────────────────────────────
 type I18nCtx = { lang: Lang; t: (k: string) => string; setLang: (l: Lang) => void };
-const I18nContext = createContext<I18nCtx>({ lang: 'en', t: k => k, setLang: () => {} });
+const I18nContext = createContext<I18nCtx>({ lang: 'vi', t: k => k, setLang: () => {} });
 const useI18n = () => useContext(I18nContext);
 
 const I18nProvider = ({ children }: { children: React.ReactNode }) => {
-  const [lang, setLangState] = useState<Lang>(() => {
-    const stored = localStorage.getItem('officex.language');
-    return (stored as Lang) || 'vi';
-  });
+  const { prefs, updatePrefs } = usePreferences();
+  const lang = prefs.language || 'vi';
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const setLang = useCallback((l: Lang) => {
-    setLangState(l);
-    localStorage.setItem('officex.language', l);
     document.documentElement.lang = l;
-  }, []);
+    void updatePrefs({ language: l });
+  }, [updatePrefs]);
 
   const t = useCallback((k: string) => {
     return TRANSLATIONS[lang]?.[k] || TRANSLATIONS['en']?.[k] || k;
@@ -362,16 +496,101 @@ const I18nProvider = ({ children }: { children: React.ReactNode }) => {
   return <I18nContext.Provider value={{ lang, t, setLang }}>{children}</I18nContext.Provider>;
 };
 
-// ─── Hooks ───────────────────────────────────────────────────────────────────
-const readStoredSetting = <T,>(key: string, def: T): T => {
-  try {
-    const stored = localStorage.getItem(`officex.${key}`);
-    return stored !== null ? (JSON.parse(stored) as T) : def;
-  } catch {
-    return def;
-  }
+const PreferencesProvider = ({ children }: { children: React.ReactNode }) => {
+  const [prefs, setPrefs] = useState<SharedPreferences>(() => readLocalSharedPreferences());
+
+  useEffect(() => {
+    let active = true;
+    const prefApi = (window as any).electronAPI?.preferences;
+
+    if (typeof prefApi?.get === 'function') {
+      prefApi.get()
+        .then((remote: any) => {
+          if (!active || !remote || typeof remote !== 'object') return;
+          const merged = mergeLocalPrefs(DEFAULT_SHARED_PREFERENCES, remote);
+          setPrefs(merged);
+          mirrorPrefsToLocalStorage(merged);
+          applyUiPreferences(merged);
+        })
+        .catch(() => {
+          applyUiPreferences(readLocalSharedPreferences());
+        });
+    } else {
+      applyUiPreferences(readLocalSharedPreferences());
+    }
+
+    const unsub = typeof prefApi?.onChange === 'function'
+      ? prefApi.onChange((updated: any) => {
+          if (!active || !updated || typeof updated !== 'object') return;
+          const merged = mergeLocalPrefs(DEFAULT_SHARED_PREFERENCES, updated);
+          setPrefs(merged);
+          mirrorPrefsToLocalStorage(merged);
+          applyUiPreferences(merged);
+        })
+      : undefined;
+
+    return () => {
+      active = false;
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
+
+  const updatePrefs = useCallback(async (patch: SharedPreferencesPatch) => {
+    let nextSnapshot: SharedPreferences = DEFAULT_SHARED_PREFERENCES;
+    setPrefs((prev) => {
+      nextSnapshot = mergeLocalPrefs(prev, patch);
+      mirrorPrefsToLocalStorage(nextSnapshot);
+      applyUiPreferences(nextSnapshot);
+      return nextSnapshot;
+    });
+
+    const prefApi = (window as any).electronAPI?.preferences;
+    try {
+      if (typeof prefApi?.set === 'function') {
+        const saved = await prefApi.set(patch);
+        if (saved && typeof saved === 'object') {
+          const merged = mergeLocalPrefs(DEFAULT_SHARED_PREFERENCES, saved);
+          setPrefs(merged);
+          mirrorPrefsToLocalStorage(merged);
+          applyUiPreferences(merged);
+        }
+      } else {
+        await invoke('preferences:set', patch);
+      }
+    } catch (err) {
+      console.warn('[Settings] Failed to persist preferences via IPC:', err);
+    }
+  }, []);
+
+  const saveAllPrefs = useCallback(async () => {
+    mirrorPrefsToLocalStorage(prefs);
+    applyUiPreferences(prefs);
+    const prefApi = (window as any).electronAPI?.preferences;
+    try {
+      if (typeof prefApi?.set === 'function') {
+        const saved = await prefApi.set(prefs);
+        if (saved && typeof saved === 'object') {
+          const merged = mergeLocalPrefs(DEFAULT_SHARED_PREFERENCES, saved);
+          setPrefs(merged);
+          mirrorPrefsToLocalStorage(merged);
+          applyUiPreferences(merged);
+        }
+      } else {
+        await invoke('preferences:set', prefs);
+      }
+    } catch (err) {
+      console.warn('[Settings] Save Changes failed via IPC:', err);
+    }
+  }, [prefs]);
+
+  return (
+    <PreferencesContext.Provider value={{ prefs, updatePrefs, saveAllPrefs }}>
+      {children}
+    </PreferencesContext.Provider>
+  );
 };
 
+// ─── Hooks & Theme Helpers ───────────────────────────────────────────────────
 const applyThemeClass = (theme: string) => {
   const root = document.documentElement;
   const dark = theme === 'dark' || (theme !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
@@ -406,12 +625,12 @@ const syncPreferencesSnapshot = () => {
   } catch {}
 };
 
-const applyUiPreferences = () => {
-  const theme = readStoredSetting<string>('theme', 'system');
-  const accent = readStoredSetting<string>('accent', '#3b82f6');
-  const compact = readStoredSetting<boolean>('compact', false);
-  const animations = readStoredSetting<boolean>('animations', true);
-  const fontSize = readStoredSetting<string>('fontSize', 'medium');
+const applyUiPreferences = (override?: SharedPreferences) => {
+  const theme = override?.theme ?? readStoredSetting<string>('theme', 'dark');
+  const accent = override?.accent ?? readStoredSetting<string>('accent', '#3b82f6');
+  const compact = override?.compact ?? readStoredSetting<boolean>('compact', false);
+  const animations = override?.animations ?? readStoredSetting<boolean>('animations', true);
+  const fontSize = override?.fontSize ?? readStoredSetting<string>('fontSize', 'medium');
 
   applyThemeClass(theme);
 
@@ -538,19 +757,25 @@ const Btn = ({ children, onClick, type = 'button', variant = 'primary', disabled
 // ─── General Panel ────────────────────────────────────────────────────────────
 const GeneralPanel = () => {
   const { t, lang, setLang } = useI18n();
-  const [autoSave, setAutoSave] = useSetting<boolean>('autoSave', true);
-  const [autoSaveInterval, setAutoSaveInterval] = useSetting<number>('autoSaveInterval', 5);
-  const [spellCheck, setSpellCheck] = useSetting<boolean>('spellCheck', true);
+  const { prefs, updatePrefs, saveAllPrefs } = usePreferences();
   const [saved, setSaved] = useState(false);
   const [diagnosticStatus, setDiagnosticStatus] = useState('');
 
-  const handleSave = () => { setSaved(true); setTimeout(() => setSaved(false), 2000); };
+  const handleSave = async () => {
+    await saveAllPrefs();
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
+  const intervalOptions = Array.from(new Set([1, 2, 5, 10, 15, 30, 60, prefs.autoSaveInterval]))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => a - b);
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('general')} {t('settings')}</h2>
-        <Btn onClick={handleSave} variant="primary">
+        <Btn onClick={() => void handleSave()} variant="primary">
           {saved ? <><Check size={14} />{t('saved')}</> : t('save')}
         </Btn>
       </div>
@@ -562,16 +787,16 @@ const GeneralPanel = () => {
             options={Object.entries(LANG_LABELS).map(([k, l]) => ({ value: k, label: l }))} />
         </Row>
         <Row label={t('autoSave')} desc={t('autoSave_desc')}>
-          <Toggle on={autoSave} onChange={setAutoSave} />
+          <Toggle on={prefs.autoSave} onChange={v => void updatePrefs({ autoSave: v })} />
         </Row>
-        {autoSave && (
+        {prefs.autoSave && (
           <Row label={t('autoSave_interval')} desc={t('autoSave_interval_desc')}>
-            <SelEl value={String(autoSaveInterval)} onChange={v => setAutoSaveInterval(Number(v))}
-              options={[1, 2, 5, 10, 15, 30].map(n => ({ value: String(n), label: `${n} ${t('minutes')}` }))} />
+            <SelEl value={String(prefs.autoSaveInterval)} onChange={v => void updatePrefs({ autoSaveInterval: Number(v) })}
+              options={intervalOptions.map(n => ({ value: String(n), label: `${n} ${t('minutes')}` }))} />
           </Row>
         )}
         <Row label={t('spellCheck')} desc={t('spellCheck_desc')}>
-          <Toggle on={spellCheck} onChange={setSpellCheck} />
+          <Toggle on={prefs.spellCheck} onChange={v => void updatePrefs({ spellCheck: v })} />
         </Row>
       </div>
 
@@ -674,15 +899,8 @@ const GeneralPanel = () => {
 // ─── Appearance Panel ─────────────────────────────────────────────────────────
 const AppearancePanel = () => {
   const { t } = useI18n();
-  const [theme, setTheme] = useSetting<'light' | 'dark' | 'system'>('theme', 'system');
-  const [accent, setAccent] = useSetting<string>('accent', '#3b82f6');
-  const [compact, setCompact] = useSetting<boolean>('compact', false);
-  const [animations, setAnimations] = useSetting<boolean>('animations', true);
-  const [fontSize, setFontSize] = useSetting<string>('fontSize', 'medium');
-
-  useEffect(() => {
-    applyUiPreferences();
-  }, [theme, accent, compact, animations, fontSize]);
+  const { prefs, updatePrefs, saveAllPrefs } = usePreferences();
+  const [saved, setSaved] = useState(false);
 
   const themes = [
     { id: 'light' as const, labelKey: 'light', icon: <Sun size={20} /> },
@@ -691,19 +909,30 @@ const AppearancePanel = () => {
   ];
   const accents = ['#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#10b981', '#ef4444', '#06b6d4', '#84cc16'];
 
+  const handleSave = async () => {
+    await saveAllPrefs();
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
   return (
     <div className="space-y-6">
-      <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('appearance')}</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('appearance')}</h2>
+        <Btn onClick={() => void handleSave()} variant="primary">
+          {saved ? <><Check size={14} />{t('saved')}</> : t('save')}
+        </Btn>
+      </div>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5 space-y-5">
         <div>
           <h3 className="font-medium text-gray-700 dark:text-gray-300 mb-3">{t('theme')}</h3>
           <div className="grid grid-cols-3 gap-3">
             {themes.map(th => (
-              <button key={th.id} onClick={() => setTheme(th.id)}
-                className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${theme === th.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30' : 'border-gray-200 dark:border-gray-600 hover:border-gray-300'}`}>
-                <span className={theme === th.id ? 'text-blue-500' : 'text-gray-500'}>{th.icon}</span>
-                <span className={`text-sm font-medium ${theme === th.id ? 'text-blue-600 dark:text-blue-400' : 'text-gray-600 dark:text-gray-300'}`}>{t(th.labelKey)}</span>
-                {theme === th.id && <Check size={14} className="text-blue-500" />}
+              <button key={th.id} onClick={() => void updatePrefs({ theme: th.id })}
+                className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${prefs.theme === th.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30' : 'border-gray-200 dark:border-gray-600 hover:border-gray-300'}`}>
+                <span className={prefs.theme === th.id ? 'text-blue-500' : 'text-gray-500'}>{th.icon}</span>
+                <span className={`text-sm font-medium ${prefs.theme === th.id ? 'text-blue-600 dark:text-blue-400' : 'text-gray-600 dark:text-gray-300'}`}>{t(th.labelKey)}</span>
+                {prefs.theme === th.id && <Check size={14} className="text-blue-500" />}
               </button>
             ))}
           </div>
@@ -712,16 +941,16 @@ const AppearancePanel = () => {
           <h3 className="font-medium text-gray-700 dark:text-gray-300 mb-3">{t('accent')}</h3>
           <div className="flex gap-3 flex-wrap">
             {accents.map(c => (
-              <button key={c} onClick={() => setAccent(c)} style={{ backgroundColor: c }}
-                className={`w-8 h-8 rounded-full border-4 transition-all ${accent === c ? 'border-gray-800 dark:border-white scale-110' : 'border-transparent'}`} />
+              <button key={c} onClick={() => void updatePrefs({ accent: c })} style={{ backgroundColor: c }}
+                className={`w-8 h-8 rounded-full border-4 transition-all ${prefs.accent === c ? 'border-gray-800 dark:border-white scale-110' : 'border-transparent'}`} />
             ))}
           </div>
         </div>
         <div className="pt-2 border-t border-gray-200 dark:border-gray-700 space-y-1">
-          <Row label={t('compact')} desc={t('compact_desc')}><Toggle on={compact} onChange={setCompact} /></Row>
-          <Row label={t('animations')} desc={t('animations_desc')}><Toggle on={animations} onChange={setAnimations} /></Row>
+          <Row label={t('compact')} desc={t('compact_desc')}><Toggle on={prefs.compact} onChange={v => void updatePrefs({ compact: v })} /></Row>
+          <Row label={t('animations')} desc={t('animations_desc')}><Toggle on={prefs.animations} onChange={v => void updatePrefs({ animations: v })} /></Row>
           <Row label={t('font_size')} desc="">
-            <SelEl value={fontSize} onChange={setFontSize}
+            <SelEl value={prefs.fontSize} onChange={v => void updatePrefs({ fontSize: v as SharedPreferences['fontSize'] })}
               options={[{ value: 'small', label: t('small') }, { value: 'medium', label: t('medium') }, { value: 'large', label: t('large') }]} />
           </Row>
         </div>
@@ -799,9 +1028,35 @@ async function saveCredentials(remember: boolean, email: string, password: strin
   } catch {}
 }
 
+const CLOUD_API_BASE = 'https://office-api.downloadtainguyen.com/api/v1';
+
+const getStoredAuthToken = (): string | null => {
+  try {
+    return (
+      localStorage.getItem('officex.accessToken') ||
+      localStorage.getItem('accessToken') ||
+      null
+    );
+  } catch {
+    return null;
+  }
+};
+
 const AccountPanel = () => {
   const { t } = useI18n();
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot'>('login');
+
+  // Inline Edit Profile & Change Password UI state (when logged in)
+  const [accountAction, setAccountAction] = useState<'none' | 'editName' | 'changePassword'>('none');
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [pwStep, setPwStep] = useState<'request' | 'verify'>('request');
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwCode, setPwCode] = useState('');
+  const [pwNew, setPwNew] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
 
   // Form fields (prefill from remembered credentials if saved)
   const initialSaved = React.useMemo(() => loadSavedCredentials(), []);
@@ -1097,6 +1352,153 @@ const AccountPanel = () => {
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
+  // ── Handle Edit Display Name ─────────────────────────────────────────────
+  const handleSaveDisplayName = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = editDisplayName.trim();
+    if (trimmed.length < 2) {
+      setProfileMsg({ type: 'error', text: 'Tên hiển thị phải có ít nhất 2 ký tự.' });
+      return;
+    }
+    const token = getStoredAuthToken();
+    if (!token) {
+      setProfileMsg({
+        type: 'info',
+        text: 'Phiên đăng nhập Cloud API (JWT) chưa khả dụng và MongoLicenseService chưa hỗ trợ sửa tên trực tiếp. Vui lòng cập nhật qua cổng web hoặc khi đã đăng nhập Cloud API.',
+      });
+      return;
+    }
+    setProfileSaving(true);
+    setProfileMsg(null);
+    try {
+      const resp = await fetch(`${CLOUD_API_BASE}/users/me`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ displayName: trimmed }),
+      });
+      if (!resp.ok) {
+        let msg = `Không thể cập nhật tên hiển thị (HTTP ${resp.status}).`;
+        try {
+          const data = await resp.json();
+          if (data?.message) msg = Array.isArray(data.message) ? data.message.join(', ') : String(data.message);
+        } catch {}
+        setProfileMsg({ type: 'error', text: msg });
+        return;
+      }
+      setProfileMsg({ type: 'success', text: 'Đã cập nhật tên hiển thị thành công!' });
+      setAccountAction('none');
+      await fetchAccountStatus();
+    } catch (err: any) {
+      setProfileMsg({ type: 'error', text: err?.message || 'Lỗi kết nối máy chủ khi cập nhật tên hiển thị.' });
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  // ── Handle Change Password (via Cloud API token or real Email OTP IPC) ──
+  const handleSendPasswordCode = async () => {
+    if (!user?.email) return;
+    setPwSaving(true);
+    setProfileMsg(null);
+    try {
+      const licenseApi = (window as any).electronAPI?.license;
+      const res = licenseApi?.requestPasswordReset
+        ? await licenseApi.requestPasswordReset(user.email)
+        : await invoke('license:requestPasswordReset', { email: user.email });
+      if (res && res.success) {
+        setPwStep('verify');
+        setProfileMsg({ type: 'success', text: res.message || 'Đã gửi mã xác nhận 6 số tới email của bạn (hiệu lực 15 phút).' });
+      } else {
+        setProfileMsg({ type: 'error', text: res?.message || 'Không thể gửi mã xác nhận đặt lại mật khẩu.' });
+      }
+    } catch (err: any) {
+      setProfileMsg({ type: 'error', text: err?.message || 'Lỗi kết nối dịch vụ đặt lại mật khẩu.' });
+    } finally {
+      setPwSaving(false);
+    }
+  };
+
+  const handleConfirmPasswordChange = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!user?.email) return;
+    if (pwNew.length < 6) {
+      setProfileMsg({ type: 'error', text: 'Mật khẩu mới phải có ít nhất 6 ký tự.' });
+      return;
+    }
+    if (pwNew !== pwConfirm) {
+      setProfileMsg({ type: 'error', text: 'Mật khẩu xác nhận không khớp.' });
+      return;
+    }
+    setPwSaving(true);
+    setProfileMsg(null);
+    try {
+      if (pwStep === 'verify') {
+        if (!/^\d{6}$/.test(pwCode.trim())) {
+          setProfileMsg({ type: 'error', text: 'Vui lòng nhập mã xác nhận gồm 6 chữ số.' });
+          return;
+        }
+        const licenseApi = (window as any).electronAPI?.license;
+        const res = licenseApi?.resetPassword
+          ? await licenseApi.resetPassword({ email: user.email, code: pwCode.trim(), newPassword: pwNew })
+          : await invoke('license:resetPassword', { email: user.email, code: pwCode.trim(), newPassword: pwNew });
+        if (res && res.success) {
+          setProfileMsg({ type: 'success', text: res.message || 'Đổi mật khẩu thành công!' });
+          setPwCode('');
+          setPwCurrent('');
+          setPwNew('');
+          setPwConfirm('');
+          setPwStep('request');
+          setAccountAction('none');
+        } else {
+          setProfileMsg({ type: 'error', text: res?.message || 'Mã xác nhận không đúng hoặc đã hết hạn.' });
+        }
+        return;
+      }
+
+      const token = getStoredAuthToken();
+      if (!token) {
+        setProfileMsg({
+          type: 'info',
+          text: 'Hãy bấm "Gửi mã xác nhận qua Email" bên trên để đổi mật khẩu an toàn trực tiếp qua hệ thống Talos Office.',
+        });
+        return;
+      }
+      if (!pwCurrent) {
+        setProfileMsg({ type: 'error', text: 'Vui lòng nhập mật khẩu hiện tại.' });
+        return;
+      }
+      const resp = await fetch(`${CLOUD_API_BASE}/users/me/password`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ currentPassword: pwCurrent, newPassword: pwNew }),
+      });
+      if (!resp.ok) {
+        let msg = `Không thể đổi mật khẩu qua Cloud API (HTTP ${resp.status}). Bạn có thể dùng mã xác nhận Email.`;
+        try {
+          const data = await resp.json();
+          if (data?.message) msg = Array.isArray(data.message) ? data.message.join(', ') : String(data.message);
+        } catch {}
+        setProfileMsg({ type: 'error', text: msg });
+        return;
+      }
+      setProfileMsg({ type: 'success', text: 'Đã đổi mật khẩu thành công!' });
+      setPwCurrent('');
+      setPwNew('');
+      setPwConfirm('');
+      setAccountAction('none');
+    } catch (err: any) {
+      setProfileMsg({ type: 'error', text: err?.message || 'Không thể đổi mật khẩu.' });
+    } finally {
+      setPwSaving(false);
+    }
+  };
+
   const user = licenseStatus?.user || null;
   const loggedIn = Boolean(licenseStatus?.isLoggedIn && user);
 
@@ -1169,11 +1571,141 @@ const AccountPanel = () => {
                 </p>
               </div>
               <div className="flex flex-col gap-2 w-full md:w-auto">
+                <Btn
+                  variant="outline"
+                  onClick={() => {
+                    setProfileMsg(null);
+                    setEditDisplayName(user.fullName || '');
+                    setAccountAction(accountAction === 'editName' ? 'none' : 'editName');
+                  }}
+                >
+                  <User size={15} /> Sửa tên hiển thị
+                </Btn>
+                <Btn
+                  variant="outline"
+                  onClick={() => {
+                    setProfileMsg(null);
+                    setPwStep('request');
+                    setPwCode('');
+                    setPwCurrent('');
+                    setPwNew('');
+                    setPwConfirm('');
+                    setAccountAction(accountAction === 'changePassword' ? 'none' : 'changePassword');
+                  }}
+                >
+                  <KeyRound size={15} /> Đổi mật khẩu
+                </Btn>
                 <Btn variant="danger" onClick={handleLogout} loading={loading} disabled={loading}>
                   <LogOut size={15} /> {t('logout')}
                 </Btn>
               </div>
             </div>
+
+            {profileMsg && (
+              <div className={`mt-4 px-4 py-2.5 rounded-xl text-sm flex items-start gap-2 border ${
+                profileMsg.type === 'success'
+                  ? 'bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300 border-green-200 dark:border-green-800'
+                  : profileMsg.type === 'info'
+                  ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                  : 'bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 border-red-200 dark:border-red-800'
+              }`}>
+                {profileMsg.type === 'success' ? <Check size={16} className="mt-0.5 flex-shrink-0" /> : <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />}
+                <span>{profileMsg.text}</span>
+              </div>
+            )}
+
+            {accountAction === 'editName' && (
+              <form onSubmit={handleSaveDisplayName} className="mt-4 p-4 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200 dark:border-gray-700 space-y-3">
+                <div className="text-sm font-semibold text-gray-800 dark:text-gray-100">Sửa tên hiển thị</div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={editDisplayName}
+                    onChange={e => setEditDisplayName(e.target.value)}
+                    placeholder="Nhập tên hiển thị mới"
+                    className="flex-1 px-3.5 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <Btn type="submit" loading={profileSaving} disabled={profileSaving}>
+                    <Check size={14} /> Lưu tên
+                  </Btn>
+                  <Btn variant="ghost" onClick={() => setAccountAction('none')}>Hủy</Btn>
+                </div>
+              </form>
+            )}
+
+            {accountAction === 'changePassword' && (
+              <form onSubmit={handleConfirmPasswordChange} className="mt-4 p-4 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200 dark:border-gray-700 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-sm font-semibold text-gray-800 dark:text-gray-100">Đổi mật khẩu</div>
+                  {pwStep === 'request' && (
+                    <Btn variant="outline" onClick={() => void handleSendPasswordCode()} loading={pwSaving} disabled={pwSaving}>
+                      <Mail size={14} /> Gửi mã xác nhận qua Email
+                    </Btn>
+                  )}
+                </div>
+
+                {pwStep === 'verify' ? (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Mã xác nhận 6 số gửi tới {user.email}</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={pwCode}
+                      onChange={e => setPwCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="123456"
+                      className="w-full px-3.5 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm font-mono tracking-[0.25em] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Mật khẩu hiện tại (khi dùng Cloud API)</label>
+                    <input
+                      type="password"
+                      value={pwCurrent}
+                      onChange={e => setPwCurrent(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full px-3.5 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Mật khẩu mới</label>
+                    <input
+                      type="password"
+                      value={pwNew}
+                      onChange={e => setPwNew(e.target.value)}
+                      placeholder="Tối thiểu 6 ký tự"
+                      className="w-full px-3.5 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Xác nhận mật khẩu mới</label>
+                    <input
+                      type="password"
+                      value={pwConfirm}
+                      onChange={e => setPwConfirm(e.target.value)}
+                      placeholder="Nhập lại mật khẩu mới"
+                      className="w-full px-3.5 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Btn type="submit" loading={pwSaving} disabled={pwSaving}>
+                    <Check size={14} /> Xác nhận đổi mật khẩu
+                  </Btn>
+                  {pwStep === 'verify' && (
+                    <Btn variant="outline" onClick={() => void handleSendPasswordCode()} disabled={pwSaving}>
+                      Gửi lại mã
+                    </Btn>
+                  )}
+                  <Btn variant="ghost" onClick={() => setAccountAction('none')}>Hủy</Btn>
+                </div>
+              </form>
+            )}
 
             {/* Real License & Subscription Info */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-6">
@@ -1522,23 +2054,27 @@ const AccountPanel = () => {
 // ─── Notifications Panel ──────────────────────────────────────────────────────
 const NotificationsPanel = () => {
   const { t } = useI18n();
-  const [updates, setUpdates] = useSetting<boolean>('notif.updates', true);
-  const [reminders, setReminders] = useSetting<boolean>('notif.reminders', true);
-  const [sound, setSound] = useSetting<boolean>('notif.sound', false);
-  const [desktop, setDesktop] = useSetting<boolean>('notif.desktop', true);
+  const { prefs, updatePrefs, saveAllPrefs } = usePreferences();
   const [testNote, setTestNote] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  const handleSave = async () => {
+    await saveAllPrefs();
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
 
   const handleTestNotification = async () => {
-    if (sound) playNotificationChime();
-    if (desktop) {
+    if (prefs.notif.sound) playNotificationChime();
+    if (prefs.notif.desktop ?? true) {
       await invoke('show-notification', {
         title: 'Talos Office',
         body: 'Thông báo thử nghiệm đã được bật và hoạt động bình thường.',
       });
     }
     const parts: string[] = [];
-    if (desktop) parts.push('Desktop');
-    if (sound) parts.push('Âm thanh');
+    if (prefs.notif.desktop ?? true) parts.push('Desktop');
+    if (prefs.notif.sound) parts.push('Âm thanh');
     setTestNote(parts.length > 0 ? `✓ Đã gửi thông báo thử (${parts.join(' + ')}).` : 'Đang tắt cả thông báo Desktop và Âm thanh.');
     setTimeout(() => setTestNote(''), 3500);
   };
@@ -1547,15 +2083,21 @@ const NotificationsPanel = () => {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('notifications')}</h2>
-        <Btn variant="outline" onClick={() => void handleTestNotification()}>
-          <Bell size={14} /> Thử thông báo
-        </Btn>
+        <div className="flex items-center gap-2">
+          <Btn variant="outline" onClick={() => void handleTestNotification()}>
+            <Bell size={14} /> Thử thông báo
+          </Btn>
+          <Btn variant="primary" onClick={() => void handleSave()}>
+            {saved ? <><Check size={14} />{t('saved')}</> : t('save')}
+          </Btn>
+        </div>
       </div>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-1">
-        <Row label={t('notif_updates')} desc={t('notif_updates_desc')}><Toggle on={updates} onChange={setUpdates} /></Row>
-        <Row label={t('notif_reminders')} desc={t('notif_reminders_desc')}><Toggle on={reminders} onChange={setReminders} /></Row>
-        <Row label={t('notif_sound')} desc={t('notif_sound_desc')}><Toggle on={sound} onChange={setSound} /></Row>
-        <Row label={t('notif_desktop')} desc={t('notif_desktop_desc')}><Toggle on={desktop} onChange={setDesktop} /></Row>
+        <Row label={t('notif_updates')} desc={t('notif_updates_desc')}><Toggle on={prefs.notif.updates} onChange={v => void updatePrefs({ notif: { updates: v } })} /></Row>
+        <Row label={t('notif_reminders')} desc={t('notif_reminders_desc')}><Toggle on={prefs.notif.reminders} onChange={v => void updatePrefs({ notif: { reminders: v } })} /></Row>
+        <Row label={t('notif_aiTips') === 'notif_aiTips' ? 'AI Tips' : t('notif_aiTips')} desc={t('notif_aiTips_desc') === 'notif_aiTips_desc' ? 'Helpful AI productivity suggestions.' : t('notif_aiTips_desc')}><Toggle on={prefs.notif.aiTips} onChange={v => void updatePrefs({ notif: { aiTips: v } })} /></Row>
+        <Row label={t('notif_sound')} desc={t('notif_sound_desc')}><Toggle on={prefs.notif.sound} onChange={v => void updatePrefs({ notif: { sound: v } })} /></Row>
+        <Row label={t('notif_desktop')} desc={t('notif_desktop_desc')}><Toggle on={prefs.notif.desktop ?? true} onChange={v => void updatePrefs({ notif: { desktop: v } })} /></Row>
       </div>
       {testNote && (
         <div className="text-xs px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800">
@@ -1569,14 +2111,26 @@ const NotificationsPanel = () => {
 // ─── Privacy Panel ────────────────────────────────────────────────────────────
 const PrivacyPanel = () => {
   const { t } = useI18n();
-  const [analytics, setAnalytics] = useSetting<boolean>('privacy.analytics', false);
-  const [crash, setCrash] = useSetting<boolean>('privacy.crash', true);
+  const { prefs, updatePrefs, saveAllPrefs } = usePreferences();
+  const [saved, setSaved] = useState(false);
+
+  const handleSave = async () => {
+    await saveAllPrefs();
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
   return (
     <div className="space-y-6">
-      <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('privacy')}</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{t('privacy')}</h2>
+        <Btn variant="primary" onClick={() => void handleSave()}>
+          {saved ? <><Check size={14} />{t('saved')}</> : t('save')}
+        </Btn>
+      </div>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-1">
-        <Row label={t('analytics')} desc={`${t('analytics_desc')} (${analytics ? 'Đang bật' : 'Đã tắt'})`}><Toggle on={analytics} onChange={setAnalytics} /></Row>
-        <Row label={t('crash_reports')} desc={`${t('crash_reports_desc')} (${crash ? 'Đang bật' : 'Đã tắt'})`}><Toggle on={crash} onChange={setCrash} /></Row>
+        <Row label={t('analytics')} desc={`${t('analytics_desc')} (${prefs.privacy.analytics ? 'Đang bật' : 'Đã tắt'})`}><Toggle on={prefs.privacy.analytics} onChange={v => void updatePrefs({ privacy: { analytics: v } })} /></Row>
+        <Row label={t('crash_reports')} desc={`${t('crash_reports_desc')} (${prefs.privacy.crash ? 'Đang bật' : 'Đã tắt'})`}><Toggle on={prefs.privacy.crash} onChange={v => void updatePrefs({ privacy: { crash: v } })} /></Row>
       </div>
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
         <h3 className="font-semibold text-gray-700 dark:text-gray-300 mb-3 flex items-center gap-2"><Shield size={16} />{t('data_mgmt')}</h3>
@@ -2221,8 +2775,10 @@ const AppInner = () => {
 
 export default function App() {
   return (
-    <I18nProvider>
-      <AppInner />
-    </I18nProvider>
+    <PreferencesProvider>
+      <I18nProvider>
+        <AppInner />
+      </I18nProvider>
+    </PreferencesProvider>
   );
 }

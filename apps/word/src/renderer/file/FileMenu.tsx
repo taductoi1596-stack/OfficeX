@@ -15,6 +15,10 @@ import { OneDriveBrowserModal } from './onedrive/OneDriveBrowserModal';
 import { OneDriveAuthEngine } from './onedrive/OneDriveAuthEngine';
 import { OneDriveSyncEngine } from './onedrive/OneDriveSyncEngine';
 import { RenderEngine } from '../render/RenderEngine';
+import { EditorAPI } from '../editorApi';
+import { ReviewEngine } from '../review/ReviewEngine';
+import { inspectDocumentIssues } from '../review/ReviewPanel';
+import { DesignEngine } from '../design/DesignEngine';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type ActiveSection =
@@ -424,46 +428,75 @@ function InfoPanel({ info, onUpdate }: { info: FileInfo; onUpdate: () => void })
       )}
 
       {/* ── 2. INSPECT MODAL ────────────────────────────────────────────────── */}
-      {showInspectModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div style={{ width: 480, background: '#fff', borderRadius: 12, padding: 24, boxShadow: '0 10px 30px rgba(0,0,0,0.2)', border: '1px solid #E1DFDD' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div style={{ fontSize: 16, fontWeight: 700, color: '#1A1A1A' }}>🔍 Document Inspector</div>
-              <button onClick={() => setShowInspectModal(false)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 16 }}>✕</button>
-            </div>
-
-            <div style={{ fontSize: 12, color: '#666', marginBottom: 16 }}>
-              Inspect your document for hidden data, personal information, and metadata.
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: '#F9FAFB', borderRadius: 6, border: '1px solid #E5E7EB', fontSize: 12 }}>
-                <span>💬 Comments, Revisions & Annotations</span>
-                <span style={{ color: '#10B981', fontWeight: 600 }}>✓ Clean</span>
+      {showInspectModal && (() => {
+        const stats = inspectDocumentIssues();
+        const hasPersonalMeta = Boolean(info.author || info.company || info.category || info.subject || info.keywords);
+        return (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ width: 520, background: '#fff', borderRadius: 12, padding: 24, boxShadow: '0 10px 30px rgba(0,0,0,0.2)', border: '1px solid #E1DFDD' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <div style={{ fontSize: 16, fontWeight: 700, color: '#1A1A1A' }}>🔍 Document Inspector</div>
+                <button onClick={() => setShowInspectModal(false)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 16 }}>✕</button>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: removedMetadata ? '#F9FAFB' : '#FEF3C7', borderRadius: 6, border: `1px solid ${removedMetadata ? '#E5E7EB' : '#FCD34D'}`, fontSize: 12 }}>
-                <span>👤 Document Properties & Personal Info</span>
-                {removedMetadata ? (
-                  <span style={{ color: '#10B981', fontWeight: 600 }}>✓ Removed</span>
-                ) : (
-                  <button onClick={() => { FileEngine.updateProperties({ author: '', company: '', category: '' }); setRemovedMetadata(true); onUpdate(); }} style={{ padding: '3px 8px', background: '#DC2626', color: '#fff', border: 'none', borderRadius: 4, fontSize: 11, cursor: 'pointer' }}>Remove All</button>
-                )}
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: '#F9FAFB', borderRadius: 6, border: '1px solid #E5E7EB', fontSize: 12 }}>
-                <span>🙈 Hidden Text & Headers/Footers</span>
-                <span style={{ color: '#10B981', fontWeight: 600 }}>✓ None</span>
-              </div>
-            </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button onClick={() => setInspectDone(true)} style={{ padding: '6px 14px', background: '#2B579A', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>
-                {inspectDone ? '✓ Re-Inspect' : 'Run Inspection'}
-              </button>
-              <button onClick={() => setShowInspectModal(false)} style={{ padding: '6px 16px', background: '#F3F2F1', color: '#333', border: '1px solid #E1DFDD', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>Close</button>
+              <div style={{ fontSize: 12, color: '#666', marginBottom: 14 }}>
+                Kết quả kiểm tra trực tiếp nội dung, siêu dữ liệu và trợ năng của tài liệu hiện tại.
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 14 }}>
+                <div style={{ padding: '8px 10px', background: '#F8FAFC', borderRadius: 6, border: '1px solid #E2E8F0', fontSize: 11 }}>
+                  <div style={{ fontWeight: 700, fontSize: 16, color: '#2B579A' }}>{stats.words.toLocaleString()}</div>
+                  <div style={{ color: '#64748B' }}>Từ (Words)</div>
+                </div>
+                <div style={{ padding: '8px 10px', background: '#F8FAFC', borderRadius: 6, border: '1px solid #E2E8F0', fontSize: 11 }}>
+                  <div style={{ fontWeight: 700, fontSize: 16, color: '#2B579A' }}>{stats.charsWithSpaces.toLocaleString()}</div>
+                  <div style={{ color: '#64748B' }}>Ký tự</div>
+                </div>
+                <div style={{ padding: '8px 10px', background: '#F8FAFC', borderRadius: 6, border: '1px solid #E2E8F0', fontSize: 11 }}>
+                  <div style={{ fontWeight: 700, fontSize: 16, color: '#2B579A' }}>{stats.tables}</div>
+                  <div style={{ color: '#64748B' }}>Bảng (Tables)</div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 18 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: stats.commentsCount > 0 || stats.pendingChanges > 0 ? '#FEF3C7' : '#F9FAFB', borderRadius: 6, border: `1px solid ${stats.commentsCount > 0 || stats.pendingChanges > 0 ? '#FCD34D' : '#E5E7EB'}`, fontSize: 12 }}>
+                  <span>💬 Bình luận & Track Changes</span>
+                  <span style={{ color: stats.commentsCount > 0 || stats.pendingChanges > 0 ? '#B45309' : '#10B981', fontWeight: 600 }}>
+                    {stats.commentsCount} bình luận · {stats.pendingChanges} sửa đổi
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: stats.imagesMissingAlt > 0 ? '#FEF3C7' : '#F9FAFB', borderRadius: 6, border: `1px solid ${stats.imagesMissingAlt > 0 ? '#FCD34D' : '#E5E7EB'}`, fontSize: 12 }}>
+                  <span>🖼️ Ảnh thiếu Alt Text</span>
+                  <span style={{ color: stats.imagesMissingAlt > 0 ? '#B45309' : '#10B981', fontWeight: 600 }}>
+                    {stats.imagesMissingAlt} / {stats.imagesTotal} ảnh
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: stats.emptyHeadings > 0 ? '#FEF3C7' : '#F9FAFB', borderRadius: 6, border: `1px solid ${stats.emptyHeadings > 0 ? '#FCD34D' : '#E5E7EB'}`, fontSize: 12 }}>
+                  <span>📑 Tiêu đề trống (Empty Headings)</span>
+                  <span style={{ color: stats.emptyHeadings > 0 ? '#B45309' : '#10B981', fontWeight: 600 }}>
+                    {stats.emptyHeadings > 0 ? `⚠ ${stats.emptyHeadings} tiêu đề` : '✓ Không có'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: removedMetadata || !hasPersonalMeta ? '#F9FAFB' : '#FEF3C7', borderRadius: 6, border: `1px solid ${removedMetadata || !hasPersonalMeta ? '#E5E7EB' : '#FCD34D'}`, fontSize: 12 }}>
+                  <span>👤 Thông tin cá nhân / Metadata</span>
+                  {removedMetadata || !hasPersonalMeta ? (
+                    <span style={{ color: '#10B981', fontWeight: 600 }}>✓ Sạch</span>
+                  ) : (
+                    <button onClick={() => { FileEngine.updateProperties({ author: '', company: '', category: '', subject: '', keywords: '' }); setRemovedMetadata(true); onUpdate(); }} style={{ padding: '3px 8px', background: '#DC2626', color: '#fff', border: 'none', borderRadius: 4, fontSize: 11, cursor: 'pointer' }}>Xóa tất cả</button>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <button onClick={() => { setInspectDone(true); onUpdate(); }} style={{ padding: '6px 14px', background: '#2B579A', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>
+                  {inspectDone ? '✓ Kiểm tra lại' : 'Chạy kiểm tra'}
+                </button>
+                <button onClick={() => setShowInspectModal(false)} style={{ padding: '6px 16px', background: '#F3F2F1', color: '#333', border: '1px solid #E1DFDD', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>Đóng</button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ── 3. DIGITAL SIGNATURE MODAL ──────────────────────────────────────── */}
       {showSignatureModal && (
@@ -514,42 +547,80 @@ function InfoPanel({ info, onUpdate }: { info: FileInfo; onUpdate: () => void })
       )}
 
       {/* ── 4. COMPATIBILITY MODAL ──────────────────────────────────────────── */}
-      {showCompatibilityModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div style={{ width: 480, background: '#fff', borderRadius: 12, padding: 24, boxShadow: '0 10px 30px rgba(0,0,0,0.2)', border: '1px solid #E1DFDD' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div style={{ fontSize: 16, fontWeight: 700, color: '#1A1A1A' }}>✅ Compatibility Checker</div>
-              <button onClick={() => setShowCompatibilityModal(false)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 16 }}>✕</button>
-            </div>
+      {showCompatibilityModal && (() => {
+        const doc = EditorAPI.getLegacy()?.getDocModel?.();
+        const design = DesignEngine.getState();
+        const review = ReviewEngine.getState();
+        const issues: Array<{ severity: 'warn' | 'info'; message: string }> = [];
+        const smartArtCount = doc?.smartArts ? Object.keys(doc.smartArts).length : 0;
+        const paras = doc?.paras || [];
+        const hasMergedCells = paras.some((p: any) => (p.fmt?.tableColSpan || 1) > 1 || (p.fmt?.tableRowSpan || 1) > 1);
+        const hasInlineImg = paras.some((p: any) => (p.runs || []).some((r: any) => r.fmt?.inlineImage));
+        const hasHighlight = paras.some((p: any) => (p.runs || []).some((r: any) => r.fmt?.highlight && r.fmt.highlight !== 'transparent'));
+        const isLegacyDoc = targetVer.includes('97-2003');
+        const isOldWord = isLegacyDoc || targetVer.includes('2010');
 
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#333', marginBottom: 6 }}>Target Version:</label>
-              <select
-                value={targetVer}
-                onChange={e => setTargetVer(e.target.value)}
-                style={{ width: '100%', padding: '8px 12px', border: '1px solid #CCC', borderRadius: 6, fontSize: 12, outline: 'none' }}
-              >
-                <option value="Word 2026 / OfficeX">Word 2026 / OfficeX</option>
-                <option value="Word 2021 / 2019">Word 2021 / 2019</option>
-                <option value="Word 2016 / 2013">Word 2016 / 2013</option>
-                <option value="Word 2010">Word 2010</option>
-                <option value="Word 97-2003 (.doc)">Word 97-2003 (.doc)</option>
-              </select>
-            </div>
+        if (isLegacyDoc && smartArtCount > 0) issues.push({ severity: 'warn', message: `${smartArtCount} sơ đồ SmartArt sẽ bị chuyển thành ảnh tĩnh hoặc mất khả năng chỉnh sửa trong .doc.` });
+        if (isLegacyDoc && hasInlineImg) issues.push({ severity: 'warn', message: 'Ảnh nhúng trong tài liệu có thể thay đổi kích thước khi mở bằng Word 97-2003.' });
+        if (isLegacyDoc && hasMergedCells) issues.push({ severity: 'warn', message: 'Bảng có ô gộp (merged cells) có thể hiển thị lệch khung trong .doc.' });
+        if (isOldWord && design.watermark.enabled) issues.push({ severity: 'info', message: `Watermark "${design.watermark.text}" chỉ được áp dụng ở chế độ xem hiện tại — hãy xuất PDF để cố định.` });
+        if (isOldWord && design.pageBorder.style !== 'none') issues.push({ severity: 'info', message: `Khung viền trang (${design.pageBorder.style}) có thể hiển thị khác giữa các phiên bản Word cũ.` });
+        if (design.pageColor && design.pageColor !== '#ffffff') issues.push({ severity: 'info', message: `Màu nền trang (${design.pageColor}) có thể không được in mặc định trên một số máy in.` });
+        if (review.comments.length > 0) issues.push({ severity: 'info', message: `Có ${review.comments.length} bình luận lưu cục bộ (không nhúng tự động vào tệp .txt/.md).` });
+        if (isLegacyDoc && hasHighlight) issues.push({ severity: 'info', message: 'Màu tô sáng (Highlight) RGB có thể được ánh xạ về 16 màu cơ bản trong .doc.' });
 
-            <div style={{ padding: '12px 14px', background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 8, marginBottom: 20 }}>
-              <div style={{ fontWeight: 700, color: '#166534', fontSize: 13, marginBottom: 4 }}>✓ No Compatibility Issues Found</div>
-              <div style={{ fontSize: 11, color: '#15803D' }}>
-                This document is 100% compatible with {targetVer}. All features, formatting, and tables will render correctly.
+        const hasWarnings = issues.some(i => i.severity === 'warn');
+
+        return (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ width: 520, background: '#fff', borderRadius: 12, padding: 24, boxShadow: '0 10px 30px rgba(0,0,0,0.2)', border: '1px solid #E1DFDD' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                <div style={{ fontSize: 16, fontWeight: 700, color: '#1A1A1A' }}>✅ Compatibility Checker</div>
+                <button onClick={() => setShowCompatibilityModal(false)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 16 }}>✕</button>
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#333', marginBottom: 6 }}>Phiên bản mục tiêu:</label>
+                <select
+                  value={targetVer}
+                  onChange={e => setTargetVer(e.target.value)}
+                  style={{ width: '100%', padding: '8px 12px', border: '1px solid #CCC', borderRadius: 6, fontSize: 12, outline: 'none' }}
+                >
+                  <option value="Word 2026 / OfficeX">Word 2026 / OfficeX</option>
+                  <option value="Word 2021 / 2019">Word 2021 / 2019</option>
+                  <option value="Word 2016 / 2013">Word 2016 / 2013</option>
+                  <option value="Word 2010">Word 2010</option>
+                  <option value="Word 97-2003 (.doc)">Word 97-2003 (.doc)</option>
+                </select>
+              </div>
+
+              {issues.length === 0 ? (
+                <div style={{ padding: '12px 14px', background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 8, marginBottom: 20 }}>
+                  <div style={{ fontWeight: 700, color: '#166534', fontSize: 13, marginBottom: 4 }}>✓ Không phát hiện vấn đề tương thích</div>
+                  <div style={{ fontSize: 11, color: '#15803D' }}>
+                    Tài liệu hiện tại tương thích hoàn toàn với {targetVer}.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20, maxHeight: 220, overflowY: 'auto' }}>
+                  <div style={{ fontWeight: 700, color: hasWarnings ? '#92400E' : '#1E40AF', fontSize: 12 }}>
+                    {hasWarnings ? `⚠ Tìm thấy ${issues.length} lưu ý tương thích với ${targetVer}:` : `ℹ ${issues.length} thông tin lưu ý:`}
+                  </div>
+                  {issues.map((it, idx) => (
+                    <div key={idx} style={{ padding: '8px 12px', background: it.severity === 'warn' ? '#FEF3C7' : '#EFF6FF', border: `1px solid ${it.severity === 'warn' ? '#FCD34D' : '#BFDBFE'}`, borderRadius: 6, fontSize: 12, color: it.severity === 'warn' ? '#92400E' : '#1E40AF' }}>
+                      {it.severity === 'warn' ? '⚠ ' : 'ℹ '}{it.message}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ textAlign: 'right' }}>
+                <button onClick={() => setShowCompatibilityModal(false)} style={{ padding: '6px 16px', background: '#2B579A', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>Đóng</button>
               </div>
             </div>
-
-            <div style={{ textAlign: 'right' }}>
-              <button onClick={() => setShowCompatibilityModal(false)} style={{ padding: '6px 16px', background: '#2B579A', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}>Close</button>
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
@@ -1853,6 +1924,63 @@ function ClosePanel({ onClose }: { onClose: () => void }) {
 
 // ─── 13. ACCOUNT PANEL ───────────────────────────────────────────────────────
 function AccountPanel() {
+  const [account, setAccount] = useState<{
+    name: string;
+    email: string;
+    plan: string;
+    status: string;
+    expiresAt?: string;
+    signedIn: boolean;
+  }>({
+    name: 'Khách (Chưa đăng nhập)',
+    email: 'Đăng nhập để đồng bộ bản quyền',
+    plan: 'Free / Trial',
+    status: 'Chưa kích hoạt',
+    signedIn: false,
+  });
+
+  useEffect(() => {
+    let mounted = true;
+    const loadStatus = async () => {
+      try {
+        const res = await (window as any).electronAPI?.license?.getStatus?.();
+        if (!mounted || !res) return;
+        const user = res.user || res.account || null;
+        if (user || res.email || res.loggedIn || res.authenticated) {
+          setAccount({
+            name: user?.name || user?.fullName || res.name || (res.email ? res.email.split('@')[0] : 'Talos User'),
+            email: user?.email || res.email || '—',
+            plan: res.planName || res.plan?.name || res.plan || user?.plan || 'Standard',
+            status: res.status || (res.active ? 'Đang hoạt động' : 'Trial'),
+            expiresAt: res.expiresAt || res.expiry || user?.expiresAt,
+            signedIn: true,
+          });
+        }
+      } catch {}
+    };
+    loadStatus();
+    const unsub = (window as any).electronAPI?.license?.onChanged?.(() => loadStatus());
+    return () => {
+      mounted = false;
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
+
+  const handleSignOut = async () => {
+    try {
+      await (window as any).electronAPI?.license?.logout?.();
+      setAccount({
+        name: 'Khách (Chưa đăng nhập)',
+        email: 'Đăng nhập để đồng bộ bản quyền',
+        plan: 'Free / Trial',
+        status: 'Đã đăng xuất',
+        signedIn: false,
+      });
+    } catch {
+      CommandDispatcher.dispatch('WORD.FILE.SIGNOUT');
+    }
+  };
+
   return (
     <div style={{ flex: 1, display: 'flex', gap: 40, overflow: 'hidden' }}>
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -1866,16 +1994,19 @@ function AccountPanel() {
             display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, flexShrink: 0,
           }}>👤</div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 18, fontWeight: 700 }}>OfficeX User</div>
-            <div style={{ fontSize: 13, opacity: 0.75, marginTop: 2 }}>user@officex.app</div>
-            <div style={{ marginTop: 8 }}>
-              <span style={S.tag('#fff', 'rgba(255,255,255,0.2)')}>Pro License</span>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>{account.name}</div>
+            <div style={{ fontSize: 13, opacity: 0.75, marginTop: 2 }}>{account.email}</div>
+            <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+              <span style={S.tag('#fff', 'rgba(255,255,255,0.2)')}>{account.plan}</span>
+              <span style={S.tag('#fff', account.signedIn ? 'rgba(16,185,129,0.35)' : 'rgba(255,255,255,0.15)')}>{account.status}</span>
             </div>
           </div>
-          <button
-            onClick={() => CommandDispatcher.dispatch('WORD.FILE.SIGNOUT')}
-            style={{ padding: '8px 16px', background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
-          >Sign Out</button>
+          {account.signedIn && (
+            <button
+              onClick={handleSignOut}
+              style={{ padding: '8px 16px', background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+            >Sign Out</button>
+          )}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1894,10 +2025,12 @@ function AccountPanel() {
           background: 'linear-gradient(135deg, #F8FAFF, #EEF3FB)',
         }}>
           <div style={{ fontSize: 22, marginBottom: 8 }}>⭐</div>
-          <div style={{ fontSize: 16, fontWeight: 700, color: '#2B579A' }}>OfficeX Pro</div>
-          <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>Active · Renews Jan 2027</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#2B579A' }}>{account.plan}</div>
+          <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
+            {account.status}{account.expiresAt ? ` · Hết hạn ${new Date(account.expiresAt).toLocaleDateString('vi-VN')}` : ''}
+          </div>
           <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {['✅ All editing features', '✅ Cloud sync', '✅ AI assistant', '✅ Priority support'].map(f => (
+            {['✅ All editing features', '✅ Offline AI ready', '✅ Export DOCX / PDF / ODT / RTF', '✅ Priority support'].map(f => (
               <div key={f} style={{ fontSize: 12, color: '#444' }}>{f}</div>
             ))}
           </div>

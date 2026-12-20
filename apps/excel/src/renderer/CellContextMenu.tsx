@@ -34,7 +34,7 @@ export function CellContextMenu({ x, y, onClose, fontState, currentFormat, activ
 
   const Divider = () => <div className="h-px bg-slate-200 my-1 mx-2" />;
 
-  const MenuItem = ({ icon, label, shortcut, commandId, hasSubmenu, disabled, children }: any) => {
+  const MenuItem = ({ icon, label, shortcut, commandId, onClick, hasSubmenu, disabled, children }: any) => {
     const [isHovered, setIsHovered] = useState(false);
 
     return (
@@ -44,7 +44,9 @@ export function CellContextMenu({ x, y, onClose, fontState, currentFormat, activ
         onMouseLeave={() => setIsHovered(false)}
         onClick={(e) => {
           e.stopPropagation();
-          if (!disabled && commandId) handleAction(commandId);
+          if (disabled) return;
+          if (onClick) onClick();
+          else if (commandId) handleAction(commandId);
         }}
       >
         <div className="flex items-center gap-2">
@@ -119,11 +121,9 @@ export function CellContextMenu({ x, y, onClose, fontState, currentFormat, activ
         <MenuItem icon={<Clipboard size={14} className="text-orange-500" />} label="Dán" shortcut="Ctrl+V" commandId="EXCEL.EDIT.PASTE" />
         <MenuItem label="Dán đặc biệt" hasSubmenu>
           <MenuItem icon={<Clipboard size={14} className="text-blue-600" />} label="Chỉ giá trị" shortcut="Ctrl+Shift+V" commandId="EXCEL.EDIT.PASTE_VALUES" />
-          <MenuItem icon={<Clipboard size={14} className="text-slate-400" />} label="Chỉ Công thức" disabled />
-          <MenuItem icon={<Clipboard size={14} className="text-slate-400" />} label="Chỉ định dạng" disabled />
-          <MenuItem icon={<Link size={14} className="text-slate-400" />} label="Liên kết đến Nguồn" disabled />
-          <MenuItem icon={<Baseline size={14} className="text-slate-400" />} label="Giữ Chiều rộng của Cột Nguồn" disabled />
-          <MenuItem icon={<Clipboard size={14} className="text-slate-400" />} label="Hoán đổi hàng và cột" disabled />
+          <MenuItem icon={<Clipboard size={14} className="text-green-600" />} label="Chỉ Công thức" commandId="EXCEL.EDIT.PASTE_FORMULAS" />
+          <MenuItem icon={<PaintBucket size={14} className="text-purple-600" />} label="Chỉ định dạng" commandId="EXCEL.EDIT.PASTE_FORMATS" />
+          <MenuItem icon={<Clipboard size={14} className="text-orange-600" />} label="Hoán đổi hàng và cột" commandId="EXCEL.EDIT.PASTE_TRANSPOSE" />
         </MenuItem>
         <Divider />
         <MenuItem icon={<span className="text-green-600 font-bold">+</span>} label="Chèn" hasSubmenu>
@@ -133,15 +133,15 @@ export function CellContextMenu({ x, y, onClose, fontState, currentFormat, activ
           <MenuItem icon={<span className="text-blue-500 text-lg">⊟</span>} label="1 Cột bên trái" commandId="EXCEL.CELL.INSERT_COLS_LEFT" />
           <MenuItem icon={<span className="text-green-500 text-lg">⊟</span>} label="1 Cột Bên Phải" commandId="EXCEL.CELL.INSERT_COLS_RIGHT" />
           <Divider />
-          <MenuItem icon={<span className="text-slate-500 text-lg">⊞</span>} label="Dịch các ô sang phải" commandId="EXCEL.CELL.INSERT_CELLS" disabled />
-          <MenuItem icon={<span className="text-slate-500 text-lg">⊞</span>} label="Dịch các ô xuống dưới" commandId="EXCEL.CELL.INSERT_CELLS" disabled />
+          <MenuItem icon={<span className="text-slate-600 text-lg">⊞</span>} label="Dịch các ô sang phải" onClick={() => handleAction('EXCEL.CELL.INSERT_CELLS', { shift: 'right' })} />
+          <MenuItem icon={<span className="text-slate-600 text-lg">⊞</span>} label="Dịch các ô xuống dưới" onClick={() => handleAction('EXCEL.CELL.INSERT_CELLS', { shift: 'down' })} />
         </MenuItem>
         <MenuItem icon={<span className="text-red-600 font-bold">×</span>} label="Xóa" hasSubmenu>
           <MenuItem icon={<span className="text-red-500 text-lg">⊟</span>} label={rowLabel} commandId="EXCEL.CELL.DELETE_ROWS" />
           <MenuItem icon={<span className="text-red-500 text-lg">⊟</span>} label={colLabel} commandId="EXCEL.CELL.DELETE_COLS" />
           <Divider />
-          <MenuItem icon={<span className="text-slate-500 text-lg">⊟</span>} label="Dịch các ô sang trái" commandId="EXCEL.CELL.DELETE_CELLS" disabled />
-          <MenuItem icon={<span className="text-slate-500 text-lg">⊟</span>} label="Chuyển các ô lên trên" commandId="EXCEL.CELL.DELETE_CELLS" disabled />
+          <MenuItem icon={<span className="text-slate-600 text-lg">⊟</span>} label="Dịch các ô sang trái" onClick={() => handleAction('EXCEL.CELL.DELETE_CELLS', { shift: 'left' })} />
+          <MenuItem icon={<span className="text-slate-600 text-lg">⊟</span>} label="Chuyển các ô lên trên" onClick={() => handleAction('EXCEL.CELL.DELETE_CELLS', { shift: 'up' })} />
         </MenuItem>
         <MenuItem icon={<Undo size={14} className="text-purple-600" />} label="Xóa Nội dung" commandId="EXCEL.EDIT.CLEAR_CONTENTS" />
         <Divider />

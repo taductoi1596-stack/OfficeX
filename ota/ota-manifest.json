@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.12",
-    "releasedAt":  "2026-12-20T11:12:26Z",
-    "sha256":  "b873c382589cc056b9f7c55c1eaa815b32e9fecefa2800d16a4730cebc9c9612",
-    "sizeBytes":  1459377,
+    "version":  "1.2.13",
+    "releasedAt":  "2026-12-20T15:02:21Z",
+    "sha256":  "d4d6c56b26d719e354836ee1d885f738fe6d20c165ccc760b0a3ab426b9f69ee",
+    "sizeBytes":  1511723,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "v1.2.12: Va loi bao mat XSS Print Preview (PowerPoint, Excel), nang cap Admin Launcher (hien thi user unlicensed/approving, bao loi day du, chan xoa han Admin/user tra phi), fix Word template sections \u0026 styleId, fix header in dam mau Excel, bao ve mat khau cuc bo (bo fallback base64), va toi uu IPC/PDF/luu file Word."
+    "notes":  "Talos Office v1.2.13: Dong bo Settings lien ung dung, Keo tha \u0026 Cloud Launcher, hoan thien ribbon Word (View/Design/Review/References/Insert/Mailings), Excel (5 tab moi, chen anh, Chart data, Paste Special, XML/PNG), PowerPoint (AI that, sua PDF import, Chart/SmartArt editor, Slide Master, Presenter timer/laser/pen)"
 }

@@ -166,8 +166,8 @@ export function IllustrationsGroup() {
             </button>
           }
           items={[
-            { id: '1', label: 'Insert Picture', onClick: () => exec('WORD.INSERT.PICTURE') },
-            { id: '2', label: 'This Device...', onClick: () => exec('WORD.INSERT.PICTURE_DEVICE') }
+            { id: '1', label: 'This Device...', onClick: () => exec('WORD.INSERT.PICTURE_DEVICE') },
+            { id: '2', label: 'Online Image URL...', onClick: () => exec('WORD.INSERT.PICTURE_ONLINE') },
           ]}
         />
         <button 
@@ -446,6 +446,10 @@ export function TextGroup() {
         <LargeButton icon={I.Text} label="Text Box" onClick={() => exec('WORD.INSERT.TEXTBOX')} />
         <div className="flex flex-col justify-around h-[52px] w-[110px]">
           <SmallButton icon={I.Text} label="Quick Parts" onClick={() => exec('WORD.INSERT.QUICKPART')} />
+          <SmallButton icon={I.Clock} label="Date & Time" onClick={() => exec('WORD.INSERT.DATETIME')} />
+        </div>
+        <div className="flex flex-col justify-around h-[52px] w-[110px]">
+          <SmallButton icon={I.Text} label="WordArt" onClick={() => exec('WORD.INSERT.WORDART')} />
           <SmallButton icon={I.Text} label="Signature Line" onClick={() => exec('WORD.INSERT.SIGNATURE')} />
         </div>
         <div className="flex flex-col justify-around h-[52px] w-[110px]">
@@ -458,7 +462,7 @@ export function TextGroup() {
             }
             items={[
               { id: '1', label: 'Insert Object', onClick: () => exec('WORD.INSERT.OBJECT') },
-              { id: '2', label: 'File Attachment', onClick: () => exec('WORD.INSERT.FILE') }
+              { id: '2', label: 'File Attachment', onClick: () => exec('WORD.INSERT.OBJECT') }
             ]}
           />
         </div>

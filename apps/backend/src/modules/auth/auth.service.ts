@@ -107,6 +107,13 @@ export class AuthService {
     return { success: true };
   }
 
+  async logoutAll(userId: string) {
+    const result = await this.prisma.session.deleteMany({
+      where: { userId },
+    });
+    return { success: true, revokedSessions: result?.count ?? 0 };
+  }
+
   async refreshTokens(userId: string, refreshToken: string) {
     if (!userId || !refreshToken) {
       throw new UnauthorizedException('Invalid or expired refresh token');

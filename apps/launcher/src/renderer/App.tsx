@@ -148,6 +148,73 @@ function formatRelativeTime(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString('vi-VN');
 }
 
+const ALLOWED_DROP_EXTENSIONS = new Set([
+  'docx', 'doc', 'xlsx', 'xls', 'csv', 'pptx', 'ppt', 'pdf', 'txt', 'md', 'rtf',
+]);
+
+function detectDroppedFileApp(ext: string): 'word' | 'excel' | 'powerpoint' {
+  if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return 'excel';
+  if (ext === 'pptx' || ext === 'ppt') return 'powerpoint';
+  return 'word';
+}
+
+function hexToRgbTuple(hex: string): string {
+  const clean = String(hex || '').replace('#', '').trim();
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return '59, 130, 246';
+  const n = parseInt(full, 16);
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+}
+
+function applyLauncherPreferences(prefs: any): void {
+  if (!prefs || typeof prefs !== 'object') return;
+  const root = document.documentElement;
+  const theme = prefs.theme || 'dark';
+  const isDark = theme === 'dark' || (theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  root.classList.toggle('dark', Boolean(isDark));
+  root.classList.toggle('officex-light', !isDark);
+
+  const accent = typeof prefs.accent === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(prefs.accent.trim())
+    ? prefs.accent.trim()
+    : '#3b82f6';
+  const accentRgb = hexToRgbTuple(accent);
+  root.style.setProperty('--officex-accent', accent);
+  root.style.setProperty('--officex-accent-rgb', accentRgb);
+
+  const fontSize = prefs.fontSize === 'small' ? '14px' : prefs.fontSize === 'large' ? '18px' : '16px';
+  root.style.fontSize = fontSize;
+  root.classList.toggle('officex-compact', Boolean(prefs.compact));
+  root.classList.toggle('officex-no-anim', prefs.animations === false);
+
+  let styleEl = document.getElementById('officex-launcher-prefs') as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'officex-launcher-prefs';
+    document.head.appendChild(styleEl);
+  }
+  const isCustomAccent = accent.toLowerCase() !== '#3b82f6';
+  styleEl.textContent = `
+    html.officex-no-anim *, html.officex-no-anim *::before, html.officex-no-anim *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+    html.officex-compact .launcher-main-pane { padding: 1.25rem !important; }
+    html.officex-compact nav button { padding-top: 0.45rem !important; padding-bottom: 0.45rem !important; }
+    html.officex-light body { background-color: #f1f5f9 !important; color: #0f172a !important; }
+    html.officex-light .launcher-root { filter: invert(0.92) hue-rotate(180deg); }
+    html.officex-light .launcher-root img, html.officex-light .launcher-root svg { filter: invert(1) hue-rotate(180deg); }
+    ${isCustomAccent ? `
+      .bg-blue-600 { background-color: ${accent} !important; }
+      .hover\\:bg-blue-500:hover { background-color: ${accent} !important; filter: brightness(1.08); }
+      .text-blue-400 { color: ${accent} !important; }
+      .border-blue-500\\/30, .border-blue-500\\/60, .border-blue-400 { border-color: rgba(${accentRgb}, 0.6) !important; }
+      .bg-blue-600\\/20, .bg-blue-500\\/10 { background-color: rgba(${accentRgb}, 0.16) !important; }
+    ` : ''}
+  `;
+}
+
 interface AppMetadata {
   id: string;
   name: string;
@@ -384,6 +451,11 @@ export const App = () => {
     message: string;
   } | null>(null);
   const [recentDocs, setRecentDocs] = useState<RecentDocumentItem[]>([]);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const dragDepthRef = useRef(0);
+  const [cloudDocs, setCloudDocs] = useState<any[]>([]);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
 
   const fetchAdminUsers = async () => {
     const ipc = getIPC();
@@ -697,6 +769,135 @@ export const App = () => {
       else if (ipc?.invoke) await ipc.invoke('recent-documents:clear');
       setRecentDocs([]);
     } catch {}
+  };
+
+  useEffect(() => {
+    const prefApi = (window as any).electronAPI?.preferences;
+    let active = true;
+    if (typeof prefApi?.get === 'function') {
+      prefApi.get()
+        .then((prefs: any) => {
+          if (active && prefs) applyLauncherPreferences(prefs);
+        })
+        .catch(() => {});
+    }
+    const unsubPrefs = typeof prefApi?.onChange === 'function'
+      ? prefApi.onChange((prefs: any) => {
+          if (active && prefs) applyLauncherPreferences(prefs);
+        })
+      : undefined;
+    return () => {
+      active = false;
+      if (typeof unsubPrefs === 'function') unsubPrefs();
+    };
+  }, []);
+
+  const fetchCloudDocs = async () => {
+    const api = (window as any).electronAPI?.api?.documents;
+    const ipc = getIPC();
+    setCloudLoading(true);
+    setCloudError(null);
+    try {
+      const res = typeof api?.list === 'function'
+        ? await api.list()
+        : ipc?.invoke
+        ? await ipc.invoke('api:documents:list')
+        : null;
+      if (!res) {
+        setCloudDocs([]);
+        setCloudError('Chưa kết nối được dịch vụ Cloud Documents.');
+        return;
+      }
+      if (res.success === false) {
+        setCloudDocs([]);
+        setCloudError(res.message || 'Cần đăng nhập Cloud API để xem tài liệu đám mây.');
+        return;
+      }
+      const list = Array.isArray(res.data) ? res.data : Array.isArray(res.data?.items) ? res.data.items : Array.isArray(res) ? res : [];
+      setCloudDocs(list);
+    } catch (err: any) {
+      setCloudDocs([]);
+      setCloudError(err?.message || 'Không thể tải danh sách tài liệu đám mây.');
+    } finally {
+      setCloudLoading(false);
+    }
+  };
+
+  const handleDeleteCloudDoc = async (docId: string) => {
+    const api = (window as any).electronAPI?.api?.documents;
+    const ipc = getIPC();
+    try {
+      const res = typeof api?.delete === 'function'
+        ? await api.delete(docId)
+        : ipc?.invoke
+        ? await ipc.invoke('api:documents:delete', docId)
+        : null;
+      if (res && res.success) {
+        setCloudDocs((prev) => prev.filter((d) => String(d.id || d._id) !== String(docId)));
+        showToast('Đã xóa tài liệu đám mây', 'Tài liệu đã được gỡ khỏi Cloud.', 'info');
+      } else {
+        showToast('Không thể xóa', res?.message || 'Vui lòng thử lại sau.', 'error');
+      }
+    } catch (err: any) {
+      showToast('Lỗi xóa tài liệu', err?.message || String(err), 'error');
+    }
+  };
+
+  const handleFileDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setIsDraggingFile(true);
+  };
+
+  const handleFileDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    if (!isDraggingFile) setIsDraggingFile(true);
+  };
+
+  const handleFileDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDraggingFile(false);
+  };
+
+  const handleFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDraggingFile(false);
+
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+
+    const droppedFile = files[0];
+    const filePath = typeof (droppedFile as any).path === 'string' ? (droppedFile as any).path : '';
+    const displayName = droppedFile.name || filePath;
+    const ext = (displayName.split('.').pop() || '').toLowerCase();
+
+    if (!ext || !ALLOWED_DROP_EXTENSIONS.has(ext)) {
+      showToast(
+        'Định dạng tệp chưa hỗ trợ',
+        `Chỉ hỗ trợ: .docx, .doc, .xlsx, .xls, .csv, .pptx, .ppt, .pdf, .txt, .md, .rtf`,
+        'error',
+      );
+      return;
+    }
+
+    if (!filePath) {
+      showToast(
+        'Không đọc được đường dẫn tệp',
+        'Vui lòng bấm "Duyệt thư mục máy tính" để chọn tệp.',
+        'error',
+      );
+      return;
+    }
+
+    const targetApp = detectDroppedFileApp(ext);
+    handleLaunchApp(targetApp, filePath);
   };
 
   useEffect(() => {
@@ -1448,7 +1649,7 @@ export const App = () => {
   const installedCount = Object.values(appStatus).filter((s: any) => s?.id !== 'suite' && (s?.isInstalled || s?.inControlPanel)).length;
 
   return (
-    <div className="flex h-screen bg-[#0f172a] text-slate-100 overflow-hidden font-sans select-none relative">
+    <div className="launcher-root flex h-screen bg-[#0f172a] text-slate-100 overflow-hidden font-sans select-none relative">
       {/* ── Sidebar ──────────────────────────────────────────────────────── */}
       <div className="w-64 bg-[#1e293b]/80 border-r border-slate-700/60 flex flex-col pt-6 pb-4 px-4 shadow-xl backdrop-blur-lg z-10">
         {/* Brand Logo */}
@@ -1617,7 +1818,7 @@ export const App = () => {
           </button>
 
           <button
-            onClick={() => setActiveTab('open')}
+            onClick={() => { setActiveTab('open'); void fetchCloudDocs(); }}
             className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl font-medium text-sm transition-all ${
               activeTab === 'open' 
                 ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30 shadow-sm' 
@@ -2430,31 +2631,133 @@ export const App = () => {
 
         {/* ── TAB 4: OPEN FILE ───────────────────────────────────────────── */}
         {activeTab === 'open' && (
-          <div className="p-8 max-w-4xl w-full mx-auto space-y-8">
+          <div className="launcher-main-pane p-8 max-w-4xl w-full mx-auto space-y-8">
             <div>
               <h2 className="text-2xl font-bold text-white">Mở tệp từ thiết bị</h2>
               <p className="text-slate-400 text-sm mt-1">Duyệt qua các ổ đĩa trên máy tính hoặc kéo thả tệp vào đây để chỉnh sửa.</p>
             </div>
 
             {/* Big Drop/Browse Zone */}
-            <div 
+            <div
               onClick={openNativeFileDialog}
-              className="p-12 rounded-3xl border-2 border-dashed border-slate-700/80 hover:border-blue-500/60 bg-slate-800/30 hover:bg-slate-800/50 transition-all text-center cursor-pointer group flex flex-col items-center justify-center space-y-4"
+              onDragEnter={handleFileDragEnter}
+              onDragOver={handleFileDragOver}
+              onDragLeave={handleFileDragLeave}
+              onDrop={handleFileDrop}
+              className={`p-12 rounded-3xl border-2 border-dashed transition-all text-center cursor-pointer group flex flex-col items-center justify-center space-y-4 ${
+                isDraggingFile
+                  ? 'border-blue-400 bg-blue-500/15 ring-2 ring-blue-500/40 scale-[1.01] shadow-xl shadow-blue-500/20'
+                  : 'border-slate-700/80 hover:border-blue-500/60 bg-slate-800/30 hover:bg-slate-800/50'
+              }`}
             >
-              <div className="p-4 rounded-2xl bg-blue-500/10 text-blue-400 group-hover:scale-110 transition-transform border border-blue-500/20 shadow-lg shadow-blue-500/10">
+              <div className={`p-4 rounded-2xl text-blue-400 transition-transform border border-blue-500/20 shadow-lg shadow-blue-500/10 ${
+                isDraggingFile ? 'bg-blue-500/25 scale-110' : 'bg-blue-500/10 group-hover:scale-110'
+              }`}>
                 <Upload size={36} />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white group-hover:text-blue-400 transition-colors">
-                  Bấm để chọn tệp tài liệu từ máy tính
+                <h3 className={`text-base font-bold transition-colors ${isDraggingFile ? 'text-blue-300' : 'text-white group-hover:text-blue-400'}`}>
+                  {isDraggingFile ? 'Thả tệp vào đây để mở ngay' : 'Kéo thả hoặc bấm để chọn tệp tài liệu từ máy tính'}
                 </h3>
                 <p className="text-slate-400 text-xs mt-1">
-                  Hỗ trợ định dạng Word (.docx, .doc), Excel (.xlsx, .csv), PowerPoint (.pptx, .ppt)
+                  Hỗ trợ: .docx, .doc, .xlsx, .xls, .csv, .pptx, .ppt, .pdf, .txt, .md, .rtf
                 </p>
               </div>
-              <button className="px-5 py-2 rounded-xl bg-blue-600 group-hover:bg-blue-500 text-white text-xs font-bold transition-all shadow-md">
+              <button
+                type="button"
+                className="px-5 py-2 rounded-xl bg-blue-600 group-hover:bg-blue-500 text-white text-xs font-bold transition-all shadow-md"
+              >
                 Duyệt thư mục máy tính
               </button>
+            </div>
+
+            {/* Cloud Documents Section */}
+            <div className="p-6 rounded-2xl bg-slate-800/40 border border-slate-700/60 space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+                    <Globe size={18} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Tài liệu đám mây (Cloud Documents)</h3>
+                    <p className="text-[11px] text-slate-400">Đồng bộ từ Talos Office Cloud API</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchCloudDocs()}
+                  disabled={cloudLoading}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 flex items-center gap-1.5 transition-all disabled:opacity-60"
+                >
+                  <RefreshCw size={13} className={cloudLoading ? 'animate-spin' : ''} />
+                  <span>Làm mới</span>
+                </button>
+              </div>
+
+              {cloudLoading ? (
+                <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+                  <RefreshCw size={14} className="animate-spin text-cyan-400" />
+                  <span>Đang tải tài liệu đám mây...</span>
+                </div>
+              ) : cloudError ? (
+                <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 text-xs text-slate-400 flex items-center gap-2">
+                  <AlertTriangle size={14} className="text-amber-400 shrink-0" />
+                  <span>{cloudError}</span>
+                </div>
+              ) : cloudDocs.length === 0 ? (
+                <div className="p-6 rounded-xl bg-slate-900/40 border border-dashed border-slate-700/60 text-center text-xs text-slate-400">
+                  Chưa có tài liệu nào trên Cloud Documents.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {cloudDocs.map((doc: any, idx: number) => {
+                    const docId = String(doc.id || doc._id || idx);
+                    const title = doc.title || doc.name || 'Tài liệu không tên';
+                    const typeRaw = String(doc.type || doc.app || 'word').toLowerCase();
+                    const appId = typeRaw.includes('sheet') || typeRaw.includes('excel')
+                      ? 'excel'
+                      : typeRaw.includes('slide') || typeRaw.includes('ppt') || typeRaw.includes('powerpoint')
+                      ? 'powerpoint'
+                      : 'word';
+                    const updated = doc.updatedAt || doc.createdAt;
+                    return (
+                      <div
+                        key={docId}
+                        className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-700/60 hover:border-cyan-500/40 flex items-center justify-between gap-3 transition-all"
+                      >
+                        <div className="min-w-0 flex items-center gap-3">
+                          <div className="p-2 rounded-lg bg-blue-500/15 text-blue-400 shrink-0">
+                            {appId === 'excel' ? <FileSpreadsheet size={16} /> : appId === 'powerpoint' ? <Presentation size={16} /> : <FileText size={16} />}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">{title}</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">
+                              {updated ? formatRelativeTime(new Date(updated).getTime()) : appId.toUpperCase()}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleLaunchApp(appId, doc.filePath || undefined)}
+                            className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition-all"
+                          >
+                            Mở
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCloudDoc(docId)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-slate-800 transition-all"
+                            title="Xóa tài liệu đám mây"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

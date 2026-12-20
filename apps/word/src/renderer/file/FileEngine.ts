@@ -12,6 +12,13 @@ import { FileRecoveryEngine } from './FileRecoveryEngine';
 import { EditorAPI } from '../editorApi';
 import { DocxParser } from './DocxParser';
 import { DocxExporter } from './DocxExporter';
+import {
+  exportToRtf,
+  exportToXml,
+  exportToOdtBase64,
+  exportToEpubBase64,
+  renderDocumentToImageDataUrl,
+} from './DocumentExporters';
 
 export interface FileInfo {
   documentId: string;
@@ -611,16 +618,53 @@ class FileEngineImpl {
       pdf:      { name: 'PDF Document', ext: 'pdf' },
       docx:     { name: 'Word Document', ext: 'docx' },
       odt:      { name: 'OpenDocument Text', ext: 'odt' },
+      rtf:      { name: 'Rich Text Format', ext: 'rtf' },
       html:     { name: 'HTML Document', ext: 'html' },
       markdown: { name: 'Markdown', ext: 'md' },
       txt:      { name: 'Plain Text', ext: 'txt' },
       xml:      { name: 'XML Document', ext: 'xml' },
       json:     { name: 'JSON', ext: 'json' },
       epub:     { name: 'EPUB eBook', ext: 'epub' },
+      png:      { name: 'PNG Image', ext: 'png' },
+      jpg:      { name: 'JPEG Image', ext: 'jpg' },
+      webp:     { name: 'WEBP Image', ext: 'webp' },
+      svg:      { name: 'SVG Image', ext: 'svg' },
+      image:    { name: 'PNG Image', ext: 'png' },
     };
 
     const filter = filterMap[format];
     if (!filter) return false;
+
+    if (format === 'png' || format === 'jpg' || format === 'webp' || format === 'image') {
+      const mime = format === 'jpg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
+      const dataUrl = renderDocumentToImageDataUrl(
+        this.getFullDocumentText(),
+        this.currentFile.name,
+        mime
+      );
+      if (!dataUrl) {
+        this.emit('file:error', 'Không thể tạo ảnh từ tài liệu.');
+        return false;
+      }
+      const path = await FileStorageEngine.showSaveDialog(
+        `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`,
+        [{ name: filter.name, extensions: [filter.ext] }]
+      );
+      if (path) {
+        const base64 = dataUrl.split(',')[1] || '';
+        const res = await FileStorageEngine.writeFile(path, { isBinary: true, base64, fileType: filter.ext }, 'local');
+        if (res.success) {
+          this.emit('file:exported', { path, format });
+          return true;
+        }
+      }
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`;
+      a.click();
+      this.emit('file:exported', { path: a.download, format });
+      return true;
+    }
 
     const path = await FileStorageEngine.showSaveDialog(
       `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`,
@@ -706,11 +750,11 @@ class FileEngineImpl {
           this.emit('file:imported', { path, format });
           return true;
         }
-        alert('Không thể đọc nội dung file PDF này. Vui lòng thử file PDF khác hoặc chuyển đổi sang .docx trước.');
+        this.emit('file:error', 'Không thể đọc nội dung file PDF này. Vui lòng thử file PDF khác hoặc chuyển đổi sang .docx trước.');
         return false;
       } catch (err: any) {
         console.error('PDF import error:', err);
-        alert('Lỗi khi đọc file PDF: ' + (err?.message || 'Unknown error'));
+        this.emit('file:error', 'Lỗi khi đọc file PDF: ' + (err?.message || 'Unknown error'));
         return false;
       }
     }
@@ -943,23 +987,46 @@ class FileEngineImpl {
   async getExportContent(targetPath: string): Promise<any> {
     const lower = (targetPath || '').toLowerCase();
     const legacy = EditorAPI.getLegacy();
-    const model = legacy?.getDocModel?.();
+    const model = legacy?.getDocModel?.() || null;
+    const title = this.currentFile?.title || this.currentFile?.name || 'Document';
+    const fullText = this.getFullDocumentText();
+
+    if (lower.endsWith('.rtf')) {
+      return exportToRtf(model, fullText);
+    }
+    if (lower.endsWith('.xml')) {
+      return exportToXml(model, {
+        title,
+        author: this.currentFile?.author,
+        subject: this.currentFile?.subject,
+        keywords: this.currentFile?.keywords,
+        company: this.currentFile?.company,
+      }, fullText);
+    }
+    if (lower.endsWith('.odt')) {
+      const base64 = await exportToOdtBase64(model, title, fullText);
+      return { isBinary: true, base64, fileType: 'odt' };
+    }
+    if (lower.endsWith('.epub')) {
+      const base64 = await exportToEpubBase64(model, title, this.currentFile?.author || 'OfficeX', fullText);
+      return { isBinary: true, base64, fileType: 'epub' };
+    }
     if (model) {
       if (lower.endsWith('.docx') || lower.endsWith('.dotx') || lower.endsWith('.doc')) {
         const base64 = await DocxExporter.exportToBase64(model);
         return { isBinary: true, base64, fileType: 'docx' };
       }
       if (lower.endsWith('.html') || lower.endsWith('.htm')) {
-        return DocxExporter.exportToHtml(model, this.currentFile?.name || 'Document');
+        return DocxExporter.exportToHtml(model, title);
       }
       if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
         return DocxExporter.exportToMarkdown(model);
       }
       if (lower.endsWith('.txt')) {
-        return this.getFullDocumentText();
+        return fullText;
       }
     }
-    if (lower.endsWith('.txt')) return this.getFullDocumentText();
+    if (lower.endsWith('.txt')) return fullText;
     return this.getDocumentContent();
   }
 

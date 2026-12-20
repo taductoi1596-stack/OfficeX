@@ -1,5 +1,6 @@
 import { BadRequestException, Controller, ForbiddenException, Get, Query, UseGuards } from '@nestjs/common';
 import { StorageService } from './storage.service';
+import { PrismaService } from '../../database/prisma.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { LicenseGuard } from '../auth/guards/license.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -8,7 +9,10 @@ import { v4 as uuidv4 } from 'uuid';
 @UseGuards(JwtAuthGuard, LicenseGuard)
 @Controller('storage')
 export class StorageController {
-  constructor(private readonly storageService: StorageService) {}
+  constructor(
+    private readonly storageService: StorageService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   @Get('upload-url')
   async getUploadUrl(
@@ -43,7 +47,20 @@ export class StorageController {
     }
     const expectedPrefix = `user-${userId}/`;
     if (!fileKey.startsWith(expectedPrefix)) {
-      throw new ForbiddenException('Access denied to requested file');
+      const sharedDoc = await this.prisma.document.findFirst({
+        where: {
+          fileKey,
+          isDeleted: false,
+          OR: [
+            { ownerId: userId },
+            { collaborators: { some: { userId } } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (!sharedDoc) {
+        throw new ForbiddenException('Access denied to requested file');
+      }
     }
     const url = await this.storageService.getPresignedDownloadUrl(fileKey);
     return { downloadUrl: url };

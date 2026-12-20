@@ -13,9 +13,11 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
 import * as https from 'https';
 import * as http from 'http';
 import * as net from 'net';
+import * as path from 'path';
 import * as tls from 'tls';
 import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../../database/prisma.service';
@@ -868,17 +870,10 @@ export class MobileService {
     return (res?.cursor?.firstBatch || []).map(normalizePaymentDoc);
   }
 
-  async approveAdminPayment(role: string, requestId: string) {
-    if (!isAdminRole(role)) {
-      throw new ForbiddenException('Chỉ Admin mới có quyền.');
-    }
-    const cleanId = String(requestId || '').trim();
-    const res: any = await (this.prisma as any).$runCommandRaw({
-      find: 'PaymentRequests',
-      filter: { _id: cleanId },
-      limit: 1,
-    });
-    const doc = res?.cursor?.firstBatch?.[0];
+  private async approvePaymentDoc(
+    doc: any,
+    meta?: { approvedBy?: string; paymentRef?: string },
+  ) {
     if (!doc) throw new NotFoundException('Không tìm thấy đơn thanh toán.');
     if (doc.status === 'approved') {
       throw new ConflictException(`Đơn ${doc._id} đã được duyệt trước đó.`);
@@ -932,12 +927,21 @@ export class MobileService {
         updates: [{ q: { _id: target.id }, u: { $unset: { lastAutoUninstallAt: '' } } }],
       }).catch(() => {});
 
+      const resolvedIso = new Date().toISOString();
+      const setFields: Record<string, any> = {
+        status: 'approved',
+        resolvedAt: { $date: resolvedIso },
+        updatedAt: { $date: resolvedIso },
+      };
+      if (meta?.approvedBy) setFields.approvedBy = meta.approvedBy;
+      if (meta?.paymentRef) setFields.paymentRef = meta.paymentRef;
+
       await (this.prisma as any).$runCommandRaw({
         update: 'PaymentRequests',
         updates: [{
           q: { _id: doc._id },
           u: {
-            $set: { status: 'approved', resolvedAt: { $date: new Date().toISOString() }, updatedAt: { $date: new Date().toISOString() } },
+            $set: setFields,
             $unset: { approvingAt: '' },
           },
         }],
@@ -959,6 +963,103 @@ export class MobileService {
       }
       throw err;
     }
+  }
+
+  async approveAdminPayment(role: string, requestId: string) {
+    if (!isAdminRole(role)) {
+      throw new ForbiddenException('Chỉ Admin mới có quyền.');
+    }
+    const cleanId = String(requestId || '').trim();
+    const res: any = await (this.prisma as any).$runCommandRaw({
+      find: 'PaymentRequests',
+      filter: { _id: cleanId },
+      limit: 1,
+    });
+    const doc = res?.cursor?.firstBatch?.[0];
+    return this.approvePaymentDoc(doc, { approvedBy: 'admin' });
+  }
+
+  private verifyWebhookSecret(authHeader?: string, secretHeader?: string): void {
+    const configured = String(process.env.PAYMENT_WEBHOOK_SECRET || '').trim();
+    if (!configured) {
+      throw new ServiceUnavailableException('Payment webhook secret is not configured');
+    }
+
+    let provided = '';
+    if (typeof authHeader === 'string' && authHeader.trim()) {
+      const m = authHeader.trim().match(/^(?:Apikey|Bearer)\s+(.+)$/i);
+      if (m) provided = m[1].trim();
+    }
+    if (!provided && typeof secretHeader === 'string' && secretHeader.trim()) {
+      provided = secretHeader.trim();
+    }
+    if (!provided) {
+      throw new UnauthorizedException('Invalid webhook credentials');
+    }
+
+    const expectedDigest = crypto.createHash('sha256').update(configured).digest();
+    const actualDigest = crypto.createHash('sha256').update(provided).digest();
+    if (!crypto.timingSafeEqual(expectedDigest, actualDigest)) {
+      throw new UnauthorizedException('Invalid webhook credentials');
+    }
+  }
+
+  async handlePaymentWebhook(
+    authHeader: string | undefined,
+    secretHeader: string | undefined,
+    body: Record<string, any>,
+  ) {
+    this.verifyWebhookSecret(authHeader, secretHeader);
+
+    if (body?.transferType && String(body.transferType).toLowerCase() !== 'in') {
+      return { success: true, matched: false, ignored: true, reason: 'non-incoming transfer' };
+    }
+
+    const content = String(body?.content ?? body?.description ?? '').trim();
+    const amount = Number(body?.transferAmount ?? body?.amount ?? NaN);
+    const referenceCode = String(body?.referenceCode ?? body?.id ?? '').trim();
+
+    const upperContent = content.toUpperCase();
+    const match = upperContent.match(/\b(TL[A-Z0-9]{6,})\b/) || upperContent.match(/(TL[A-Z0-9]{6,})/);
+    if (!match) {
+      return { success: true, matched: false, message: 'No Talos order code found' };
+    }
+
+    const orderCode = match[1];
+    const res: any = await (this.prisma as any).$runCommandRaw({
+      find: 'PaymentRequests',
+      filter: { _id: orderCode },
+      limit: 1,
+    });
+    const doc = res?.cursor?.firstBatch?.[0];
+    if (!doc) {
+      return { success: true, matched: false, orderCode, message: 'Order not found' };
+    }
+    if (doc.status === 'approved') {
+      return { success: true, matched: true, alreadyApproved: true, orderCode };
+    }
+    if (doc.status === 'rejected') {
+      return { success: true, matched: true, ignored: true, orderCode, reason: 'order rejected' };
+    }
+
+    const expectedAmount = Math.round(Number(doc.amountVnd || 0));
+    if (!Number.isFinite(amount) || expectedAmount <= 0 || Math.round(amount) !== expectedAmount) {
+      throw new BadRequestException(`Payment amount mismatch for order ${orderCode}`);
+    }
+
+    await this.approvePaymentDoc(doc, {
+      approvedBy: 'webhook',
+      paymentRef: referenceCode || undefined,
+    });
+
+    return {
+      success: true,
+      matched: true,
+      approved: true,
+      alreadyApproved: false,
+      orderCode,
+      referenceCode: referenceCode || undefined,
+    };
   }
 
   async rejectAdminPayment(role: string, requestId: string) {
@@ -1069,13 +1170,64 @@ export class MobileService {
     throw new ServiceUnavailableException(`Không thể kết nối AI server: ${lastErr?.message || 'offline'}`);
   }
 
+  private resolveOtaFile(filename: 'ota-manifest.json' | 'talos-office-ota.zip'): string {
+    const allowed = new Set(['ota-manifest.json', 'talos-office-ota.zip']);
+    if (!allowed.has(filename) || filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
+      throw new BadRequestException('Invalid OTA filename');
+    }
+
+    const candidates: string[] = [];
+    if (process.env.OTA_DIR && process.env.OTA_DIR.trim()) {
+      candidates.push(path.resolve(process.env.OTA_DIR.trim()));
+    }
+    candidates.push(
+      path.resolve(process.cwd(), '..', '..', 'ota'),
+      path.resolve(process.cwd(), 'ota'),
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'ota'),
+    );
+
+    for (const dir of candidates) {
+      const base = path.resolve(dir);
+      const target = path.resolve(base, filename);
+      if (!target.startsWith(base + path.sep)) {
+        continue;
+      }
+      if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+        return target;
+      }
+    }
+
+    throw new NotFoundException(`OTA file ${filename} not found`);
+  }
+
+  getOtaManifest() {
+    const manifestPath = this.resolveOtaFile('ota-manifest.json');
+    try {
+      const raw = fs.readFileSync(manifestPath, 'utf-8');
+      return JSON.parse(raw);
+    } catch (err: any) {
+      this.logger.error(`Failed reading OTA manifest: ${err?.message || err}`);
+      throw new InternalServerErrorException('Failed to parse OTA manifest');
+    }
+  }
+
+  getOtaBundleFile() {
+    const filePath = this.resolveOtaFile('talos-office-ota.zip');
+    const stat = fs.statSync(filePath);
+    return {
+      filePath,
+      filename: 'talos-office-ota.zip',
+      sizeBytes: stat.size,
+    };
+  }
+
   getMobileVersionInfo() {
     return {
-      version: process.env.MOBILE_APP_VERSION || '1.0.4',
+      version: process.env.MOBILE_APP_VERSION || '1.1.0',
       minVersion: process.env.MOBILE_MIN_VERSION || '1.0.0',
       releasedAt: process.env.MOBILE_RELEASED_AT || DEFAULT_RELEASED_AT,
       downloadUrl: process.env.MOBILE_DOWNLOAD_URL || 'https://github.com/taductoi1596-stack/OfficeX/releases/latest',
-      notes: 'Talos Office Android v1.0.4 — Kích hoạt đăng nhập Google native (GOOGLE_WEB_CLIENT_ID) trên APK Android.',
+      notes: 'Talos Office Android v1.1.0 — Nâng cấp AI Assistant thực tế, chia sẻ tài liệu & cộng tác, cập nhật hồ sơ, đăng nhập Google native và tự động xác nhận VietQR.',
     };
   }
 }

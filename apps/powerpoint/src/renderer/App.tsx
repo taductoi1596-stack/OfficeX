@@ -336,6 +336,34 @@ export const PPTApp = () => {
   const [isDesignerOpen, setIsDesignerOpen] = useState(false);
   const [isAIPanelOpen, setIsAIPanelOpen] = useState(false);
   const [isAIDeckModalOpen, setIsAIDeckModalOpen] = useState(false);
+  const [showOptions, setShowOptions] = useState({
+    loopContinuously: false,
+    showWithNarration: true,
+    showWithAnimation: true,
+  });
+  const [isSlideMasterOpen, setIsSlideMasterOpen] = useState(false);
+  const [masterConfig, setMasterConfig] = useState({
+    fontFamily: 'Segoe UI',
+    accentColor: '#f97316',
+    background: '#ffffff',
+    footerText: '',
+  });
+  const [editingChartShapeId, setEditingChartShapeId] = useState<string | null>(null);
+  const [editingSmartArtShapeId, setEditingSmartArtShapeId] = useState<string | null>(null);
+  const [chartDraft, setChartDraft] = useState({ title: '', categories: '', seriesName: '', values: '' });
+  const [smartArtDraft, setSmartArtDraft] = useState<string[]>([]);
+  const [laserEnabled, setLaserEnabled] = useState(false);
+  const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
+  const [penEnabled, setPenEnabled] = useState(false);
+  const [penColor, setPenColor] = useState('#ef4444');
+  const penCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const penDrawingRef = useRef(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [aiToast, setAiToast] = useState<string | null>(null);
+  const showAiToast = useCallback((msg: string) => {
+    setAiToast(msg);
+    setTimeout(() => setAiToast(prev => (prev === msg ? null : prev)), 3000);
+  }, []);
   const [findReplaceState, setFindReplaceState] = useState<{ isOpen: boolean; mode: 'find' | 'replace' }>({
     isOpen: false,
     mode: 'find',
@@ -1546,11 +1574,19 @@ export const PPTApp = () => {
 
   const handleInsertSmartArt = (type: 'process' | 'cycle' | 'hierarchy' | 'matrix' | 'pyramid') => {
     if (!activeSlide) return;
+    const defaultNodes: Record<string, string[]> = {
+      process: ['Bước 1: Khởi tạo', 'Bước 2: Phân tích', 'Bước 3: Triển khai', 'Bước 4: Đánh giá'],
+      cycle: ['Lập kế hoạch', 'Thực hiện', 'Kiểm tra', 'Cải tiến'],
+      hierarchy: ['Giám đốc', 'Trưởng phòng A', 'Trưởng phòng B', 'Nhóm 1', 'Nhóm 2'],
+      matrix: ['Ưu tiên cao', 'Chiến lược', 'Nhanh gọn', 'Theo dõi'],
+      pyramid: ['Tầm nhìn', 'Chiến lược', 'Kế hoạch', 'Hành động'],
+    };
     const smartArtShape = new Shape(`smartart-${type}`, 100, 120, 680, 260, '', {
       fillColor: '#f8fafc',
       borderColor: '#6366f1',
       borderWidth: 2,
     });
+    smartArtShape.chartData = { nodes: defaultNodes[type] || ['Mục 1', 'Mục 2', 'Mục 3'] };
     activeSlide.addShape(smartArtShape);
     setSelectedShapeId(smartArtShape.id);
     pushHistory(presentation);
@@ -1564,6 +1600,17 @@ export const PPTApp = () => {
       borderColor: '#0284c7',
       borderWidth: 1,
     });
+    chartShape.chartData = {
+      title: type === 'pie' ? 'Phân bổ tỷ trọng (%)' : 'Báo cáo hiệu suất theo quý',
+      categories: ['Quý 1', 'Quý 2', 'Quý 3', 'Quý 4'],
+      series: [
+        {
+          name: 'Doanh thu',
+          values: [60, 85, 45, 75],
+          color: '#0284c7',
+        },
+      ],
+    };
     activeSlide.addShape(chartShape);
     setSelectedShapeId(chartShape.id);
     pushHistory(presentation);
@@ -1846,7 +1893,7 @@ export const PPTApp = () => {
     setVersion(v => v + 1);
   };
 
-  const handleAIRewrite = (style: 'professional' | 'summarize' | 'expand' | 'bullet' | 'fix') => {
+  const handleAIRewrite = async (style: 'professional' | 'summarize' | 'expand' | 'bullet' | 'fix') => {
     let target = selectedShape;
     if (!target && activeSlide && activeSlide.shapes.length > 0) {
       target = activeSlide.shapes.find(s => s.type === 'text' && s.content) || activeSlide.shapes[0];
@@ -1854,115 +1901,178 @@ export const PPTApp = () => {
     if (!target) return;
 
     const currentText = (target.content || '').trim();
-    let newText = currentText;
+    const stylePrompts: Record<string, string> = {
+      professional: 'Viết lại đoạn văn sau theo phong cách chuyên nghiệp, trang trọng cho slide thuyết trình.',
+      summarize: 'Tóm tắt đoạn văn sau thành 3 gạch đầu dòng ngắn gọn nhất cho slide.',
+      expand: 'Mở rộng đoạn văn sau với thêm 2 ý bổ sung thuyết phục cho slide.',
+      bullet: 'Chuyển đoạn văn sau thành danh sách gạch đầu dòng (mỗi dòng bắt đầu bằng "• ").',
+      fix: 'Sửa lỗi chính tả, ngữ pháp và định dạng khoảng trắng cho đoạn văn sau.',
+    };
 
-    if (style === 'professional') {
-      if (!currentText || currentText.includes('Click to add')) {
-        newText = 'Định Hướng Chiến Lược & Giải Pháp Tối Ưu Hóa Năng Suất Toàn Diện';
-      } else {
-        newText = `Nâng tầm hiệu quả vận hành: ${currentText}\n→ Hướng tới mục tiêu chuẩn hóa và tối ưu hóa chi phí bền vững.`;
+    let newText = '';
+    try {
+      const aiApi = (window as any).electronAPI?.ai;
+      if (aiApi?.chat && currentText) {
+        const res = await aiApi.chat({
+          appId: 'powerpoint',
+          temperature: 0.4,
+          messages: [
+            { role: 'system', content: 'Chỉ trả về nội dung đã chỉnh sửa, không giải thích thêm.' },
+            { role: 'user', content: `${stylePrompts[style]}\n\n${currentText}` },
+          ],
+        });
+        if (res?.content && String(res.content).trim()) {
+          newText = String(res.content).trim();
+          showAiToast('✨ Đã viết lại bằng AI trực tuyến');
+        }
       }
-    } else if (style === 'summarize') {
-      const lines = currentText.split('\n').filter(Boolean);
-      newText = `📌 Tóm lược trọng tâm:\n${lines.map(l => `• ${l.replace(/^[•\-\*\d\.]+\s*/, '')}`).slice(0, 3).join('\n')}`;
-    } else if (style === 'expand') {
-      newText = `${currentText}\n\n• Chi tiết bổ sung: Phân tích chuyên sâu từ dữ liệu thị trường thực tế\n• Lợi ích dài hạn: Gia tăng 35% giá trị vòng đời khách hàng và tối ưu ROI`;
-    } else if (style === 'bullet') {
-      const sentences = currentText.split(/[.\n]+/).map(s => s.trim()).filter(Boolean);
-      newText = sentences.map(s => `• ${s}`).join('\n');
-      target.format.bullet = true;
-    } else if (style === 'fix') {
-      newText = currentText
-        .replace(/\s+/g, ' ')
-        .replace(/([.?!])\s*([a-zà-ỹ])/g, (_, p1, p2) => `${p1} ${p2.toUpperCase()}`);
+    } catch {}
+
+    if (!newText) {
+      if (style === 'professional') {
+        if (!currentText || currentText.includes('Click to add')) {
+          newText = 'Định Hướng Chiến Lược & Giải Pháp Tối Ưu Hóa Năng Suất Toàn Diện';
+        } else {
+          newText = `Nâng tầm hiệu quả vận hành: ${currentText}\n→ Hướng tới mục tiêu chuẩn hóa và tối ưu hóa chi phí bền vững.`;
+        }
+      } else if (style === 'summarize') {
+        const lines = currentText.split('\n').filter(Boolean);
+        newText = `📌 Tóm lược trọng tâm:\n${lines.map(l => `• ${l.replace(/^[•\-\*\d\.]+\s*/, '')}`).slice(0, 3).join('\n')}`;
+      } else if (style === 'expand') {
+        newText = `${currentText}\n\n• Chi tiết bổ sung: Phân tích chuyên sâu từ dữ liệu thị trường thực tế\n• Lợi ích dài hạn: Gia tăng 35% giá trị vòng đời khách hàng và tối ưu ROI`;
+      } else if (style === 'bullet') {
+        const sentences = currentText.split(/[.\n]+/).map(s => s.trim()).filter(Boolean);
+        newText = sentences.map(s => `• ${s}`).join('\n');
+        target.format.bullet = true;
+      } else {
+        newText = currentText
+          .replace(/\s+/g, ' ')
+          .replace(/([.?!])\s*([a-zà-ỹ])/g, (_, p1, p2) => `${p1} ${p2.toUpperCase()}`);
+      }
+      showAiToast('AI ngoại tuyến — đã dùng chế độ xử lý cục bộ');
     }
 
+    if (style === 'bullet') target.format.bullet = true;
     target.content = newText;
     syncTextRunsFromLines(target, newText, true);
     pushHistory(presentation);
     setVersion(v => v + 1);
   };
 
-  const handleAITranslate = (targetLang: 'en' | 'vi') => {
+  const handleAITranslate = async (targetLang: 'en' | 'vi') => {
     if (!activeSlide) return;
 
-    const viToEn: Record<string, string> = {
-      'Click to add title': 'Click to add title',
-      'Click to add subtitle': 'Click to add subtitle',
-      'Kế hoạch': 'Plan',
-      'Kinh doanh': 'Business',
-      'Chiến lược': 'Strategy',
-      'Mục tiêu': 'Objectives',
-      'Doanh thu': 'Revenue',
-      'Thị trường': 'Market',
-      'Giải pháp': 'Solutions',
-      'Tổng quan': 'Overview',
-      'Báo cáo': 'Report',
-      'Tăng trưởng': 'Growth',
-      'Khách hàng': 'Customers',
-      'Thành tựu': 'Achievements',
-      'Kết luận': 'Conclusion',
-    };
+    const textShapes = activeSlide.shapes.filter(s => s.content && typeof s.content === 'string' && s.content.trim());
+    if (textShapes.length === 0) return;
 
-    const enToVi: Record<string, string> = {
-      'Click to add title': 'Nhập tiêu đề tại đây',
-      'Click to add subtitle': 'Nhập phụ đề tại đây',
-      'Plan': 'Kế hoạch',
-      'Business': 'Kinh doanh',
-      'Strategy': 'Chiến lược',
-      'Objectives': 'Mục tiêu',
-      'Revenue': 'Doanh thu',
-      'Market': 'Thị trường',
-      'Solutions': 'Giải pháp',
-      'Overview': 'Tổng quan',
-      'Report': 'Báo cáo',
-      'Growth': 'Tăng trưởng',
-      'Customers': 'Khách hàng',
-      'Achievements': 'Thành tựu',
-      'Conclusion': 'Kết luận',
-    };
-
-    activeSlide.shapes.forEach(shape => {
-      if (shape.content && typeof shape.content === 'string') {
-        if (targetLang === 'en') {
-          let text = shape.content;
-          Object.entries(viToEn).forEach(([vi, en]) => {
-            text = text.replace(new RegExp(vi, 'gi'), en);
-          });
-          if (text === shape.content) {
-            text = `[EN] ${shape.content}`;
+    let translatedByAI = false;
+    try {
+      const aiApi = (window as any).electronAPI?.ai;
+      if (aiApi?.chat) {
+        const payload = textShapes.map(s => s.content);
+        const res = await aiApi.chat({
+          appId: 'powerpoint',
+          temperature: 0.2,
+          messages: [
+            {
+              role: 'system',
+              content: 'Chỉ trả về JSON mảng string đã dịch, giữ nguyên đúng số lượng phần tử.',
+            },
+            {
+              role: 'user',
+              content: `Dịch các chuỗi sau sang ${targetLang === 'en' ? 'tiếng Anh' : 'tiếng Việt'}:\n${JSON.stringify(payload)}`,
+            },
+          ],
+        });
+        const raw = String(res?.content || '');
+        const match = raw.match(/\[[\s\S]*\]/);
+        if (match) {
+          const arr = JSON.parse(match[0]);
+          if (Array.isArray(arr) && arr.length === textShapes.length) {
+            textShapes.forEach((shape, i) => {
+              const t = String(arr[i] ?? shape.content);
+              shape.content = t;
+              syncTextRunsFromLines(shape, t, false);
+            });
+            translatedByAI = true;
+            showAiToast(`🌐 Đã dịch sang ${targetLang === 'en' ? 'Tiếng Anh' : 'Tiếng Việt'} bằng AI`);
           }
-          shape.content = text;
-          syncTextRunsFromLines(shape, text, false);
-        } else {
-          let text = shape.content;
-          Object.entries(enToVi).forEach(([en, vi]) => {
-            text = text.replace(new RegExp(en, 'gi'), vi);
-          });
-          if (text === shape.content) {
-            text = text.replace(/^\[EN\]\s*/i, '');
-          }
-          shape.content = text;
-          syncTextRunsFromLines(shape, text, false);
         }
       }
-    });
+    } catch {}
+
+    if (!translatedByAI) {
+      const viToEn: Record<string, string> = {
+        'Kế hoạch': 'Plan', 'Kinh doanh': 'Business', 'Chiến lược': 'Strategy', 'Mục tiêu': 'Objectives',
+        'Doanh thu': 'Revenue', 'Thị trường': 'Market', 'Giải pháp': 'Solutions', 'Tổng quan': 'Overview',
+        'Báo cáo': 'Report', 'Tăng trưởng': 'Growth', 'Khách hàng': 'Customers', 'Thành tựu': 'Achievements',
+        'Kết luận': 'Conclusion',
+      };
+      const enToVi: Record<string, string> = {
+        'Click to add title': 'Nhập tiêu đề tại đây', 'Click to add subtitle': 'Nhập phụ đề tại đây',
+        'Plan': 'Kế hoạch', 'Business': 'Kinh doanh', 'Strategy': 'Chiến lược', 'Objectives': 'Mục tiêu',
+        'Revenue': 'Doanh thu', 'Market': 'Thị trường', 'Solutions': 'Giải pháp', 'Overview': 'Tổng quan',
+        'Report': 'Báo cáo', 'Growth': 'Tăng trưởng', 'Customers': 'Khách hàng', 'Achievements': 'Thành tựu',
+        'Conclusion': 'Kết luận',
+      };
+      textShapes.forEach(shape => {
+        let text = shape.content;
+        const dict = targetLang === 'en' ? viToEn : enToVi;
+        Object.entries(dict).forEach(([from, to]) => {
+          text = text.replace(new RegExp(from, 'gi'), to);
+        });
+        if (targetLang === 'en' && text === shape.content) text = `[EN] ${shape.content}`;
+        if (targetLang === 'vi') text = text.replace(/^\[EN\]\s*/i, '');
+        shape.content = text;
+        syncTextRunsFromLines(shape, text, false);
+      });
+      showAiToast('AI ngoại tuyến — đã dùng từ điển cục bộ');
+    }
 
     pushHistory(presentation);
     setVersion(v => v + 1);
   };
 
-  const handleAIAutoDesign = () => {
+  const handleAIAutoDesign = async () => {
     if (!presentation) return;
-    const themes = Object.values(AI_DECK_PRESETS).map(p => p.theme);
-    const selectedTheme = themes[Math.floor(Math.random() * themes.length)];
+    let selectedTheme: { bg: string; primary: string; font: string } | null = null;
+    try {
+      const aiApi = (window as any).electronAPI?.ai;
+      if (aiApi?.chat) {
+        const res = await aiApi.chat({
+          appId: 'powerpoint',
+          temperature: 0.7,
+          messages: [
+            { role: 'system', content: 'Chỉ trả về JSON {"bg":"#hex","primary":"#hex","font":"fontName"}. Không giải thích.' },
+            { role: 'user', content: `Đề xuất bảng màu thiết kế tối sang trọng cho bài thuyết trình có ${presentation.slides.length} slide.` },
+          ],
+        });
+        const match = String(res?.content || '').match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]);
+          if (parsed?.bg && parsed?.primary) {
+            selectedTheme = {
+              bg: String(parsed.bg),
+              primary: String(parsed.primary),
+              font: String(parsed.font || 'Segoe UI'),
+            };
+            showAiToast('🎨 Đã áp dụng thiết kế AI trực tuyến');
+          }
+        }
+      }
+    } catch {}
+
+    if (!selectedTheme) {
+      const themes = Object.values(AI_DECK_PRESETS).map(p => p.theme);
+      selectedTheme = themes[Math.floor(Math.random() * themes.length)];
+    }
 
     presentation.slides.forEach(slide => {
-      slide.background = selectedTheme.bg;
+      slide.background = selectedTheme!.bg;
       slide.shapes.forEach(shape => {
-        shape.format.fontFamily = selectedTheme.font;
+        shape.format.fontFamily = selectedTheme!.font;
         if (shape.format.isTitle) {
-          shape.format.color = selectedTheme.primary;
+          shape.format.color = selectedTheme!.primary;
         } else if (shape.type === 'text') {
           shape.format.color = '#e2e8f0';
         } else if (shape.type === 'rounded-rect' || shape.type === 'rectangle') {
@@ -1976,78 +2086,187 @@ export const PPTApp = () => {
     setVersion(v => v + 1);
   };
 
+  // Consume shared preferences (theme, accent, fontSize, autoSave, autoSaveInterval)
+  useEffect(() => {
+    const applyPrefs = (prefs: any) => {
+      if (!prefs) return;
+      const root = document.documentElement;
+      if (prefs.theme === 'dark') root.classList.add('dark');
+      else if (prefs.theme === 'light') root.classList.remove('dark');
+      else if (prefs.theme === 'system') {
+        const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+        root.classList.toggle('dark', Boolean(prefersDark));
+      }
+      if (typeof prefs.accent === 'string' && prefs.accent) {
+        root.style.setProperty('--ox-accent', prefs.accent);
+      }
+      if (typeof prefs.fontSize === 'number' && prefs.fontSize > 8 && prefs.fontSize < 30) {
+        root.style.setProperty('--ox-ui-font-size', `${prefs.fontSize}px`);
+      }
+      if (typeof prefs.autoSave === 'boolean') {
+        if (prefs.autoSave) FileEngine.enableAutoSave();
+        else FileEngine.disableAutoSave();
+      }
+      if (typeof prefs.autoSaveInterval === 'number' && prefs.autoSaveInterval > 0) {
+        const ms = prefs.autoSaveInterval < 1000 ? prefs.autoSaveInterval * 1000 : prefs.autoSaveInterval;
+        FileEngine.setAutoSaveInterval(ms);
+      }
+    };
+    const api = (window as any).electronAPI;
+    api?.preferences?.get?.().then(applyPrefs).catch(() => {});
+    const unsub = api?.preferences?.onChange?.((nextPrefs: any) => applyPrefs(nextPrefs));
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
+
+  // Listen for PDF import event and create real slides from extracted pages
+  useEffect(() => {
+    const handlePdfSlides = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      const incomingSlides: Array<{ title: string; body: string }> = detail?.slides || [];
+      if (!incomingSlides.length) return;
+      const pres = presentationRef.current;
+      incomingSlides.forEach((s) => {
+        const sl = new Slide(pres.slides.length + 1, 'titleAndContent');
+        sl.background = '#ffffff';
+        sl.addShape(
+          new Shape('text', 60, 48, 840, 80, s.title, {
+            fontSize: 32,
+            bold: true,
+            color: '#0f172a',
+            textAlign: 'left',
+            fillColor: 'transparent',
+            borderColor: 'transparent',
+            borderWidth: 0,
+            isTitle: true,
+          })
+        );
+        if (s.body) {
+          sl.addShape(
+            new Shape('text', 60, 145, 840, 340, s.body, {
+              fontSize: 18,
+              color: '#334155',
+              textAlign: 'left',
+              fillColor: 'transparent',
+              borderColor: 'transparent',
+              borderWidth: 0,
+            })
+          );
+        }
+        pres.slides.push(sl);
+      });
+      const firstNew = pres.slides[pres.slides.length - incomingSlides.length];
+      if (firstNew) pres.activeSlideId = firstNew.id;
+      pushHistory(pres);
+      setVersion(v => v + 1);
+      showAiToast(`📄 Đã nhập ${incomingSlides.length} slide từ PDF "${detail?.fileName || ''}"`);
+    };
+    document.addEventListener('officex:import-pdf-slides', handlePdfSlides);
+    return () => document.removeEventListener('officex:import-pdf-slides', handlePdfSlides);
+  }, []);
+
+  // Live elapsed timer during SlideShow / Presenter View
+  useEffect(() => {
+    if (!isSlideShow) {
+      setElapsedSeconds(0);
+      setLaserEnabled(false);
+      setPenEnabled(false);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setElapsedSeconds(s => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isSlideShow]);
+
   // ── Slide Transitions Engine & Audio Synth ─────────────────────────
   const [transitionAnimClass, setTransitionAnimClass] = useState('');
   const [transitionAnimStyle, setTransitionAnimStyle] = useState<React.CSSProperties>({});
 
   const playTransitionSound = (soundType: string) => {
-    if (!soundType || soundType === 'none') return;
+    if (!showOptions.showWithNarration || !soundType || soundType === 'none') return;
     try {
       const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      const playTone = (freq1: number, freq2: number, dur: number, type: OscillatorType, vol = 0.22, delay = 0) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq1, now + delay);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freq2), now + delay + dur);
+        gain.gain.setValueAtTime(vol, now + delay);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + delay);
+        osc.stop(now + delay + dur + 0.02);
+      };
+      const playNoise = (dur: number, decay: number, vol = 0.22) => {
+        const len = Math.floor(audioCtx.sampleRate * dur);
+        const buffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        const out = buffer.getChannelData(0);
+        for (let i = 0; i < len; i++) out[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * decay));
+        const src = audioCtx.createBufferSource();
+        src.buffer = buffer;
+        const g = audioCtx.createGain();
+        g.gain.setValueAtTime(vol, now);
+        src.connect(g);
+        g.connect(audioCtx.destination);
+        src.start(now);
+      };
 
-      if (soundType === 'chime') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(1760, audioCtx.currentTime + 0.35);
-        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.45);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.45);
-      } else if (soundType === 'laser') {
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(1200, audioCtx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(150, audioCtx.currentTime + 0.25);
-        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.3);
-      } else if (soundType === 'camera' || soundType === 'click') {
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(450, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.08);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.08);
-      } else if (soundType === 'applause') {
-        const bufferSize = audioCtx.sampleRate * 0.8;
-        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
-        const output = buffer.getChannelData(0);
-        for (let i = 0; i < bufferSize; i++) {
-          output[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * 0.3));
-        }
-        const whiteNoise = audioCtx.createBufferSource();
-        whiteNoise.buffer = buffer;
-        const noiseGain = audioCtx.createGain();
-        noiseGain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-        whiteNoise.connect(noiseGain);
-        noiseGain.connect(audioCtx.destination);
-        whiteNoise.start();
-      } else {
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(280, audioCtx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(580, audioCtx.currentTime + 0.3);
-        gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.35);
+      switch (soundType) {
+        case 'chime':
+          playTone(880, 1760, 0.35, 'sine', 0.24, 0);
+          playTone(1320, 2200, 0.3, 'sine', 0.16, 0.08);
+          break;
+        case 'laser':
+          playTone(1400, 140, 0.26, 'sawtooth', 0.22, 0);
+          break;
+        case 'camera':
+          playNoise(0.12, 0.02, 0.32);
+          playTone(620, 180, 0.06, 'square', 0.16, 0.03);
+          break;
+        case 'click':
+          playTone(900, 240, 0.05, 'triangle', 0.25, 0);
+          break;
+        case 'applause':
+          playNoise(0.8, 0.32, 0.24);
+          break;
+        case 'bomb':
+          playTone(130, 32, 0.65, 'sawtooth', 0.3, 0);
+          playNoise(0.65, 0.22, 0.28);
+          break;
+        case 'breeze':
+          playNoise(0.55, 0.35, 0.14);
+          playTone(260, 420, 0.5, 'sine', 0.08, 0);
+          break;
+        case 'cash':
+          playTone(1046, 1568, 0.15, 'sine', 0.22, 0);
+          playTone(1568, 2093, 0.25, 'sine', 0.22, 0.12);
+          break;
+        case 'drum':
+          [0, 0.07, 0.14, 0.21, 0.28].forEach(d => playTone(120, 60, 0.07, 'triangle', 0.22, d));
+          break;
+        case 'push':
+          playTone(180, 520, 0.28, 'sine', 0.2, 0);
+          break;
+        case 'voltage':
+          playTone(110, 440, 0.2, 'sawtooth', 0.16, 0);
+          playTone(440, 160, 0.2, 'sawtooth', 0.16, 0.18);
+          break;
+        default:
+          playTone(300, 600, 0.3, 'triangle', 0.2, 0);
       }
-      setTimeout(() => {
-        audioCtx.close().catch(() => {});
-      }, 950);
-    } catch (err) {
-      // AudioContext muted or blocked
-    }
+      setTimeout(() => { audioCtx.close().catch(() => {}); }, 950);
+    } catch {}
   };
 
   const triggerSlideTransition = (slide: Slide) => {
     const trans = slide.transition || { type: 'none', duration: 1.0, sound: 'none', advanceOnClick: true };
-    if (!trans.type || trans.type === 'none') {
+    if (!showOptions.showWithAnimation || !trans.type || trans.type === 'none') {
       setTransitionAnimClass('');
       setTransitionAnimStyle({});
+      if (trans.sound && trans.sound !== 'none') playTransitionSound(trans.sound);
       return;
     }
 
@@ -2087,6 +2306,24 @@ export const PPTApp = () => {
       case 'cube':
       case 'rotate':
         animClass = 'spin-in-180 fade-in duration-500';
+        break;
+      case 'checkerboard':
+        animClass = 'ppt-trans-checkerboard';
+        break;
+      case 'wind':
+        animClass = 'ppt-trans-wind';
+        break;
+      case 'wheel':
+        animClass = 'ppt-trans-wheel';
+        break;
+      case 'dissolve':
+        animClass = 'ppt-trans-dissolve';
+        break;
+      case 'bars':
+        animClass = 'ppt-trans-bars';
+        break;
+      case 'conveyor':
+        animClass = 'ppt-trans-conveyor';
         break;
       default:
         animClass = 'fade-in duration-300';
@@ -2194,7 +2431,7 @@ export const PPTApp = () => {
 
   const prepareSlideShowAnimations = useCallback((slide?: Slide) => {
     clearSlideShowAnimTimers();
-    if (!slide) {
+    if (!slide || !showOptions.showWithAnimation) {
       setHiddenShowShapeIds(new Set());
       setPendingClickAnimIds([]);
       return;
@@ -2255,8 +2492,11 @@ export const PPTApp = () => {
     while (idx < presentation.slides.length && presentation.slides[idx]?.isHidden) idx++;
     if (idx < presentation.slides.length) {
       enterShowSlide(presentation.slides[idx]);
+    } else if (showOptions.loopContinuously) {
+      const firstVisible = presentation.slides.find(s => !s.isHidden);
+      if (firstVisible) enterShowSlide(firstVisible);
     }
-  }, [slideShowBlackout, pendingClickAnimIds, activeSlide, activeIndex, presentation.slides, enterShowSlide]);
+  }, [slideShowBlackout, pendingClickAnimIds, activeSlide, activeIndex, presentation.slides, enterShowSlide, showOptions.loopContinuously]);
 
   useEffect(() => {
     if (!isSlideShow || !activeSlide) return;
@@ -3614,27 +3854,46 @@ export const PPTApp = () => {
             onStartRehearsal={handleStartRehearsal}
             onTogglePresenterMode={() => setIsPresenterMode(!isPresenterMode)}
             isPresenterMode={isPresenterMode}
+            loopContinuously={showOptions.loopContinuously}
+            showWithNarration={showOptions.showWithNarration}
+            showWithAnimation={showOptions.showWithAnimation}
+            onUpdateShowOptions={(opts) => setShowOptions(prev => ({ ...prev, ...opts }))}
           />
         )}
 
         {activeTab === 'view' && (
-          <ViewRibbon
-            currentView={currentView}
-            onChangeView={(v) => setCurrentView(v)}
-            showRuler={showRuler}
-            onToggleRuler={() => setShowRuler(!showRuler)}
-            showGridlines={showGridlines}
-            onToggleGridlines={() => setShowGridlines(!showGridlines)}
-            showGuides={showGuides}
-            onToggleGuides={() => setShowGuides(!showGuides)}
-            showNotesDrawer={showNotesDrawer}
-            onToggleNotesDrawer={() => setShowNotesDrawer(!showNotesDrawer)}
-            zoomLevel={zoomLevel}
-            onSetZoomLevel={(z) => setZoomLevel(z)}
-            onFitToWindow={() => setZoomLevel(100)}
-            colorMode={colorMode}
-            onChangeColorMode={(m) => setColorMode(m)}
-          />
+          <div className="flex items-stretch">
+            <ViewRibbon
+              currentView={currentView}
+              onChangeView={(v) => setCurrentView(v)}
+              showRuler={showRuler}
+              onToggleRuler={() => setShowRuler(!showRuler)}
+              showGridlines={showGridlines}
+              onToggleGridlines={() => setShowGridlines(!showGridlines)}
+              showGuides={showGuides}
+              onToggleGuides={() => setShowGuides(!showGuides)}
+              showNotesDrawer={showNotesDrawer}
+              onToggleNotesDrawer={() => setShowNotesDrawer(!showNotesDrawer)}
+              zoomLevel={zoomLevel}
+              onSetZoomLevel={(z) => setZoomLevel(z)}
+              onFitToWindow={() => setZoomLevel(100)}
+              colorMode={colorMode}
+              onChangeColorMode={(m) => setColorMode(m)}
+            />
+            <div className="h-24 px-3 py-1.5 flex flex-col justify-center border-l border-border bg-card shrink-0">
+              <button
+                onClick={() => setIsSlideMasterOpen(true)}
+                className="h-14 px-3 rounded-lg border border-border hover:border-orange-500 bg-background hover:bg-orange-50 dark:hover:bg-orange-950/40 flex flex-col items-center justify-center gap-1 transition-all"
+                title="Chỉnh Slide Master áp dụng cho toàn bộ bài thuyết trình"
+              >
+                <span className="text-base leading-none">🧩</span>
+                <span className="text-[10px] font-bold leading-none">Slide Master</span>
+              </button>
+              <span className="text-[9px] text-muted-foreground text-center mt-auto uppercase tracking-wider font-semibold">
+                Master
+              </span>
+            </div>
+          </div>
         )}
 
         {activeTab === 'table-design' && (
@@ -4750,10 +5009,14 @@ export const PPTApp = () => {
           )}
 
           {/* Navigation Controls Bar */}
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-black/75 backdrop-blur-md px-5 py-2.5 rounded-full text-white text-xs flex items-center gap-4 border border-white/10 shadow-2xl">
-            <button 
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-black/80 backdrop-blur-md px-4 py-2 rounded-full text-white text-xs flex items-center gap-3 border border-white/15 shadow-2xl z-[60]">
+            <span className="font-mono text-amber-300 font-bold" title="Thời gian trình chiếu">
+              ⏱ {Math.floor(elapsedSeconds / 60).toString().padStart(2, '0')}:{(elapsedSeconds % 60).toString().padStart(2, '0')}
+            </span>
+            <span className="text-white/20">|</span>
+            <button
               disabled={activeIndex <= 0}
-              className="hover:text-orange-400 disabled:opacity-30 font-semibold" 
+              className="hover:text-orange-400 disabled:opacity-30 font-semibold"
               onClick={() => {
                 let idx = activeIndex - 1;
                 while (idx >= 0 && presentation.slides[idx]?.isHidden) idx--;
@@ -4762,27 +5025,76 @@ export const PPTApp = () => {
             >
               ◀ Trước
             </button>
-            <span className="font-mono text-slate-300">Trang {activeIndex + 1} / {presentation.slides.length}</span>
-            <button 
-              disabled={activeIndex >= presentation.slides.length - 1 && pendingClickAnimIds.length === 0}
-              className="hover:text-orange-400 disabled:opacity-30 font-semibold" 
+            <span className="font-mono text-slate-300">{activeIndex + 1} / {presentation.slides.length}</span>
+            <button
+              disabled={!showOptions.loopContinuously && activeIndex >= presentation.slides.length - 1 && pendingClickAnimIds.length === 0}
+              className="hover:text-orange-400 disabled:opacity-30 font-semibold"
               onClick={handleSlideShowAdvance}
             >
               Tiếp ▶
             </button>
             <span className="text-white/20">|</span>
-            <button 
+            <button
+              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-colors ${laserEnabled ? 'bg-red-600 text-white' : 'text-slate-300 hover:text-white'}`}
+              onClick={() => {
+                setLaserEnabled(v => {
+                  const next = !v;
+                  if (next) setPenEnabled(false);
+                  return next;
+                });
+              }}
+              title="Con trỏ Laser"
+            >
+              🔴 Laser
+            </button>
+            <button
+              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-colors ${penEnabled ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`}
+              onClick={() => {
+                setPenEnabled(v => {
+                  const next = !v;
+                  if (next) setLaserEnabled(false);
+                  return next;
+                });
+              }}
+              title="Bút vẽ ghi chú trên slide"
+            >
+              ✏️ Bút
+            </button>
+            {penEnabled && (
+              <>
+                <input
+                  type="color"
+                  value={penColor}
+                  onChange={e => setPenColor(e.target.value)}
+                  className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent"
+                  title="Chọn màu bút"
+                />
+                <button
+                  className="px-2 py-0.5 rounded text-[11px] text-slate-300 hover:text-white border border-white/20"
+                  onClick={() => {
+                    const cvs = penCanvasRef.current;
+                    if (cvs) cvs.getContext('2d')?.clearRect(0, 0, cvs.width, cvs.height);
+                  }}
+                >
+                  Xóa nét
+                </button>
+              </>
+            )}
+            <span className="text-white/20">|</span>
+            <button
               className={`px-2 py-0.5 rounded text-[11px] font-bold ${isPresenterMode ? 'bg-orange-600 text-white' : 'text-slate-400 hover:text-white'}`}
               onClick={() => setIsPresenterMode(!isPresenterMode)}
             >
-              👔 Người thuyết trình
+              👔 Thuyết trình
             </button>
-            <button 
-              className="text-red-400 hover:text-red-300 font-bold ml-1" 
+            <button
+              className="text-red-400 hover:text-red-300 font-bold ml-1"
               onClick={() => {
                 if (rehearsalTimerRef.current) clearInterval(rehearsalTimerRef.current);
                 setIsRehearsing(false);
                 setSlideShowBlackout(null);
+                setLaserEnabled(false);
+                setPenEnabled(false);
                 setIsSlideShow(false);
               }}
             >
@@ -4864,6 +5176,333 @@ export const PPTApp = () => {
               </Button>
             </div>
           </div>
+        </div>
+      )}
+      {/* CSS Keyframe Animations for PowerPoint Slide Transitions */}
+      <style>{`
+        @keyframes pptCheckerboard {
+          0% { opacity: 0.1; clip-path: polygon(0 0, 25% 0, 25% 25%, 50% 25%, 50% 50%, 75% 50%, 75% 75%, 100% 75%, 100% 100%, 0 100%); filter: contrast(1.4); }
+          50% { opacity: 0.7; clip-path: polygon(0 0, 65% 0, 65% 35%, 100% 35%, 100% 100%, 0 100%); }
+          100% { opacity: 1; clip-path: inset(0 0 0 0); filter: none; }
+        }
+        @keyframes pptWind {
+          0% { opacity: 0; transform: translateX(-60px) skewX(-14deg) scale(1.04); filter: blur(6px); }
+          60% { opacity: 0.85; transform: translateX(8px) skewX(3deg); filter: blur(1px); }
+          100% { opacity: 1; transform: translateX(0) skewX(0) scale(1); filter: none; }
+        }
+        @keyframes pptWheel {
+          0% { opacity: 0.15; clip-path: polygon(50% 50%, 50% 0%, 55% 0%, 50% 50%); transform: rotate(-18deg) scale(0.95); }
+          50% { opacity: 0.8; clip-path: polygon(50% 50%, 50% 0%, 100% 0%, 100% 100%, 50% 100%); transform: rotate(4deg) scale(1.01); }
+          100% { opacity: 1; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); transform: rotate(0) scale(1); }
+        }
+        @keyframes pptDissolve {
+          0% { opacity: 0; filter: blur(10px) saturate(0.3); transform: scale(1.02); }
+          50% { opacity: 0.6; filter: blur(3px) saturate(0.8); }
+          100% { opacity: 1; filter: none; transform: scale(1); }
+        }
+        @keyframes pptBars {
+          0% { opacity: 0; clip-path: inset(0 100% 0 0); }
+          33% { opacity: 0.6; clip-path: inset(0 60% 0 0); }
+          66% { opacity: 0.85; clip-path: inset(0 25% 0 0); }
+          100% { opacity: 1; clip-path: inset(0 0 0 0); }
+        }
+        @keyframes pptConveyor {
+          0% { opacity: 0.4; transform: translateX(100%) scale(0.92); }
+          70% { opacity: 0.95; transform: translateX(-3%) scale(0.99); }
+          100% { opacity: 1; transform: translateX(0) scale(1); }
+        }
+        .ppt-trans-checkerboard { animation: pptCheckerboard 1.1s ease-out forwards; }
+        .ppt-trans-wind { animation: pptWind 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+        .ppt-trans-wheel { animation: pptWheel 1s ease-in-out forwards; }
+        .ppt-trans-dissolve { animation: pptDissolve 1s ease-out forwards; }
+        .ppt-trans-bars { animation: pptBars 0.85s steps(6, end) forwards; }
+        .ppt-trans-conveyor { animation: pptConveyor 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+      `}</style>
+
+      {/* Laser Pointer & Drawing Pen Overlay during SlideShow */}
+      {isSlideShow && (laserEnabled || penEnabled) && (
+        <div
+          className="fixed inset-0 z-[55]"
+          style={{ cursor: laserEnabled ? 'none' : 'crosshair' }}
+          onMouseMove={(e) => {
+            if (laserEnabled) setLaserPos({ x: e.clientX, y: e.clientY });
+            if (penEnabled && penDrawingRef.current && penCanvasRef.current) {
+              const ctx = penCanvasRef.current.getContext('2d');
+              if (ctx) {
+                ctx.lineTo(e.clientX, e.clientY);
+                ctx.stroke();
+              }
+            }
+          }}
+          onMouseDown={(e) => {
+            if (penEnabled && penCanvasRef.current) {
+              const ctx = penCanvasRef.current.getContext('2d');
+              if (ctx) {
+                penDrawingRef.current = true;
+                ctx.strokeStyle = penColor;
+                ctx.lineWidth = 3.5;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(e.clientX, e.clientY);
+              }
+            }
+          }}
+          onMouseUp={() => { penDrawingRef.current = false; }}
+          onMouseLeave={() => { penDrawingRef.current = false; setLaserPos(null); }}
+        >
+          <canvas
+            ref={penCanvasRef}
+            width={typeof window !== 'undefined' ? window.innerWidth : 1920}
+            height={typeof window !== 'undefined' ? window.innerHeight : 1080}
+            className="w-full h-full pointer-events-none"
+          />
+          {laserEnabled && laserPos && (
+            <div
+              className="fixed pointer-events-none rounded-full"
+              style={{
+                left: laserPos.x - 8,
+                top: laserPos.y - 8,
+                width: 16,
+                height: 16,
+                background: 'radial-gradient(circle, #ffffff 0%, #ef4444 45%, rgba(239,68,68,0) 75%)',
+                boxShadow: '0 0 18px 6px rgba(239,68,68,0.85)',
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Floating Edit Trigger for Selected Chart or SmartArt */}
+      {!isSlideShow && selectedShape && selectedShape.type.startsWith('chart-') && (
+        <button
+          onClick={() => {
+            const cd = selectedShape.chartData || {};
+            const ser = Array.isArray(cd.series) && cd.series[0] ? cd.series[0] : { name: 'Doanh thu', values: [60, 85, 45, 75] };
+            setChartDraft({
+              title: cd.title || 'Biểu đồ',
+              categories: (Array.isArray(cd.categories) ? cd.categories : ['Quý 1', 'Quý 2', 'Quý 3', 'Quý 4']).join(', '),
+              seriesName: ser.name || 'Chuỗi 1',
+              values: (Array.isArray(ser.values) ? ser.values : [60, 85, 45, 75]).join(', '),
+            });
+            setEditingChartShapeId(selectedShape.id);
+          }}
+          className="fixed bottom-12 right-6 z-[80] px-3.5 py-2 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xl flex items-center gap-1.5 border border-sky-400/50"
+        >
+          <span>📊</span> Sửa dữ liệu biểu đồ
+        </button>
+      )}
+
+      {!isSlideShow && selectedShape && selectedShape.type.startsWith('smartart-') && (
+        <button
+          onClick={() => {
+            const nodes: string[] = Array.isArray(selectedShape.chartData?.nodes) && selectedShape.chartData.nodes.length > 0
+              ? [...selectedShape.chartData.nodes]
+              : ['Bước 1', 'Bước 2', 'Bước 3', 'Bước 4'];
+            setSmartArtDraft(nodes);
+            setEditingSmartArtShapeId(selectedShape.id);
+          }}
+          className="fixed bottom-12 right-6 z-[80] px-3.5 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xl flex items-center gap-1.5 border border-indigo-400/50"
+        >
+          <span>🧩</span> Sửa nội dung SmartArt
+        </button>
+      )}
+
+      {/* Chart Data Editor Modal */}
+      {editingChartShapeId && (
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50 p-4" onClick={() => setEditingChartShapeId(null)}>
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-[460px] border border-slate-200 dark:border-slate-700 p-5 flex flex-col gap-3 text-slate-800 dark:text-slate-100" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-border pb-2">
+              <h3 className="text-sm font-bold">📊 Chỉnh sửa dữ liệu Biểu đồ</h3>
+              <button onClick={() => setEditingChartShapeId(null)} className="text-slate-400 hover:text-slate-600 font-bold">✕</button>
+            </div>
+            <div className="flex flex-col gap-2.5 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold">Tiêu đề</span>
+                <input value={chartDraft.title} onChange={e => setChartDraft(d => ({ ...d, title: e.target.value }))} className="px-2.5 py-1.5 border rounded-lg bg-background outline-none focus:border-sky-500" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold">Nhãn (cách nhau dấu phẩy)</span>
+                <input value={chartDraft.categories} onChange={e => setChartDraft(d => ({ ...d, categories: e.target.value }))} className="px-2.5 py-1.5 border rounded-lg bg-background outline-none focus:border-sky-500" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold">Tên chuỗi dữ liệu</span>
+                <input value={chartDraft.seriesName} onChange={e => setChartDraft(d => ({ ...d, seriesName: e.target.value }))} className="px-2.5 py-1.5 border rounded-lg bg-background outline-none focus:border-sky-500" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold">Giá trị số (cách nhau dấu phẩy)</span>
+                <input value={chartDraft.values} onChange={e => setChartDraft(d => ({ ...d, values: e.target.value }))} className="px-2.5 py-1.5 border rounded-lg bg-background font-mono outline-none focus:border-sky-500" />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border text-xs">
+              <button onClick={() => setEditingChartShapeId(null)} className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 font-medium">Hủy</button>
+              <button
+                onClick={() => {
+                  const target = activeSlide?.shapes.find(s => s.id === editingChartShapeId);
+                  if (target) {
+                    const cats = chartDraft.categories.split(',').map(c => c.trim()).filter(Boolean);
+                    const vals = chartDraft.values.split(/[,;\s]+/).map(v => Number(v.trim())).filter(n => Number.isFinite(n));
+                    target.chartData = {
+                      ...(target.chartData || {}),
+                      title: chartDraft.title.trim() || 'Biểu đồ',
+                      categories: cats.length ? cats : ['Q1', 'Q2', 'Q3', 'Q4'],
+                      series: [{ name: chartDraft.seriesName.trim() || 'Dữ liệu', values: vals.length ? vals : [50, 75, 40, 90], color: '#0284c7' }],
+                    };
+                    pushHistory(presentation);
+                    setVersion(v => v + 1);
+                  }
+                  setEditingChartShapeId(null);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold"
+              >
+                Cập nhật biểu đồ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SmartArt Node Editor Modal */}
+      {editingSmartArtShapeId && (
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50 p-4" onClick={() => setEditingSmartArtShapeId(null)}>
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-[460px] border border-slate-200 dark:border-slate-700 p-5 flex flex-col gap-3 text-slate-800 dark:text-slate-100" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-border pb-2">
+              <h3 className="text-sm font-bold">🧩 Chỉnh sửa các bước SmartArt</h3>
+              <button onClick={() => setEditingSmartArtShapeId(null)} className="text-slate-400 hover:text-slate-600 font-bold">✕</button>
+            </div>
+            <div className="flex flex-col gap-2 max-h-60 overflow-y-auto text-xs">
+              {smartArtDraft.map((nodeText, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <span className="w-6 text-center font-bold text-indigo-500">#{idx + 1}</span>
+                  <input
+                    value={nodeText}
+                    onChange={e => setSmartArtDraft(prev => prev.map((it, i) => (i === idx ? e.target.value : it)))}
+                    className="flex-1 px-2.5 py-1.5 border rounded-lg bg-background outline-none focus:border-indigo-500"
+                  />
+                  {smartArtDraft.length > 2 && (
+                    <button onClick={() => setSmartArtDraft(prev => prev.filter((_, i) => i !== idx))} className="px-2 py-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded">✕</button>
+                  )}
+                </div>
+              ))}
+              <button
+                onClick={() => setSmartArtDraft(prev => [...prev, `Bước ${prev.length + 1}`])}
+                className="self-start px-3 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300 font-semibold hover:bg-indigo-100"
+              >
+                + Thêm bước
+              </button>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border text-xs">
+              <button onClick={() => setEditingSmartArtShapeId(null)} className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 font-medium">Hủy</button>
+              <button
+                onClick={() => {
+                  const target = activeSlide?.shapes.find(s => s.id === editingSmartArtShapeId);
+                  if (target) {
+                    target.chartData = { ...(target.chartData || {}), nodes: smartArtDraft.map(t => t.trim()).filter(Boolean) };
+                    pushHistory(presentation);
+                    setVersion(v => v + 1);
+                  }
+                  setEditingSmartArtShapeId(null);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+              >
+                Lưu SmartArt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Slide Master Modal */}
+      {isSlideMasterOpen && (
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50 p-4" onClick={() => setIsSlideMasterOpen(false)}>
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-[460px] border border-slate-200 dark:border-slate-700 p-5 flex flex-col gap-3 text-slate-800 dark:text-slate-100" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-border pb-2">
+              <h3 className="text-sm font-bold">🧩 Slide Master (Áp dụng toàn bộ bài thuyết trình)</h3>
+              <button onClick={() => setIsSlideMasterOpen(false)} className="text-slate-400 hover:text-slate-600 font-bold">✕</button>
+            </div>
+            <div className="flex flex-col gap-3 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold">Phông chữ toàn cục (Global Font)</span>
+                <select
+                  value={masterConfig.fontFamily}
+                  onChange={e => setMasterConfig(c => ({ ...c, fontFamily: e.target.value }))}
+                  className="px-2.5 py-1.5 border rounded-lg bg-background outline-none"
+                >
+                  {['Segoe UI', 'Arial', 'Calibri', 'Times New Roman', 'Roboto', 'Inter', 'Georgia'].map(f => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold">Màu nhấn (Accent Color)</span>
+                  <input type="color" value={masterConfig.accentColor} onChange={e => setMasterConfig(c => ({ ...c, accentColor: e.target.value }))} className="w-full h-9 rounded border cursor-pointer" />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold">Màu nền (Background)</span>
+                  <input type="color" value={masterConfig.background} onChange={e => setMasterConfig(c => ({ ...c, background: e.target.value }))} className="w-full h-9 rounded border cursor-pointer" />
+                </label>
+              </div>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold">Chân trang (Footer Text — tùy chọn)</span>
+                <input
+                  value={masterConfig.footerText}
+                  onChange={e => setMasterConfig(c => ({ ...c, footerText: e.target.value }))}
+                  placeholder="Ví dụ: © 2026 Talos OfficeX"
+                  className="px-2.5 py-1.5 border rounded-lg bg-background outline-none focus:border-orange-500"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border text-xs">
+              <button onClick={() => setIsSlideMasterOpen(false)} className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 font-medium">Hủy</button>
+              <button
+                onClick={() => {
+                  const pres = presentationRef.current;
+                  pres.slides.forEach((slide, sIdx) => {
+                    slide.background = masterConfig.background;
+                    slide.shapes.forEach(sh => {
+                      sh.format.fontFamily = masterConfig.fontFamily;
+                      if (sh.format.isTitle) sh.format.color = masterConfig.accentColor;
+                    });
+                    if (masterConfig.footerText.trim()) {
+                      const footerId = `master-footer-${slide.id}`;
+                      const existing = slide.shapes.find(sh => sh.id === footerId);
+                      const text = `${masterConfig.footerText.trim()}  •  Trang ${sIdx + 1}`;
+                      if (existing) {
+                        existing.content = text;
+                        existing.format.fontFamily = masterConfig.fontFamily;
+                      } else {
+                        const footerShape = new Shape('text', 40, (pres.slideHeight || 540) - 34, (pres.slideWidth || 960) - 80, 24, text, {
+                          fontSize: 11,
+                          fontFamily: masterConfig.fontFamily,
+                          color: '#64748b',
+                          textAlign: 'center',
+                          fillColor: 'transparent',
+                          borderColor: 'transparent',
+                          borderWidth: 0,
+                        });
+                        footerShape.id = footerId;
+                        slide.addShape(footerShape);
+                      }
+                    }
+                  });
+                  pushHistory(pres);
+                  setVersion(v => v + 1);
+                  setIsSlideMasterOpen(false);
+                  showAiToast(`🧩 Đã áp dụng Slide Master cho ${pres.slides.length} slide`);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold"
+              >
+                Áp dụng cho tất cả slide
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AI / Action Toast */}
+      {aiToast && (
+        <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[1300] px-4 py-2 rounded-full bg-slate-900/95 text-white text-xs font-medium shadow-2xl border border-slate-700">
+          {aiToast}
         </div>
       )}
     </div>

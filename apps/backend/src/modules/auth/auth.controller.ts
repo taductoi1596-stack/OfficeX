@@ -56,6 +56,13 @@ export class AuthController {
     return this.authService.logout(userId, dto.refreshToken);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Post('logout-all')
+  @HttpCode(HttpStatus.OK)
+  async logoutAll(@CurrentUser('id') userId: string) {
+    return this.authService.logoutAll(userId);
+  }
+
   @Public()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)

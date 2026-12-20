@@ -1,15 +1,21 @@
 /**
  * InsertObjectEngine
- * 
- * Manages insertions for OLE Objects, ActiveX Controls, Packages, and Links.
- * Connects to OLE Engine and Object Engine under the hood.
+ *
+ * Inserts real File Attachment chips into the document via file picker,
+ * plus handles object/OLE/document insertion actions.
  */
+import { EditorAPI } from '../editorApi';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 class InsertObjectEngineImpl {
   private events: Record<string, Function[]> = {};
 
-  initialize() {
-    // Engine boot sequence
-  }
+  initialize() {}
 
   dispose() {
     this.events = {};
@@ -29,52 +35,58 @@ class InsertObjectEngineImpl {
     }
   }
 
-  // APIs from spec
+  private pickAndInsertFileChip(label = 'Đính kèm') {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.onchange = (e: any) => {
+      const file: File | undefined = e.target?.files?.[0];
+      if (!file) return;
+      const chip = `[📎 ${label}: ${file.name} (${formatBytes(file.size)}) — ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}]`;
+      EditorAPI.getLegacy()?.insertTextAtSelection?.(` ${chip} `);
+      this.emit('ObjectInserted', { name: file.name, size: file.size, type: file.type });
+    };
+    input.click();
+  }
+
   Object(action: string = 'dialog') {
-    console.log('[InsertObjectEngine] Object', action);
-    this.emit('ObjectInserted', { action });
+    this.pickAndInsertFileChip('File');
+    this.emit('ObjectAction', { action });
   }
 
   OLE(action: string = 'dialog') {
-    console.log('[InsertObjectEngine] OLE', action);
     if (action === 'activate') this.emit('OLEActivated');
     else if (action === 'update') this.emit('OLEUpdated');
-    else this.emit('ObjectInserted', { format: 'ole', action });
+    else this.pickAndInsertFileChip('OLE');
   }
 
   OfficeDocument(type: string) {
-    console.log('[InsertObjectEngine] OfficeDocument', type);
+    EditorAPI.getLegacy()?.insertTextAtSelection?.(` [📄 Tài liệu ${type}] `);
     this.emit('ObjectInserted', { format: 'office', type });
   }
 
   Document(type: string) {
-    console.log('[InsertObjectEngine] Document', type);
-    this.emit('ObjectInserted', { format: 'document', type });
+    this.pickAndInsertFileChip(type.toUpperCase());
   }
 
   CAD(type: string) {
-    console.log('[InsertObjectEngine] CAD', type);
-    this.emit('ObjectInserted', { format: 'cad', type });
+    this.pickAndInsertFileChip(type.toUpperCase());
   }
 
   Archive(type: string) {
-    console.log('[InsertObjectEngine] Archive', type);
-    this.emit('ObjectInserted', { format: 'archive', type });
+    this.pickAndInsertFileChip(type.toUpperCase());
   }
 
   ActiveX(type: string) {
-    console.log('[InsertObjectEngine] ActiveX', type);
+    EditorAPI.getLegacy()?.insertTextAtSelection?.(` [⚙ Control: ${type}] `);
     this.emit('ObjectInserted', { format: 'activex', type });
   }
 
   Link(action: 'update' | 'break' | 'refresh' | 'repair') {
-    console.log('[InsertObjectEngine] Link', action);
     if (action === 'break') this.emit('LinkBroken');
     else this.emit('ObjectUpdated', { action });
   }
 
   Edit(action: 'open' | 'edit' | 'rename' | 'replace' | 'delete' | 'duplicate' | 'convert') {
-    console.log('[InsertObjectEngine] Edit', action);
     if (action === 'delete') this.emit('ObjectDeleted');
     else if (action === 'convert') this.emit('ObjectConverted');
     else if (action === 'open') this.emit('ObjectOpened');
@@ -82,17 +94,14 @@ class InsertObjectEngineImpl {
   }
 
   Display(action: 'icon' | 'preview' | 'thumbnail' | 'full') {
-    console.log('[InsertObjectEngine] Display', action);
     this.emit('ObjectUpdated', { action });
   }
 
   Security(action: 'lock' | 'unlock' | 'readonly' | 'permission') {
-    console.log('[InsertObjectEngine] Security', action);
     this.emit('ObjectUpdated', { action });
   }
 
   AI(action: 'summarize' | 'extract' | 'describe' | 'convert' | 'classify') {
-    console.log('[InsertObjectEngine] AI', action);
     if (action === 'extract') this.emit('AIExtractCompleted');
   }
 }

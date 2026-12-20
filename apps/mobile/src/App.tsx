@@ -1,7 +1,11 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
   Crown,
+  Download,
   FilePlus2,
   FileSpreadsheet,
   FileText,
@@ -11,20 +15,23 @@ import {
   LogOut,
   Presentation,
   RefreshCw,
+  Settings,
   ShieldAlert,
-  Sparkles,
   Trash2,
   User,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
-import { StatusBar, Style } from '@capacitor/status-bar';
-import { SplashScreen } from '@capacitor/splash-screen';
+import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
-import { APP_VERSION, PlatformBridge } from './bridge/PlatformBridge';
+import { SplashScreen } from '@capacitor/splash-screen';
+import { StatusBar, Style } from '@capacitor/status-bar';
+import { APP_VERSION, DEFAULT_SETTINGS, PlatformBridge } from './bridge/PlatformBridge';
 import AiBottomSheet from './components/AiBottomSheet';
 import AuthLicenseModal from './components/AuthLicenseModal';
+import SettingsTab from './components/SettingsTab';
 import TemplatesTab from './components/TemplatesTab';
 import {
   buildExcelTemplateSheets,
@@ -34,6 +41,8 @@ import {
 import type {
   ActiveEditorState,
   AppKind,
+  AppSettings,
+  CloudDocumentRecord,
   ExcelSheetData,
   LicenseStatus,
   MobileVersionInfo,
@@ -52,11 +61,59 @@ const WordEditorMobile = lazy(() => import('./components/WordEditorMobile'));
 const ExcelEditorMobile = lazy(() => import('./components/ExcelEditorMobile'));
 const PowerPointEditorMobile = lazy(() => import('./components/PowerPointEditorMobile'));
 
-type TabId = 'home' | 'templates' | 'open' | 'account';
+type TabId = 'home' | 'templates' | 'open' | 'account' | 'settings';
+
+function isNewerVersion(remote: string, current: string): boolean {
+  const toNums = (v: string) =>
+    String(v || '0')
+      .replace(/^v/i, '')
+      .split('.')
+      .map((n) => parseInt(n, 10) || 0);
+  const r = toNums(remote);
+  const c = toNums(current);
+  const len = Math.max(r.length, c.length);
+  for (let i = 0; i < len; i++) {
+    const rv = r[i] ?? 0;
+    const cv = c[i] ?? 0;
+    if (rv > cv) return true;
+    if (rv < cv) return false;
+  }
+  return false;
+}
+
+function appKindToDocType(app: AppKind): 'WORD' | 'EXCEL' | 'POWERPOINT' {
+  if (app === 'excel') return 'EXCEL';
+  if (app === 'powerpoint') return 'POWERPOINT';
+  return 'WORD';
+}
+
+function docTypeToAppKind(type: string): AppKind {
+  if (type === 'EXCEL') return 'excel';
+  if (type === 'POWERPOINT') return 'powerpoint';
+  return 'word';
+}
+
+function extractCloudDraftContent(doc: CloudDocumentRecord): string {
+  const c = doc.content;
+  if (doc.type === 'WORD') {
+    if (c && typeof c.html === 'string') return c.html;
+    if (c && typeof c.text === 'string') {
+      return `<p>${c.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`;
+    }
+    return '<p></p>';
+  }
+  if (doc.type === 'EXCEL') {
+    if (c && Array.isArray(c.sheets)) return JSON.stringify(c.sheets);
+    return JSON.stringify(buildExcelTemplateSheets('e_blank'));
+  }
+  if (c && Array.isArray(c.slides)) return JSON.stringify(c.slides);
+  return JSON.stringify(buildPptTemplateSlides('p_blank'));
+}
 
 export default function App() {
   const [tab, setTab] = useState<TabId>('home');
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
+  const [isOfflineLicense, setIsOfflineLicense] = useState(false);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [recentDocs, setRecentDocs] = useState<RecentDocument[]>([]);
   const [activeEditor, setActiveEditor] = useState<ActiveEditorState | null>(null);
@@ -66,6 +123,11 @@ export default function App() {
   const [aiContext, setAiContext] = useState('');
   const [aiAppId, setAiAppId] = useState<'word' | 'excel' | 'powerpoint' | 'ai'>('ai');
   const [versionInfo, setVersionInfo] = useState<MobileVersionInfo | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<string | null>(null);
+  const [cloudDocs, setCloudDocs] = useState<CloudDocumentRecord[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -77,6 +139,17 @@ export default function App() {
   const licenseStatusRef = useRef<LicenseStatus | null>(null);
   licenseStatusRef.current = licenseStatus;
 
+  // Apply theme & font size settings live on document root
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-theme', settings.theme);
+    root.setAttribute('data-font-size', settings.fontSize);
+    if (Capacitor.isNativePlatform()) {
+      StatusBar.setStyle({ style: settings.theme === 'dark' ? Style.Dark : Style.Light }).catch(() => {});
+      StatusBar.setBackgroundColor({ color: settings.theme === 'dark' ? '#090d16' : '#f1f5f9' }).catch(() => {});
+    }
+  }, [settings.theme, settings.fontSize]);
+
   // Drain any pending intent file once user logs in / obtains an active license
   useEffect(() => {
     if (!licenseStatus?.canAccessApps) return;
@@ -87,8 +160,15 @@ export default function App() {
       showToast(`Không mở được tệp: ${err?.message || err}`);
     });
   }, [licenseStatus?.canAccessApps]);
-  const uiStateRef = useRef({ authModalOpen: false, aiOpen: false, hasEditor: false, tab: 'home' as TabId });
-  uiStateRef.current = { authModalOpen, aiOpen, hasEditor: Boolean(activeEditor), tab };
+
+  const uiStateRef = useRef({
+    authModalOpen: false,
+    updateModalOpen: false,
+    aiOpen: false,
+    hasEditor: false,
+    tab: 'home' as TabId,
+  });
+  uiStateRef.current = { authModalOpen, updateModalOpen, aiOpen, hasEditor: Boolean(activeEditor), tab };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -103,17 +183,16 @@ export default function App() {
 
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
-      StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-      StatusBar.setBackgroundColor({ color: '#090d16' }).catch(() => {});
       SplashScreen.hide().catch(() => {});
     }
 
-    // Android hardware/gesture back button handling
     let backSub: { remove: () => Promise<void> } | null = null;
     if (Capacitor.isNativePlatform()) {
       CapApp.addListener('backButton', () => {
         const st = uiStateRef.current;
-        if (st.authModalOpen) {
+        if (st.updateModalOpen) {
+          setUpdateModalOpen(false);
+        } else if (st.authModalOpen) {
           setAuthModalOpen(false);
         } else if (st.aiOpen) {
           setAiOpen(false);
@@ -130,35 +209,54 @@ export default function App() {
         } else {
           CapApp.minimizeApp().catch(() => {});
         }
-      }).then((sub) => {
-        backSub = sub;
-      }).catch(() => {});
+      })
+        .then((sub) => {
+          backSub = sub;
+        })
+        .catch(() => {});
     }
 
     (async () => {
-      const [online, recents] = await Promise.all([
+      const [online, recents, loadedSettings] = await Promise.all([
         PlatformBridge.shell.checkHealth(),
         PlatformBridge.files.getRecentDocs(),
+        PlatformBridge.settings.get(),
       ]);
       setApiOnline(online);
       setRecentDocs(recents);
+      setSettings(loadedSettings);
 
       const { accessToken } = await PlatformBridge.getTokens();
       if (accessToken) {
         try {
           const status = await PlatformBridge.license.getStatus();
           setLicenseStatus(status);
+          setIsOfflineLicense(false);
         } catch (err: any) {
-          // Only clear tokens on explicit 401/403; keep session when offline or server restarts
           if (err?.status === 401 || err?.status === 403) {
             await PlatformBridge.clearTokens();
+            setLicenseStatus(null);
+            setIsOfflineLicense(false);
+          } else {
+            // Network/offline/server error: fall back to cached license ONLY if still valid & unexpired
+            const cached = await PlatformBridge.license.getCachedStatus();
+            if (cached) {
+              const evaluated = PlatformBridge.license.evaluateOfflineLicense(cached.status);
+              setLicenseStatus(evaluated.status);
+              setIsOfflineLicense(evaluated.usable);
+            }
           }
         }
       }
 
-      PlatformBridge.shell.checkVersion().then(setVersionInfo).catch(() => {});
+      PlatformBridge.shell
+        .checkVersion()
+        .then((info) => {
+          setVersionInfo(info);
+        })
+        .catch(() => {});
+
       authReadyRef.current = true;
-      // Drain buffered cold-start intent file only if license allows opening; otherwise keep buffered until login/purchase
       const queued = pendingIntentFileRef.current;
       if (queued) {
         try {
@@ -173,7 +271,6 @@ export default function App() {
       }
     })();
 
-    // Listen for Android file open intents using fresh ref + buffer before auth check resolves
     const handleNativeFile = async (raw: string) => {
       try {
         const payload = JSON.parse(raw) as { name?: string; base64?: string; error?: string };
@@ -209,6 +306,16 @@ export default function App() {
       backSub?.remove().catch(() => {});
     };
   }, []);
+
+  const handleChangeSettings = async (next: AppSettings) => {
+    setSettings(next);
+    await PlatformBridge.settings.save(next);
+  };
+
+  const handleClearDrafts = async () => {
+    await PlatformBridge.files.clearAllDrafts();
+    setRecentDocs([]);
+  };
 
   const requireLicense = (actionLabel: string): boolean => {
     if (licenseStatus?.canAccessApps) return true;
@@ -317,6 +424,44 @@ export default function App() {
     }
   };
 
+  const openCloudDoc = async (doc: CloudDocumentRecord) => {
+    if (!requireLicense(doc.title)) return;
+    const app = docTypeToAppKind(doc.type);
+    const content = extractCloudDraftContent(doc);
+    const ext = app === 'word' ? '.docx' : app === 'excel' ? '.xlsx' : '.pptx';
+    const fileName = doc.content?.fileName || `${doc.title}${ext}`;
+    const localId = `cloud_${doc.id}`;
+    await PlatformBridge.files.saveJsonDoc(localId, content);
+    const updated = await PlatformBridge.files.addRecentDoc({
+      id: localId,
+      title: doc.title,
+      app,
+      fileName,
+      cloudDocId: doc.id,
+      sizeLabel: `${Math.max(1, Math.round(content.length / 1024))} KB`,
+    });
+    setRecentDocs(updated);
+    if (app === 'word') {
+      setActiveEditor({ app: 'word', docId: localId, title: doc.title, fileName, wordHtml: content });
+    } else if (app === 'excel') {
+      setActiveEditor({
+        app: 'excel',
+        docId: localId,
+        title: doc.title,
+        fileName,
+        excelSheets: JSON.parse(content) as ExcelSheetData[],
+      });
+    } else {
+      setActiveEditor({
+        app: 'powerpoint',
+        docId: localId,
+        title: doc.title,
+        fileName,
+        pptSlides: JSON.parse(content) as SlideItem[],
+      });
+    }
+  };
+
   const saveDraft = async (app: AppKind, title: string, content: string, fileName: string, docId?: string) => {
     const id = docId || `doc_${Date.now()}`;
     await PlatformBridge.files.saveJsonDoc(id, content);
@@ -388,8 +533,8 @@ export default function App() {
     try {
       const info = await PlatformBridge.shell.checkVersion();
       setVersionInfo(info);
-      if (info.version !== APP_VERSION) {
-        showToast(`Đã có bản mới v${info.version}!`);
+      if (isNewerVersion(info.version, APP_VERSION)) {
+        setUpdateModalOpen(true);
       } else {
         showToast(`Bạn đang dùng bản mới nhất (v${APP_VERSION}).`);
       }
@@ -398,15 +543,166 @@ export default function App() {
     }
   };
 
+  const handleDownloadUpdate = async () => {
+    if (!versionInfo?.downloadUrl) {
+      showToast('Chưa có đường dẫn tải bản cập nhật.');
+      return;
+    }
+    try {
+      if (Capacitor.isNativePlatform()) {
+        await Browser.open({ url: versionInfo.downloadUrl });
+      } else {
+        window.open(versionInfo.downloadUrl, '_blank', 'noopener,noreferrer');
+      }
+      setUpdateModalOpen(false);
+    } catch {
+      showToast('Không thể mở trình duyệt để tải APK.');
+    }
+  };
+
   const handleRefreshLicense = async () => {
     try {
       const status = await PlatformBridge.license.getStatus();
       setLicenseStatus(status);
+      setIsOfflineLicense(false);
+      setApiOnline(true);
       showToast(`Đã cập nhật trạng thái: ${status.timeRemaining.formatted}`);
-    } catch {
-      showToast('Chưa đăng nhập hoặc mất kết nối server.');
+    } catch (err: any) {
+      if (err?.status === 401 || err?.status === 403) {
+        await PlatformBridge.clearTokens();
+        setLicenseStatus(null);
+        setIsOfflineLicense(false);
+        showToast('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+      } else {
+        showToast('Chưa đăng nhập hoặc mất kết nối server.');
+      }
     }
   };
+
+  const handleCloudSync = async () => {
+    if (!licenseStatus?.isLoggedIn) {
+      setAuthReason('Vui lòng đăng nhập để đồng bộ tài liệu lên Cloud.');
+      setAuthModalOpen(true);
+      return;
+    }
+    if (!licenseStatus.canAccessApps) {
+      setAuthReason('Tài khoản cần bản quyền hoạt động để đồng bộ Cloud.');
+      setAuthModalOpen(true);
+      return;
+    }
+
+    setCloudSyncing(true);
+    setCloudStatus('Đang đồng bộ với server...');
+    let uploaded = 0;
+    let downloaded = 0;
+
+    try {
+      // 1. Upload local drafts to Cloud (POST new / PATCH existing)
+      const currentRecents = await PlatformBridge.files.getRecentDocs();
+      const updatedRecents = [...currentRecents];
+
+      for (let i = 0; i < updatedRecents.length; i++) {
+        const doc = updatedRecents[i];
+        const raw = await PlatformBridge.files.loadJsonDoc(doc.id);
+        if (!raw) continue;
+
+        let payloadContent: Record<string, any>;
+        try {
+          if (doc.app === 'word') {
+            payloadContent = { format: 'talos_mobile_v1', fileName: doc.fileName, html: raw };
+          } else if (doc.app === 'excel') {
+            payloadContent = { format: 'talos_mobile_v1', fileName: doc.fileName, sheets: JSON.parse(raw) };
+          } else {
+            payloadContent = { format: 'talos_mobile_v1', fileName: doc.fileName, slides: JSON.parse(raw) };
+          }
+        } catch {
+          continue;
+        }
+
+        if (doc.cloudDocId) {
+          try {
+            await PlatformBridge.cloud.updateDocument(doc.cloudDocId, {
+              title: doc.title,
+              content: payloadContent,
+            });
+            uploaded += 1;
+          } catch (err: any) {
+            if (err?.status === 404) {
+              const created = await PlatformBridge.cloud.createDocument({
+                title: doc.title,
+                type: appKindToDocType(doc.app),
+                content: payloadContent,
+              });
+              updatedRecents[i] = { ...doc, cloudDocId: created.id };
+              uploaded += 1;
+            }
+          }
+        } else {
+          const created = await PlatformBridge.cloud.createDocument({
+            title: doc.title,
+            type: appKindToDocType(doc.app),
+            content: payloadContent,
+          });
+          updatedRecents[i] = { ...doc, cloudDocId: created.id };
+          uploaded += 1;
+        }
+      }
+
+      // Persist newly assigned cloudDocIds
+      for (const d of updatedRecents) {
+        if (d.cloudDocId) {
+          await PlatformBridge.files.updateRecentDocMeta(d.id, { cloudDocId: d.cloudDocId });
+        }
+      }
+
+      // 2. Pull Cloud docs down
+      const remoteDocs = await PlatformBridge.cloud.listDocuments();
+      setCloudDocs(remoteDocs);
+      const localByCloudId = new Map<string, RecentDocument>();
+      updatedRecents.forEach((d) => {
+        if (d.cloudDocId) localByCloudId.set(d.cloudDocId, d);
+      });
+
+      for (const rDoc of remoteDocs) {
+        const existingLocal = localByCloudId.get(rDoc.id);
+        const remoteTime = rDoc.updatedAt ? new Date(rDoc.updatedAt).getTime() : 0;
+        if (!existingLocal || (remoteTime && remoteTime > existingLocal.updatedAt + 5000)) {
+          const content = extractCloudDraftContent(rDoc);
+          const app = docTypeToAppKind(rDoc.type);
+          const ext = app === 'word' ? '.docx' : app === 'excel' ? '.xlsx' : '.pptx';
+          const fileName = rDoc.content?.fileName || `${rDoc.title}${ext}`;
+          const localId = existingLocal?.id || `cloud_${rDoc.id}`;
+          await PlatformBridge.files.saveJsonDoc(localId, content);
+          await PlatformBridge.files.addRecentDoc({
+            id: localId,
+            title: rDoc.title,
+            app,
+            fileName,
+            cloudDocId: rDoc.id,
+            sizeLabel: `${Math.max(1, Math.round(content.length / 1024))} KB`,
+          });
+          downloaded += 1;
+        }
+      }
+
+      setRecentDocs(await PlatformBridge.files.getRecentDocs());
+      setApiOnline(true);
+      const summary = `Đồng bộ xong: tải lên ${uploaded}, tải xuống ${downloaded} tài liệu.`;
+      setCloudStatus(summary);
+      showToast(summary);
+    } catch (err: any) {
+      const msg =
+        err?.status === 401 || err?.status === 403
+          ? 'Không có quyền Cloud (kiểm tra đăng nhập / bản quyền).'
+          : `Lỗi đồng bộ Cloud: ${err?.message || 'Mất kết nối server'}`;
+      setCloudStatus(msg);
+      showToast(msg);
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const hasNewUpdate = Boolean(versionInfo && isNewerVersion(versionInfo.version, APP_VERSION));
 
   // Active editor screen
   if (activeEditor) {
@@ -425,8 +721,12 @@ export default function App() {
               title={activeEditor.title}
               fileName={activeEditor.fileName}
               initialHtml={activeEditor.wordHtml || '<p></p>'}
+              autoSaveEnabled={settings.autoSave}
+              autoSaveIntervalSec={settings.autoSaveIntervalSec}
               onBack={() => setActiveEditor(null)}
-              onRegisterBackHandler={(fn) => { editorBackHandlerRef.current = fn; }}
+              onRegisterBackHandler={(fn) => {
+                editorBackHandlerRef.current = fn;
+              }}
               onSaveDraft={(t, html) => saveDraft('word', t, html, activeEditor.fileName, activeEditor.docId)}
               onOpenAi={(ctx) => openAiAssistant('word', ctx)}
               onToast={showToast}
@@ -438,8 +738,12 @@ export default function App() {
               title={activeEditor.title}
               fileName={activeEditor.fileName}
               initialSheets={activeEditor.excelSheets || buildExcelTemplateSheets('e_blank')}
+              autoSaveEnabled={settings.autoSave}
+              autoSaveIntervalSec={settings.autoSaveIntervalSec}
               onBack={() => setActiveEditor(null)}
-              onRegisterBackHandler={(fn) => { editorBackHandlerRef.current = fn; }}
+              onRegisterBackHandler={(fn) => {
+                editorBackHandlerRef.current = fn;
+              }}
               onSaveDraft={(t, sheets) =>
                 saveDraft('excel', t, JSON.stringify(sheets), activeEditor.fileName, activeEditor.docId)
               }
@@ -453,8 +757,12 @@ export default function App() {
               title={activeEditor.title}
               fileName={activeEditor.fileName}
               initialSlides={activeEditor.pptSlides || buildPptTemplateSlides('p_blank')}
+              autoSaveEnabled={settings.autoSave}
+              autoSaveIntervalSec={settings.autoSaveIntervalSec}
               onBack={() => setActiveEditor(null)}
-              onRegisterBackHandler={(fn) => { editorBackHandlerRef.current = fn; }}
+              onRegisterBackHandler={(fn) => {
+                editorBackHandlerRef.current = fn;
+              }}
               onSaveDraft={(t, slides) =>
                 saveDraft('powerpoint', t, JSON.stringify(slides), activeEditor.fileName, activeEditor.docId)
               }
@@ -479,7 +787,10 @@ export default function App() {
           reasonMessage={authReason}
           licenseStatus={licenseStatus}
           onClose={() => setAuthModalOpen(false)}
-          onAuthChange={setLicenseStatus}
+          onAuthChange={(st) => {
+            setLicenseStatus(st);
+            setIsOfflineLicense(false);
+          }}
           onToast={showToast}
         />
         {toast && <Toast msg={toast} />}
@@ -502,7 +813,14 @@ export default function App() {
         <div className="flex items-center gap-2.5">
           <img src="./icons/suite.png" alt="Talos Office" className="w-8 h-8 rounded-xl shadow" />
           <div>
-            <div className="text-sm font-extrabold tracking-tight text-white">Talos Office</div>
+            <div className="text-sm font-extrabold tracking-tight text-white flex items-center gap-1.5">
+              <span>Talos Office</span>
+              {isOfflineLicense && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[9px] font-bold text-amber-300">
+                  Offline
+                </span>
+              )}
+            </div>
             <div className="text-[10px] text-slate-400 flex items-center gap-1">
               {apiOnline === null ? (
                 <span>Đang kết nối...</span>
@@ -547,7 +865,6 @@ export default function App() {
       <main className="flex-1 overflow-y-auto">
         {tab === 'home' && (
           <div className="p-4 space-y-5 pb-24">
-            {/* Greeting */}
             <div className="space-y-1">
               <h1 className="text-xl font-extrabold text-white">
                 Xin chào{licenseStatus?.user?.fullName ? `, ${licenseStatus.user.fullName.split(' ').pop()}` : ''}!
@@ -557,7 +874,24 @@ export default function App() {
               </p>
             </div>
 
-            {/* Purchase banner if unlicensed */}
+            {hasNewUpdate && versionInfo && (
+              <button
+                onClick={() => setUpdateModalOpen(true)}
+                className="w-full rounded-2xl p-3 bg-blue-600/15 border border-blue-500/40 flex items-center justify-between gap-2 text-left"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Download className="w-4 h-4 text-blue-400 shrink-0" />
+                  <div className="text-xs">
+                    <div className="font-bold text-blue-200">Có bản cập nhật mới v{versionInfo.version}</div>
+                    <div className="text-[11px] text-slate-300">Chạm để xem ghi chú & tải APK</div>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-bold shrink-0">
+                  Cập nhật
+                </span>
+              </button>
+            )}
+
             {licenseStatus?.requiresPurchase && (
               <button
                 onClick={() => {
@@ -581,7 +915,6 @@ export default function App() {
               </button>
             )}
 
-            {/* 4 Quick Apps */}
             <div className="grid grid-cols-2 gap-3">
               <QuickCard
                 title="Talos Word"
@@ -613,7 +946,6 @@ export default function App() {
               />
             </div>
 
-            {/* Templates shortcut */}
             <button
               onClick={() => setTab('templates')}
               className="w-full rounded-2xl bg-[#111827] border border-slate-800 p-3.5 flex items-center justify-between"
@@ -630,7 +962,6 @@ export default function App() {
               <span className="text-xs text-blue-400 font-bold">Xem →</span>
             </button>
 
-            {/* Recent documents */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-white">Tài liệu gần đây</h2>
@@ -665,7 +996,10 @@ export default function App() {
                         className="w-9 h-9 rounded-xl shrink-0"
                       />
                       <div className="flex-1 min-w-0">
-                        <div className="text-sm font-semibold text-white truncate">{doc.title}</div>
+                        <div className="text-sm font-semibold text-white truncate flex items-center gap-1.5">
+                          <span className="truncate">{doc.title}</span>
+                          {doc.cloudDocId && <Cloud className="w-3 h-3 text-blue-400 shrink-0" />}
+                        </div>
                         <div className="text-[11px] text-slate-400 truncate">
                           {doc.fileName} • {doc.sizeLabel} • {new Date(doc.updatedAt).toLocaleDateString('vi-VN')}
                         </div>
@@ -691,24 +1025,30 @@ export default function App() {
         {tab === 'templates' && (
           <TemplatesTab
             onUseTemplate={openTemplate}
-            onRegisterBackHandler={(fn) => { overlayBackHandlerRef.current = fn; }}
+            onRegisterBackHandler={(fn) => {
+              overlayBackHandlerRef.current = fn;
+            }}
           />
         )}
 
         {tab === 'open' && (
-          <div className="p-5 pb-24 space-y-4">
-            <h2 className="text-lg font-extrabold text-white">Mở tệp từ thiết bị</h2>
-            <p className="text-xs text-slate-400">
-              Chọn tệp từ bộ nhớ máy Android, Google Drive, Zalo hoặc Gmail (hỗ trợ .docx, .xlsx, .csv, .pptx, .txt, .md).
-            </p>
+          <div className="p-5 pb-24 space-y-5">
+            <div className="space-y-2">
+              <h2 className="text-lg font-extrabold text-white">Mở tệp từ thiết bị</h2>
+              <p className="text-xs text-slate-400">
+                Chọn tệp từ bộ nhớ máy Android, Google Drive, Zalo hoặc Gmail (hỗ trợ .docx, .xlsx, .csv, .pptx, .txt, .md).
+              </p>
+            </div>
+
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="w-full py-12 rounded-3xl border-2 border-dashed border-blue-500/40 bg-blue-500/5 flex flex-col items-center gap-3 text-blue-300"
+              className="w-full py-10 rounded-3xl border-2 border-dashed border-blue-500/40 bg-blue-500/5 flex flex-col items-center gap-3 text-blue-300"
             >
               <FolderOpen className="w-10 h-10" />
               <div className="text-sm font-bold">Chạm để chọn tệp văn phòng</div>
               <div className="text-[11px] text-slate-400">.DOCX • .XLSX • .CSV • .PPTX • .TXT</div>
             </button>
+
             <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
               <div className="rounded-xl bg-[#111827] border border-slate-800 p-3 space-y-1">
                 <FileText className="w-5 h-5 text-blue-400 mx-auto" />
@@ -722,6 +1062,80 @@ export default function App() {
                 <Presentation className="w-5 h-5 text-orange-400 mx-auto" />
                 <div>PPTX Slide</div>
               </div>
+            </div>
+
+            {/* Cloud Draft Sync Card */}
+            <div className="rounded-2xl bg-[#111827] border border-slate-800 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                    <Cloud className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-white">Đồng bộ Cloud</div>
+                    <div className="text-[11px] text-slate-400">
+                      Tải bản nháp lên & kéo tài liệu từ tài khoản Talos
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={handleCloudSync}
+                disabled={cloudSyncing}
+                className="w-full py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${cloudSyncing ? 'animate-spin' : ''}`} />
+                {cloudSyncing ? 'Đang đồng bộ...' : 'Đồng bộ Cloud'}
+              </button>
+
+              <div className="flex items-center justify-between text-[10px] text-slate-400 px-1">
+                <span className="flex items-center gap-1">
+                  <CloudUpload className="w-3.5 h-3.5 text-emerald-400" /> {recentDocs.length} bản nháp máy
+                </span>
+                <span className="flex items-center gap-1">
+                  <CloudDownload className="w-3.5 h-3.5 text-blue-400" /> {cloudDocs.length} tệp Cloud
+                </span>
+              </div>
+
+              {cloudStatus && (
+                <div className="text-[11px] text-slate-300 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+                  {cloudStatus}
+                </div>
+              )}
+
+              {cloudDocs.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase">Tài liệu trên Cloud</div>
+                  {cloudDocs.slice(0, 8).map((doc) => (
+                    <button
+                      key={doc.id}
+                      onClick={() => openCloudDoc(doc)}
+                      className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 flex items-center gap-2.5 text-left"
+                    >
+                      <img
+                        src={
+                          doc.type === 'WORD'
+                            ? './icons/word.png'
+                            : doc.type === 'EXCEL'
+                              ? './icons/excel.png'
+                              : './icons/powerpoint.png'
+                        }
+                        alt=""
+                        className="w-7 h-7 rounded-lg shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-white truncate">{doc.title}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {doc.type} • v{doc.version || 1}
+                          {doc.updatedAt ? ` • ${new Date(doc.updatedAt).toLocaleDateString('vi-VN')}` : ''}
+                        </div>
+                      </div>
+                      <CloudDownload className="w-4 h-4 text-blue-400 shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -737,12 +1151,19 @@ export default function App() {
                     {licenseStatus.user.avatarUrl ? (
                       <img src={licenseStatus.user.avatarUrl} alt="" className="w-12 h-12 rounded-full" />
                     ) : (
-                      <div className="w-12 h-12 rounded-full bg-blue-600 flex items-center justify-center font-bold text-lg">
+                      <div className="w-12 h-12 rounded-full bg-blue-600 flex items-center justify-center font-bold text-lg text-white">
                         {(licenseStatus.user.fullName || 'U').charAt(0).toUpperCase()}
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-extrabold text-white truncate">{licenseStatus.user.fullName}</div>
+                      <div className="text-sm font-extrabold text-white truncate flex items-center gap-1.5">
+                        <span className="truncate">{licenseStatus.user.fullName}</span>
+                        {isOfflineLicense && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold shrink-0">
+                            Offline
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-slate-400 truncate">{licenseStatus.user.email}</div>
                     </div>
                   </div>
@@ -783,9 +1204,12 @@ export default function App() {
                     onClick={async () => {
                       await PlatformBridge.auth.logout();
                       setLicenseStatus(null);
+                      setIsOfflineLicense(false);
+                      setCloudDocs([]);
+                      setCloudStatus(null);
                       showToast('Đã đăng xuất.');
                     }}
-                    className="w-full py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs font-semibold flex items-center justify-center gap-1.5"
+                    className="w-full py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-semibold flex items-center justify-center gap-1.5"
                   >
                     <LogOut className="w-3.5 h-3.5" /> Đăng xuất
                   </button>
@@ -832,10 +1256,22 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {tab === 'settings' && (
+          <SettingsTab
+            settings={settings}
+            draftCount={recentDocs.length}
+            versionInfo={versionInfo}
+            onChangeSettings={handleChangeSettings}
+            onClearDrafts={handleClearDrafts}
+            onCheckUpdate={handleCheckUpdate}
+            onToast={showToast}
+          />
+        )}
       </main>
 
-      {/* Bottom Tab Bar */}
-      <nav className="safe-bottom bg-[#111827]/95 backdrop-blur border-t border-slate-800 grid grid-cols-4 px-2 py-1.5">
+      {/* Bottom Tab Bar (5 tabs) */}
+      <nav className="safe-bottom bg-[#111827]/95 backdrop-blur border-t border-slate-800 grid grid-cols-5 px-1 py-1.5">
         <NavItem icon={<Home className="w-5 h-5" />} label="Trang chủ" active={tab === 'home'} onClick={() => setTab('home')} />
         <NavItem
           icon={<LayoutGrid className="w-5 h-5" />}
@@ -845,7 +1281,63 @@ export default function App() {
         />
         <NavItem icon={<FolderOpen className="w-5 h-5" />} label="Mở tệp" active={tab === 'open'} onClick={() => setTab('open')} />
         <NavItem icon={<User className="w-5 h-5" />} label="Tài khoản" active={tab === 'account'} onClick={() => setTab('account')} />
+        <NavItem icon={<Settings className="w-5 h-5" />} label="Cài đặt" active={tab === 'settings'} onClick={() => setTab('settings')} />
       </nav>
+
+      {/* In-App APK Auto-Update Modal */}
+      {updateModalOpen && versionInfo && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#111827] border border-slate-700 rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                  <Download className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-white">Đã có bản cập nhật mới!</h3>
+                  <div className="text-xs text-slate-400">
+                    v{APP_VERSION} → <span className="text-emerald-400 font-bold">v{versionInfo.version}</span>
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => setUpdateModalOpen(false)}
+                className="p-1.5 rounded-full bg-slate-800 text-slate-300"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {versionInfo.releasedAt && (
+              <div className="text-[11px] text-slate-400">
+                Ngày phát hành: <span className="text-slate-200 font-semibold">{versionInfo.releasedAt}</span>
+              </div>
+            )}
+
+            <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-1">
+              <div className="text-[11px] font-bold text-slate-400 uppercase">Có gì mới</div>
+              <div className="text-xs text-slate-200 whitespace-pre-line leading-relaxed max-h-40 overflow-y-auto">
+                {versionInfo.notes || 'Cải thiện hiệu năng, bảo mật và sửa lỗi.'}
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => setUpdateModalOpen(false)}
+                className="px-4 py-3 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold"
+              >
+                Để sau
+              </button>
+              <button
+                onClick={handleDownloadUpdate}
+                className="flex-1 py-3 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-4 h-4" /> Tải bản cập nhật
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <AiBottomSheet
         open={aiOpen}
@@ -862,7 +1354,10 @@ export default function App() {
         reasonMessage={authReason}
         licenseStatus={licenseStatus}
         onClose={() => setAuthModalOpen(false)}
-        onAuthChange={setLicenseStatus}
+        onAuthChange={(st) => {
+          setLicenseStatus(st);
+          setIsOfflineLicense(false);
+        }}
         onToast={showToast}
       />
       {toast && <Toast msg={toast} />}
@@ -916,7 +1411,7 @@ function NavItem({
       }`}
     >
       {icon}
-      <span className="text-[10px] font-semibold">{label}</span>
+      <span className="text-[10px] font-semibold truncate max-w-full">{label}</span>
     </button>
   );
 }

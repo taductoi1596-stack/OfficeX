@@ -11,7 +11,7 @@ export class ApiGatewayService {
 
   constructor(private readonly logger: ILogger) {
     this.client = new OfficeXApiClient({
-      baseURL: 'http://localhost:4000/api/v1',
+      baseURL: process.env.API_BASE_URL || 'https://office-api.downloadtainguyen.com/api/v1',
       getToken: () => this.accessToken,
       getRefreshToken: () => this.refreshToken,
       onTokenRefreshed: (newAccess, newRefresh) => {

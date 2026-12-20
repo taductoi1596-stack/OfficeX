@@ -5,7 +5,9 @@ import { Preferences } from '@capacitor/preferences';
 import { Share } from '@capacitor/share';
 import type {
   AppKind,
+  AppSettings,
   BankInfo,
+  CloudDocumentRecord,
   LicenseStatus,
   MobileVersionInfo,
   PaymentRequest,
@@ -19,7 +21,14 @@ export const GOOGLE_ANDROID_CLIENT_ID =
 // Google OAuth "Web application" Client ID (same GCP project 27218421232) for Android requestIdToken().
 export const GOOGLE_WEB_CLIENT_ID =
   '27218421232-bh50ojl46gafm2a9v222gfv8bj34q331.apps.googleusercontent.com';
-export const APP_VERSION = '1.0.4';
+export const APP_VERSION = '1.1.0';
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'dark',
+  fontSize: 'medium',
+  autoSave: true,
+  autoSaveIntervalSec: 30,
+};
 
 export const DEFAULT_BANK: BankInfo = {
   bankCode: 'VPB',
@@ -40,6 +49,8 @@ const KEY_REFRESH_TOKEN = 'talos_refresh_token';
 const KEY_USER_ID = 'talos_user_id';
 const KEY_RECENT_DOCS = 'talos_recent_docs';
 const KEY_REMEMBER_EMAIL = 'talos_remember_email';
+const KEY_CACHED_LICENSE = 'talos_cached_license';
+const KEY_SETTINGS = 'talos_settings';
 
 const FETCH_TIMEOUT_MS = 25000;
 let inFlightRefresh: Promise<boolean> | null = null;
@@ -145,6 +156,7 @@ export const PlatformBridge = {
       prefRemove(KEY_ACCESS_TOKEN),
       prefRemove(KEY_REFRESH_TOKEN),
       prefRemove(KEY_USER_ID),
+      prefRemove(KEY_CACHED_LICENSE),
     ]);
   },
 
@@ -162,7 +174,7 @@ export const PlatformBridge = {
 
   async request<T>(
     path: string,
-    opts: { method?: 'GET' | 'POST'; body?: unknown; auth?: boolean; retry?: boolean } = {},
+    opts: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; auth?: boolean; retry?: boolean } = {},
   ): Promise<T> {
     const { method = 'GET', body, auth = true, retry = true } = opts;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -284,6 +296,7 @@ export const PlatformBridge = {
         throw new Error('Phản hồi đăng nhập Google từ server không hợp lệ.');
       }
       await PlatformBridge.saveTokens(data.accessToken, data.refreshToken, data.licenseStatus.user.id);
+      await PlatformBridge.license.cacheStatus(data.licenseStatus);
       return data.licenseStatus;
     },
 
@@ -395,8 +408,59 @@ export const PlatformBridge = {
   },
 
   license: {
+    async cacheStatus(status: LicenseStatus) {
+      try {
+        await prefSet(
+          KEY_CACHED_LICENSE,
+          JSON.stringify({ status, cachedAt: Date.now() }),
+        );
+      } catch {
+        // ignore cache write errors
+      }
+    },
+
+    async getCachedStatus(): Promise<{ status: LicenseStatus; cachedAt: number } | null> {
+      try {
+        const raw = await prefGet(KEY_CACHED_LICENSE);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as { status?: LicenseStatus; cachedAt?: number };
+        if (!parsed?.status?.user?.id) return null;
+        return { status: parsed.status, cachedAt: Number(parsed.cachedAt || 0) };
+      } catch {
+        return null;
+      }
+    },
+
+    async clearCachedStatus() {
+      await prefRemove(KEY_CACHED_LICENSE);
+    },
+
+    evaluateOfflineLicense(cached: LicenseStatus): { status: LicenseStatus; usable: boolean } {
+      const now = Date.now();
+      const expiresAt = Number(cached.user?.expiresAt || 0);
+      const isExpiredNow = !cached.isAdmin && (cached.isExpired || (expiresAt > 0 && expiresAt <= now));
+      const isUnlicensed = Boolean(cached.isUnlicensed || !cached.canAccessApps);
+      if (isUnlicensed || isExpiredNow) {
+        return {
+          usable: false,
+          status: {
+            ...cached,
+            canAccessApps: false,
+            isExpired: isExpiredNow || cached.isExpired,
+            requiresPurchase: true,
+            timeRemaining: isExpiredNow
+              ? { totalMs: 0, days: 0, formatted: 'Đã hết hạn' }
+              : cached.timeRemaining,
+          },
+        };
+      }
+      return { usable: true, status: cached };
+    },
+
     async getStatus(): Promise<LicenseStatus> {
-      return PlatformBridge.request<LicenseStatus>('/license/status', { method: 'GET' });
+      const status = await PlatformBridge.request<LicenseStatus>('/license/status', { method: 'GET' });
+      await this.cacheStatus(status);
+      return status;
     },
 
     async createPaymentRequest(planId: string): Promise<{ success: boolean; request: PaymentRequest }> {
@@ -419,7 +483,90 @@ export const PlatformBridge = {
     },
   },
 
+  cloud: {
+    async listDocuments(): Promise<CloudDocumentRecord[]> {
+      const data = await PlatformBridge.request<CloudDocumentRecord[] | { items?: CloudDocumentRecord[] }>(
+        '/documents',
+        { method: 'GET' },
+      );
+      if (Array.isArray(data)) return data;
+      if (data && Array.isArray(data.items)) return data.items;
+      return [];
+    },
+
+    async createDocument(payload: {
+      title: string;
+      type: 'WORD' | 'EXCEL' | 'POWERPOINT';
+      content: Record<string, any>;
+    }): Promise<CloudDocumentRecord> {
+      return PlatformBridge.request<CloudDocumentRecord>('/documents', {
+        method: 'POST',
+        body: payload,
+      });
+    },
+
+    async updateDocument(
+      id: string,
+      payload: { title?: string; content?: Record<string, any> },
+    ): Promise<CloudDocumentRecord> {
+      return PlatformBridge.request<CloudDocumentRecord>(`/documents/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+    },
+  },
+
+  settings: {
+    async get(): Promise<AppSettings> {
+      try {
+        const raw = await prefGet(KEY_SETTINGS);
+        if (!raw) return { ...DEFAULT_SETTINGS };
+        const parsed = JSON.parse(raw) as Partial<AppSettings>;
+        return {
+          theme: parsed.theme === 'light' ? 'light' : 'dark',
+          fontSize: parsed.fontSize === 'small' || parsed.fontSize === 'large' ? parsed.fontSize : 'medium',
+          autoSave: typeof parsed.autoSave === 'boolean' ? parsed.autoSave : DEFAULT_SETTINGS.autoSave,
+          autoSaveIntervalSec:
+            typeof parsed.autoSaveIntervalSec === 'number' && parsed.autoSaveIntervalSec >= 5
+              ? Math.min(300, Math.round(parsed.autoSaveIntervalSec))
+              : DEFAULT_SETTINGS.autoSaveIntervalSec,
+        };
+      } catch {
+        return { ...DEFAULT_SETTINGS };
+      }
+    },
+
+    async save(next: AppSettings): Promise<void> {
+      await prefSet(KEY_SETTINGS, JSON.stringify(next));
+    },
+  },
+
   files: {
+    async clearAllDrafts(): Promise<void> {
+      const existing = await this.getRecentDocs();
+      for (const doc of existing) {
+        try {
+          if (Capacitor.isNativePlatform()) {
+            await Filesystem.deleteFile({
+              path: `TalosOffice/drafts/${doc.id}.json`,
+              directory: Directory.Data,
+            });
+          } else {
+            await prefRemove(`talos_draft_${doc.id}`);
+          }
+        } catch {
+          // ignore missing files
+        }
+      }
+      await prefSet(KEY_RECENT_DOCS, JSON.stringify([]));
+    },
+
+    async updateRecentDocMeta(id: string, patch: Partial<RecentDocument>): Promise<RecentDocument[]> {
+      const existing = await this.getRecentDocs();
+      const updated = existing.map((d) => (d.id === id ? { ...d, ...patch } : d));
+      await prefSet(KEY_RECENT_DOCS, JSON.stringify(updated));
+      return updated;
+    },
     async getRecentDocs(): Promise<RecentDocument[]> {
       try {
         const raw = await prefGet(KEY_RECENT_DOCS);
@@ -433,10 +580,11 @@ export const PlatformBridge = {
 
     async addRecentDoc(doc: Omit<RecentDocument, 'updatedAt'>): Promise<RecentDocument[]> {
       const existing = await this.getRecentDocs();
+      const prev = existing.find((d) => d.id === doc.id);
       const updated: RecentDocument[] = [
-        { ...doc, updatedAt: Date.now() },
+        { ...prev, ...doc, updatedAt: Date.now() },
         ...existing.filter((d) => d.id !== doc.id),
-      ].slice(0, 20);
+      ].slice(0, 30);
       await prefSet(KEY_RECENT_DOCS, JSON.stringify(updated));
       return updated;
     },
@@ -548,6 +696,20 @@ export const PlatformBridge = {
         return true;
       } catch {
         return false;
+      }
+    },
+
+    async checkHealthWithLatency(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+      const start = performance.now();
+      try {
+        await PlatformBridge.request('/health', { auth: false });
+        return { ok: true, latencyMs: Math.round(performance.now() - start) };
+      } catch (err: any) {
+        return {
+          ok: false,
+          latencyMs: Math.round(performance.now() - start),
+          error: err?.message || 'Không thể kết nối server',
+        };
       }
     },
 

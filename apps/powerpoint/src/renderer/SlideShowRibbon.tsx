@@ -15,6 +15,10 @@ interface SlideShowRibbonProps {
   onStartRehearsal: () => void;
   onTogglePresenterMode: () => void;
   isPresenterMode: boolean;
+  loopContinuously?: boolean;
+  showWithNarration?: boolean;
+  showWithAnimation?: boolean;
+  onUpdateShowOptions?: (opts: { loopContinuously?: boolean; showWithNarration?: boolean; showWithAnimation?: boolean }) => void;
 }
 
 export const SlideShowRibbon: React.FC<SlideShowRibbonProps> = ({
@@ -25,11 +29,12 @@ export const SlideShowRibbon: React.FC<SlideShowRibbonProps> = ({
   onStartRehearsal,
   onTogglePresenterMode,
   isPresenterMode,
+  loopContinuously = false,
+  showWithNarration = true,
+  showWithAnimation = true,
+  onUpdateShowOptions,
 }) => {
   const [showSetupModal, setShowSetupModal] = useState(false);
-  const [loopContinuously, setLoopContinuously] = useState(false);
-  const [showWithNarration, setShowWithNarration] = useState(true);
-  const [showWithAnimation, setShowWithAnimation] = useState(true);
 
   return (
     <div className="h-24 px-3 py-1.5 flex items-stretch gap-3 overflow-visible relative z-30 select-none bg-card">
@@ -149,7 +154,7 @@ export const SlideShowRibbon: React.FC<SlideShowRibbonProps> = ({
                 <input
                   type="checkbox"
                   checked={loopContinuously}
-                  onChange={(e) => setLoopContinuously(e.target.checked)}
+                  onChange={(e) => onUpdateShowOptions?.({ loopContinuously: e.target.checked })}
                   className="accent-orange-600 rounded"
                 />
                 <span>Lặp liên tục cho đến khi bấm 'Esc' (Kiosk Mode)</span>
@@ -159,7 +164,7 @@ export const SlideShowRibbon: React.FC<SlideShowRibbonProps> = ({
                 <input
                   type="checkbox"
                   checked={showWithNarration}
-                  onChange={(e) => setShowWithNarration(e.target.checked)}
+                  onChange={(e) => onUpdateShowOptions?.({ showWithNarration: e.target.checked })}
                   className="accent-orange-600 rounded"
                 />
                 <span>Phát kèm giọng đọc thuyết minh & âm thanh</span>
@@ -169,7 +174,7 @@ export const SlideShowRibbon: React.FC<SlideShowRibbonProps> = ({
                 <input
                   type="checkbox"
                   checked={showWithAnimation}
-                  onChange={(e) => setShowWithAnimation(e.target.checked)}
+                  onChange={(e) => onUpdateShowOptions?.({ showWithAnimation: e.target.checked })}
                   className="accent-orange-600 rounded"
                 />
                 <span>Phát đầy đủ hiệu ứng Hoạt hình (Animations)</span>

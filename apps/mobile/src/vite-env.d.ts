@@ -4,6 +4,7 @@ interface TalosNativeBridgeInterface {
   signInWithGoogle: (clientId: string) => void;
   signOutGoogle: () => void;
   getPendingIntentFile: () => string;
+  printHtml?: (title: string, html: string) => void;
 }
 
 declare global {

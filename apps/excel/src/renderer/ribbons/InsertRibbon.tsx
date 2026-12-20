@@ -12,25 +12,81 @@ import { CommandDispatcher } from '../CommandDispatcher';
 import { ShapesMenu } from './ShapesMenu';
 
 export function InsertRibbon() {
+  const [urlModalOpen, setUrlModalOpen] = React.useState(false);
+  const [imageUrl, setImageUrl] = React.useState('');
+  const [urlError, setUrlError] = React.useState('');
+
   const handleInsertImagePC = () => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
     input.onchange = (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
-      if (file) {
-        alert(`Đã chọn ảnh: ${file.name}\n(Tính năng chèn ảnh vào bảng tính đang được phát triển)`);
-      }
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const src = typeof reader.result === 'string' ? reader.result : '';
+        if (src) {
+          const probe = new window.Image();
+          probe.onload = () => {
+            const maxW = 320;
+            const ratio = probe.naturalWidth > 0 ? Math.min(1, maxW / probe.naturalWidth) : 1;
+            CommandDispatcher.dispatch('EXCEL.INSERT.IMAGE', {
+              src,
+              name: file.name,
+              width: Math.max(80, Math.round((probe.naturalWidth || 260) * ratio)),
+              height: Math.max(60, Math.round((probe.naturalHeight || 180) * ratio)),
+            });
+          };
+          probe.onerror = () => {
+            CommandDispatcher.dispatch('EXCEL.INSERT.IMAGE', {
+              src,
+              name: file.name,
+              width: 260,
+              height: 180,
+            });
+          };
+          probe.src = src;
+        }
+      };
+      reader.readAsDataURL(file);
     };
     input.click();
   };
 
   const handleInsertImageStock = () => {
-    alert('Tính năng "Hình ảnh trong kho ảnh dự trữ" đang được phát triển!');
+    // Provide clean inline SVG stock graphic placeholders
+    const svg = encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#107C41"/><stop offset="100%" stop-color="#2563EB"/></linearGradient></defs><rect width="320" height="200" rx="12" fill="url(#g)"/><circle cx="245" cy="58" r="24" fill="#FDE047" opacity="0.9"/><path d="M0 165 L95 85 L165 140 L225 98 L320 168 L320 200 L0 200 Z" fill="rgba(255,255,255,0.28)"/><text x="20" y="34" fill="#fff" font-family="Segoe UI, sans-serif" font-size="14" font-weight="bold">OfficeX Graphic</text></svg>`
+    );
+    CommandDispatcher.dispatch('EXCEL.INSERT.IMAGE', {
+      src: `data:image/svg+xml;utf8,${svg}`,
+      name: 'Stock Graphic',
+      width: 300,
+      height: 188,
+    });
   };
 
   const handleInsertImageWeb = () => {
-    alert('Tính năng "Tìm kiếm trên web" đang được phát triển!');
+    setImageUrl('');
+    setUrlError('');
+    setUrlModalOpen(true);
+  };
+
+  const submitWebImageUrl = () => {
+    const trimmed = imageUrl.trim();
+    if (!/^https?:\/\/.+/i.test(trimmed) && !/^data:image\//i.test(trimmed)) {
+      setUrlError('Vui lòng nhập URL ảnh hợp lệ (https://... hoặc data:image/...)');
+      return;
+    }
+    CommandDispatcher.dispatch('EXCEL.INSERT.IMAGE', {
+      src: trimmed,
+      name: 'Web Image',
+      width: 300,
+      height: 200,
+    });
+    setUrlModalOpen(false);
+    setImageUrl('');
   };
 
   return (
@@ -205,7 +261,57 @@ export function InsertRibbon() {
         </div>
       </RGroup>
 
-
+      {urlModalOpen && (
+        <div
+          className="fixed inset-0 z-[9999] bg-black/40 flex items-center justify-center"
+          onClick={() => setUrlModalOpen(false)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-xl shadow-2xl w-[400px] p-5 flex flex-col gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-800">Chèn ảnh từ URL</h3>
+              <button
+                className="text-slate-400 hover:text-slate-700 text-sm"
+                onClick={() => setUrlModalOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <input
+              autoFocus
+              type="url"
+              value={imageUrl}
+              onChange={(e) => {
+                setImageUrl(e.target.value);
+                setUrlError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitWebImageUrl();
+                if (e.key === 'Escape') setUrlModalOpen(false);
+              }}
+              placeholder="https://example.com/image.png"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600"
+            />
+            {urlError && <div className="text-[11px] text-red-600">{urlError}</div>}
+            <div className="flex justify-end gap-2 mt-1">
+              <button
+                className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
+                onClick={() => setUrlModalOpen(false)}
+              >
+                Hủy
+              </button>
+              <button
+                className="px-3 py-1.5 rounded-lg text-xs bg-green-700 hover:bg-green-800 text-white font-semibold"
+                onClick={submitWebImageUrl}
+              >
+                Chèn ảnh
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     
     </div>
   );

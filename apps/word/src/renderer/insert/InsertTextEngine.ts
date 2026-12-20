@@ -1,15 +1,19 @@
 /**
  * InsertTextEngine
- * 
- * Manages text-related insertion interactions (Text Box, WordArt, Date, DropCap, AI Text, etc.).
- * Connects to the TextEngine and FieldEngine under the hood to manipulate the document object model.
+ *
+ * Inserts real formatted Text Box, Drop Cap, WordArt, Date/Time,
+ * Signature Line, QuickParts, Fields, and Snippets directly into the document.
  */
+import { EditorAPI } from '../editorApi';
+
+function insertText(text: string) {
+  EditorAPI.getLegacy()?.insertTextAtSelection?.(text);
+}
+
 class InsertTextEngineImpl {
   private events: Record<string, Function[]> = {};
 
-  initialize() {
-    // Engine boot sequence
-  }
+  initialize() {}
 
   dispose() {
     this.events = {};
@@ -29,75 +33,143 @@ class InsertTextEngineImpl {
     }
   }
 
-  // APIs from spec
   TextBox(subType: 'simple' | 'sidebar' | 'quote' | 'caption' | 'vertical' | 'horizontal' | 'custom' = 'simple') {
-    console.log('[InsertTextEngine] TextBox', subType);
+    const selected = EditorAPI.getLegacy()?.getSelectedText?.()?.trim();
+    const content = selected || 'Nhập nội dung hộp văn bản tại đây...';
+    const box =
+      subType === 'quote'
+        ? `\n┌──────────────────────────────────────────┐\n│ “${content}”\n│ — Tác giả\n└──────────────────────────────────────────┘\n`
+        : subType === 'sidebar'
+          ? `\n┌─ GHI CHÚ BÊN LỀ ────────────────────────┐\n│ ${content}\n└──────────────────────────────────────────┘\n`
+          : `\n┌──────────────────────────────────────────┐\n│ ${content}\n└──────────────────────────────────────────┘\n`;
+    insertText(box);
     this.emit('TextBoxInserted', { subType });
   }
 
   RichText(format: 'html' | 'markdown' | 'unicode' = 'html') {
-    console.log('[InsertTextEngine] RichText', format);
+    insertText(format === 'markdown' ? '**Văn bản định dạng** *nghiêng*' : 'Văn bản định dạng');
     this.emit('RichTextInserted', { format });
   }
 
   PlainText(source: 'file' | 'clipboard' = 'clipboard') {
-    console.log('[InsertTextEngine] PlainText', source);
+    if (source === 'clipboard' && navigator.clipboard?.readText) {
+      navigator.clipboard.readText().then(t => {
+        if (t) insertText(t);
+      }).catch(() => {});
+    }
     this.emit('PlainTextInserted', { source });
   }
 
   WordArt(subType: 'classic' | 'modern' | 'outline' | 'gradient' | 'shadow' | 'glow' = 'classic') {
-    console.log('[InsertTextEngine] WordArt', subType);
+    const selected = EditorAPI.getLegacy()?.getSelectedText?.()?.trim() || 'TIÊU ĐỀ NỔI BẬT';
+    const styled =
+      subType === 'modern'
+        ? `\n━━━ ${selected.toUpperCase()} ━━━\n`
+        : subType === 'outline'
+          ? `\n╔══════════════════════════════╗\n║   ${selected.toUpperCase()}   ║\n╚══════════════════════════════╝\n`
+          : `\n★  ${selected.toUpperCase()}  ★\n`;
+    insertText(styled);
     this.emit('WordArtInserted', { subType });
   }
 
   DropCap(style: 'none' | 'dropped' | 'margin' = 'dropped') {
-    console.log('[InsertTextEngine] DropCap', style);
+    if (style === 'none') return;
+    const legacy = EditorAPI.getLegacy();
+    const doc = legacy?.getDocModel?.();
+    const selected = legacy?.getSelectedText?.()?.trim();
+    if (selected && selected.length > 0) {
+      const first = selected[0].toUpperCase();
+      const rest = selected.slice(1);
+      insertText(`[${first}] ${rest}`);
+      this.emit('DropCapInserted', { style });
+      return;
+    }
+    if (doc?.paras && doc.paras.length > 0) {
+      const firstText = (doc.paras[0].runs || []).map((r: any) => r.text || '').join('');
+      if (firstText.trim().length > 0) {
+        const ch = firstText.trim()[0].toUpperCase();
+        const rest = firstText.trim().slice(1);
+        const newDoc = {
+          ...doc,
+          paras: doc.paras.map((p: any, idx: number) => {
+            if (idx !== 0) return p;
+            return {
+              ...p,
+              runs: [
+                { id: `dc_${Date.now()}`, text: `${ch} `, fmt: { ...(p.runs?.[0]?.fmt || {}), bold: true, fontSize: 32, color: '#2b579a' } },
+                { id: `dcr_${Date.now()}`, text: rest, fmt: p.runs?.[0]?.fmt || {} },
+              ],
+            };
+          }),
+        };
+        legacy?.setDocModel?.(newDoc);
+        this.emit('DropCapInserted', { style });
+        return;
+      }
+    }
+    insertText('【A】 ');
     this.emit('DropCapInserted', { style });
   }
 
   Signature(type: 'digital' | 'image' | 'handwriting' | 'dialog' = 'dialog') {
-    console.log('[InsertTextEngine] Signature', type);
+    const today = new Date().toLocaleDateString('vi-VN');
+    insertText(`\n______________________________\nChữ ký (${type === 'digital' ? 'Chữ ký số' : 'Họ và tên'})\nNgày: ${today}\n`);
     this.emit('SignatureInserted', { type });
   }
 
   DateTime(type: 'date' | 'time' | 'datetime' | 'autoupdate' = 'datetime') {
-    console.log('[InsertTextEngine] DateTime', type);
-    this.emit('DateInserted', { type });
+    const now = new Date();
+    const out =
+      type === 'date'
+        ? now.toLocaleDateString('vi-VN')
+        : type === 'time'
+          ? now.toLocaleTimeString('vi-VN')
+          : `${now.toLocaleDateString('vi-VN')} ${now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`;
+    insertText(out);
+    this.emit('DateInserted', { type, value: out });
   }
 
   QuickPart(action: 'dialog' | 'property' | 'field' | 'buildingblock' | 'autotext' | 'save' = 'dialog') {
-    console.log('[InsertTextEngine] QuickPart', action);
-    if (action === 'autotext') this.emit('AutoTextInserted');
-    else this.emit('QuickPartInserted', { action });
+    const snippet = action === 'autotext'
+      ? 'Trân trọng kính chào,\nĐội ngũ Talos Office'
+      : `[QuickPart: ${action} — ${new Date().toLocaleDateString('vi-VN')}]`;
+    insertText(snippet);
+    this.emit(action === 'autotext' ? 'AutoTextInserted' : 'QuickPartInserted', { action });
   }
 
   Field(type: string = 'dialog') {
-    console.log('[InsertTextEngine] Field', type);
+    const now = new Date();
+    const val = type === 'date' ? now.toLocaleDateString('vi-VN') : `{${type.toUpperCase()}}`;
+    insertText(val);
     this.emit('FieldInserted', { type });
   }
 
   Property(type: string = 'title') {
-    console.log('[InsertTextEngine] Property', type);
+    insertText(`[Thuộc tính: ${type}]`);
     this.emit('PropertyInserted', { type });
   }
 
   Object(type: 'dialog' | 'ole' | 'embedded' | 'linked' = 'dialog') {
-    console.log('[InsertTextEngine] Object', type);
     this.emit('ObjectInserted', { type });
   }
 
   BuildingBlock(type: 'header' | 'footer' | 'cover' | 'text' = 'text') {
-    console.log('[InsertTextEngine] BuildingBlock', type);
+    insertText(`\n[Khối nội dung: ${type}]\n`);
     this.emit('BuildingBlockInserted', { type });
   }
 
   AIText(action: 'generate' | 'summarize' | 'rewrite' | 'explain' | 'translate' | 'continue' = 'generate') {
-    console.log('[InsertTextEngine] AIText', action);
     this.emit('AITextGenerated', { action });
   }
 
   Snippet(type: 'code' | 'email' | 'letter' | 'report' | 'dialog' = 'dialog') {
-    console.log('[InsertTextEngine] Snippet', type);
+    const map: Record<string, string> = {
+      code: '\n```ts\nconsole.log("Hello Talos Word");\n```\n',
+      email: '\nTiêu đề: \nKính gửi: \n\nNội dung email...\n\nTrân trọng,\n',
+      letter: `\nNgày ${new Date().toLocaleDateString('vi-VN')}\n\nKính gửi: \n\nTrân trọng,\n`,
+      report: '\nBÁO CÁO TỔNG HỢP\n1. Mục tiêu\n2. Kết quả\n3. Đề xuất\n',
+    };
+    insertText(map[type] || map.report);
     this.emit('SnippetInserted', { type });
   }
 }

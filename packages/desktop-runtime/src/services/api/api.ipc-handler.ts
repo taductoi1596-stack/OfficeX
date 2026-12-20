@@ -36,7 +36,43 @@ export class ApiIpcHandler {
         return { success: false, message: error.message };
       }
     });
-    
-    // Add other IPC handlers mapped to ApiGatewayService
+
+    ipcMain.handle('api:documents:create', async (_, payload: any) => {
+      try {
+        const result = await this.apiGateway.api.documents.create(payload);
+        return { success: true, data: result };
+      } catch (error: any) {
+        this.logger.error('Create document failed via IPC', error);
+        return { success: false, message: error.message || 'Failed to create document' };
+      }
+    });
+
+    ipcMain.handle('api:documents:get', async (_, idOrPayload: any) => {
+      const id = typeof idOrPayload === 'string' ? idOrPayload : idOrPayload?.id;
+      if (!id || typeof id !== 'string') {
+        return { success: false, message: 'Invalid document ID' };
+      }
+      try {
+        const result = await this.apiGateway.api.documents.findOne(id);
+        return { success: true, data: result };
+      } catch (error: any) {
+        this.logger.error('Get document failed via IPC', error);
+        return { success: false, message: error.message || 'Failed to load document' };
+      }
+    });
+
+    ipcMain.handle('api:documents:delete', async (_, idOrPayload: any) => {
+      const id = typeof idOrPayload === 'string' ? idOrPayload : idOrPayload?.id;
+      if (!id || typeof id !== 'string') {
+        return { success: false, message: 'Invalid document ID' };
+      }
+      try {
+        const result = await this.apiGateway.api.documents.delete(id);
+        return { success: true, data: result };
+      } catch (error: any) {
+        this.logger.error('Delete document failed via IPC', error);
+        return { success: false, message: error.message || 'Failed to delete document' };
+      }
+    });
   }
 }

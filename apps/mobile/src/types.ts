@@ -82,6 +82,17 @@ export interface RecentDocument {
   sizeLabel: string;
   updatedAt: number;
   content?: string;
+  cloudDocId?: string;
+}
+
+export interface CloudDocumentRecord {
+  id: string;
+  title: string;
+  type: 'WORD' | 'EXCEL' | 'POWERPOINT';
+  content?: Record<string, any> | null;
+  version?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface MobileVersionInfo {
@@ -101,17 +112,41 @@ export interface WordParagraph {
   style?: 'Heading1' | 'Heading2' | 'Normal';
 }
 
+export type ExcelNumberFormat = 'general' | 'vnd' | 'percent' | 'number';
+
+export interface ExcelCellStyle {
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+  bgColor?: string;
+  textColor?: string;
+  format?: ExcelNumberFormat;
+}
+
 export interface ExcelSheetData {
   name: string;
   rows: string[][];
+  cellStyles?: Record<string, ExcelCellStyle>;
 }
+
+export type SlideLayout = 'title' | 'bullets' | 'two-column' | 'quote';
 
 export interface SlideItem {
   id: string;
   title: string;
   body: string;
+  bodyRight?: string;
+  layout?: SlideLayout;
   bgColor: string;
+  bgGradient?: string;
   accentColor: string;
+  imageDataUrl?: string;
+}
+
+export interface AppSettings {
+  theme: 'dark' | 'light';
+  fontSize: 'small' | 'medium' | 'large';
+  autoSave: boolean;
+  autoSaveIntervalSec: number;
 }
 
 export interface ActiveEditorState {

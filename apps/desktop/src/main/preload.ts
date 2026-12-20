@@ -4,6 +4,11 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
   'ipc-invoke',
   'api:auth:login',
   'api:documents:list',
+  'api:documents:create',
+  'api:documents:get',
+  'api:documents:delete',
+  'preferences:get',
+  'preferences:set',
   'auth:encryptSecret',
   'auth:decryptSecret',
   'app:getDesktopPath',
@@ -118,7 +123,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     documents: {
       list: () => ipcRenderer.invoke('api:documents:list'),
+      create: (data: any) => ipcRenderer.invoke('api:documents:create', data),
+      get: (id: string) => ipcRenderer.invoke('api:documents:get', id),
+      delete: (id: string) => ipcRenderer.invoke('api:documents:delete', id),
     }
+  },
+
+  // Cross-app Shared Preferences
+  preferences: {
+    get: () => ipcRenderer.invoke('preferences:get'),
+    set: (patch: any) => ipcRenderer.invoke('preferences:set', patch),
+    onChange: (callback: (prefs: any) => void) => {
+      const sub = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('preferences:changed', sub);
+      return () => ipcRenderer.removeListener('preferences:changed', sub);
+    },
   },
   
   // Window Management

@@ -541,11 +541,14 @@ class FileEngineImpl {
       html:     { name: 'HTML Presentation', ext: 'html' },
       markdown: { name: 'Markdown', ext: 'md' },
       txt:      { name: 'Plain Text', ext: 'txt' },
+      xml:      { name: 'XML Presentation', ext: 'xml' },
       json:     { name: 'JSON', ext: 'json' },
+      png:      { name: 'PNG Slide Image', ext: 'png' },
+      jpg:      { name: 'JPEG Slide Image', ext: 'jpg' },
     };
 
-    const filter = filterMap[format];
-    if (!filter) return false;
+    const fmtKey = format.toLowerCase();
+    const filter = filterMap[fmtKey] || { name: `${fmtKey.toUpperCase()} File`, ext: fmtKey };
 
     const path = await FileStorageEngine.showSaveDialog(
       `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`,
@@ -553,20 +556,127 @@ class FileEngineImpl {
     );
     if (!path) return false;
 
-    if (format === 'pdf') {
+    if (fmtKey === 'pdf') {
       const pdfOk = await this.tryExportPdf(path);
       if (!pdfOk) {
         this.emit('file:error', 'Xuất PDF thất bại.');
         return false;
       }
-      this.emit('file:exported', { path, format });
+      this.emit('file:exported', { path, format: fmtKey });
+      return true;
+    }
+
+    if (fmtKey === 'xml') {
+      const xml = this.buildXmlExport();
+      const result = await FileStorageEngine.writeFile(path, xml, 'local');
+      if (result.success) this.emit('file:exported', { path, format: fmtKey });
+      return result.success;
+    }
+
+    if (fmtKey === 'png' || fmtKey === 'jpg') {
+      const dataUrl = await this.renderCurrentSlideToImage(fmtKey === 'png' ? 'image/png' : 'image/jpeg');
+      if (!dataUrl) return false;
+      const base64 = dataUrl.split(',')[1] || '';
+      const result = await FileStorageEngine.writeFile(path, { isBinary: true, base64, fileType: fmtKey }, 'local');
+      if (!result.success) {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = path.split(/[\\/]/).pop() || `slide.${filter.ext}`;
+        a.click();
+      }
+      this.emit('file:exported', { path, format: fmtKey });
       return true;
     }
 
     const content = await this.getPresentationExportContent(path);
     const result = await FileStorageEngine.writeFile(path, content, 'local');
-    if (result.success) this.emit('file:exported', { path, format });
+    if (result.success) this.emit('file:exported', { path, format: fmtKey });
     return result.success;
+  }
+
+  private buildXmlExport(): string {
+    const esc = (s: any) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+    try {
+      const raw = this.getPresentationContent();
+      const pres = JSON.parse(raw);
+      const slides = Array.isArray(pres?.slides) ? pres.slides : [];
+      const slidesXml = slides.map((sl: any, idx: number) => {
+        const shapes = Array.isArray(sl?.shapes) ? sl.shapes : [];
+        const shapesXml = shapes
+          .map(
+            (sh: any) =>
+              `      <Shape id="${esc(sh.id)}" type="${esc(sh.type)}" x="${Number(sh.x) || 0}" y="${Number(sh.y) || 0}" width="${Number(sh.width) || 0}" height="${Number(sh.height) || 0}">${esc(sh.content || '')}</Shape>`
+          )
+          .join('\n');
+        return `    <Slide index="${idx + 1}" id="${esc(sl.id)}" background="${esc(sl.background || '#ffffff')}">\n      <Notes>${esc(sl.notes || '')}</Notes>\n${shapesXml}\n    </Slide>`;
+      }).join('\n');
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<Presentation title="${esc(this.currentFile?.name || 'Presentation')}" width="${Number(pres?.slideWidth) || 960}" height="${Number(pres?.slideHeight) || 540}">\n  <Slides>\n${slidesXml}\n  </Slides>\n</Presentation>`;
+    } catch {
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<Presentation title="${esc(this.currentFile?.name || 'Presentation')}" />`;
+    }
+  }
+
+  private async renderCurrentSlideToImage(mimeType: 'image/png' | 'image/jpeg'): Promise<string | null> {
+    try {
+      const raw = this.getPresentationContent();
+      const pres = JSON.parse(raw);
+      const activeId = pres?.activeSlideId;
+      const slide = (pres?.slides || []).find((s: any) => s.id === activeId) || pres?.slides?.[0];
+      const w = Number(pres?.slideWidth) || 960;
+      const h = Number(pres?.slideHeight) || 540;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      ctx.fillStyle = slide?.background && !String(slide.background).includes('gradient') ? slide.background : '#1e293b';
+      ctx.fillRect(0, 0, w, h);
+
+      if (slide?.background && String(slide.background).includes('gradient')) {
+        const grad = ctx.createLinearGradient(0, 0, w, h);
+        grad.addColorStop(0, '#0f172a');
+        grad.addColorStop(1, '#312e81');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      const shapes = Array.isArray(slide?.shapes) ? slide.shapes : [];
+      for (const sh of shapes) {
+        const x = Number(sh.x) || 0;
+        const y = Number(sh.y) || 0;
+        const sw = Number(sh.width) || 120;
+        const shh = Number(sh.height) || 60;
+        const fmt = sh.format || {};
+        if (fmt.fillColor && fmt.fillColor !== 'transparent') {
+          ctx.fillStyle = fmt.fillColor;
+          ctx.fillRect(x, y, sw, shh);
+        }
+        if (fmt.borderColor && fmt.borderColor !== 'transparent' && (fmt.borderWidth || 0) > 0) {
+          ctx.strokeStyle = fmt.borderColor;
+          ctx.lineWidth = fmt.borderWidth || 1;
+          ctx.strokeRect(x, y, sw, shh);
+        }
+        if (sh.content) {
+          const fs = Number(fmt.fontSize) || 18;
+          ctx.fillStyle = fmt.color || '#0f172a';
+          ctx.font = `${fmt.bold ? 'bold ' : ''}${fs}px ${fmt.fontFamily || 'Segoe UI'}, sans-serif`;
+          const lines = String(sh.content).split('\n');
+          lines.forEach((line, li) => {
+            ctx.fillText(line.slice(0, 90), x + 10, y + fs + 10 + li * (fs * 1.35));
+          });
+        }
+      }
+      return canvas.toDataURL(mimeType, 0.92);
+    } catch {
+      return null;
+    }
   }
 
   // ── Import ──────────────────────────────────────────────────────────
@@ -590,48 +700,63 @@ class FileEngineImpl {
     const path = await FileStorageEngine.showOpenDialog(filter ? [filter] : undefined);
     if (!path) return false;
 
-    // Special handling for PDF: read as binary via File API and extract text
+    // Special handling for PDF: use IPC pdf:extractText first, then fixed pdfjsLib.getDocument fallback
     if (format === 'pdf') {
       try {
-        // Try to get the actual File object from browser cache
-        const cached = (FileStorageEngine as any)._browserFileCache?.get(path);
-        const file: File | null = cached?.file || null;
+        let extractedText = '';
 
-        if (file) {
-          // Use PDF.js CDN to extract text (dynamically imported)
-          const pdfjsLib = await this._loadPdfJs();
-          if (pdfjsLib) {
-            const arrayBuffer = await file.arrayBuffer();
-            const pdf = await pdfjsLib.getPresentation({ data: arrayBuffer }).promise;
-            let allText = '';
-            for (let i = 1; i <= pdf.numPages; i++) {
-              const page = await pdf.getPage(i);
-              const content = await page.getTextContent();
-              const pageText = content.items.map((item: any) => item.str).join(' ');
-              allText += pageText + '\n\n';
-            }
-            if (allText.trim()) {
-              EditorAPI.getLegacy()?.insertTextAtSelection?.(allText.trim());
-              this.emit('file:imported', { path, format });
-              return true;
+        // 1. Primary: Electron IPC pdf:extractText
+        const api = (window as any).electronAPI;
+        const ipc = (window as any).ipc || api;
+        try {
+          if (api?.pdf?.extractText) {
+            extractedText = String((await api.pdf.extractText(path)) || '');
+          } else if (ipc?.invoke) {
+            extractedText = String((await ipc.invoke('pdf:extractText', path)) || '');
+          }
+        } catch {}
+
+        // 2. Fallback: PDF.js (note: getDocument, NOT getPresentation!)
+        if (!extractedText.trim()) {
+          const cached = (FileStorageEngine as any)._browserFileCache?.get(path);
+          const file: File | null = cached?.file || null;
+          if (file) {
+            const pdfjsLib = await this._loadPdfJs();
+            if (pdfjsLib?.getDocument) {
+              const arrayBuffer = await file.arrayBuffer();
+              const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+              const pageTexts: string[] = [];
+              for (let i = 1; i <= pdf.numPages; i++) {
+                const page = await pdf.getPage(i);
+                const content = await page.getTextContent();
+                const pageText = content.items.map((item: any) => item.str).join(' ').trim();
+                if (pageText) pageTexts.push(pageText);
+              }
+              extractedText = pageTexts.join('\n\n');
             }
           }
         }
 
-        // Fallback: IPC-based text extraction
-        const ipc = (window as any).ipc || (window as any).electronAPI;
-        if (ipc?.invoke) {
-          try {
-            const text = await ipc.invoke('pdf:extractText', path);
-            if (text) {
-              EditorAPI.getLegacy()?.insertTextAtSelection?.(text);
-              this.emit('file:imported', { path, format });
-              return true;
-            }
-          } catch {}
+        if (extractedText.trim()) {
+          // Split extracted text into clean slides
+          const chunks = extractedText
+            .split(/\n{2,}|\f+/)
+            .map(c => c.trim())
+            .filter(Boolean);
+          const slideChunks = chunks.length > 0 ? chunks : [extractedText.trim()];
+          const detailSlides = slideChunks.slice(0, 20).map((chunk, idx) => {
+            const lines = chunk.split('\n').map(l => l.trim()).filter(Boolean);
+            const title = (lines[0] || `Trang ${idx + 1}`).slice(0, 90);
+            const body = lines.slice(1).join('\n') || (lines.length === 1 ? '' : chunk);
+            return { title, body };
+          });
+
+          // Dispatch custom event so PPTApp can create real slides cleanly
+          document.dispatchEvent(new CustomEvent('officex:import-pdf-slides', { detail: { slides: detailSlides, fileName: path.split(/[\\/]/).pop() || 'PDF' } }));
+          this.emit('file:imported', { path, format });
+          return true;
         }
 
-        // Last resort: show friendly error instead of freezing
         alert('Không thể đọc nội dung file PDF này. Vui lòng thử file PDF khác hoặc chuyển đổi sang .pptx trước.');
         return false;
       } catch (err: any) {

@@ -7,7 +7,9 @@ import { CFDialog } from './CFDialogs';
 import { CFRule, ConditionalFormattingEngine, CFContext } from '@officex/spreadsheet-core/src/tooling/ConditionalFormattingEngine';
 import { FileMenu } from './file/FileMenu';
 import { FloatingShapesLayer } from './shapes/FloatingShapesLayer';
+import { FloatingImagesLayer, FloatingImageData } from './shapes/FloatingImagesLayer';
 import { FloatingChartLayer } from './charts/FloatingChartLayer';
+import { FormulasRibbon, DataRibbon, ReviewRibbon, PageLayoutRibbon, ViewRibbon } from './ribbons/ExtraRibbons';
 import { AIRibbon, AIPanel } from './ai/AIPanel';
 import { AITranslatePane } from './ai/AITranslatePane';
 import { TranslateEngine } from './ai/TranslateEngine';
@@ -162,6 +164,28 @@ const ExcelApp = () => {
   // Find/Replace, Filter cache, Fill Handle drag, Freeze Top Row
   const [findModal, setFindModal] = useState<{ open: boolean; replaceMode: boolean; findText: string; replaceText: string; matchCase: boolean } | null>(null);
   const [freezeTopRow, setFreezeTopRow] = useState(false);
+  const [freezePanesAt, setFreezePanesAt] = useState<{ row: number; col: number } | null>(null);
+  const [showFormulas, setShowFormulas] = useState(false);
+  const [showGridlines, setShowGridlines] = useState(true);
+  const [pageOrientation, setPageOrientation] = useState<'portrait' | 'landscape'>('portrait');
+  const [fitToPage, setFitToPage] = useState(false);
+  const [printArea, setPrintArea] = useState<{ start: { row: number; col: number }; end: { row: number; col: number } } | null>(null);
+  const [isSheetProtected, setIsSheetProtected] = useState(false);
+  const [namedRanges, setNamedRanges] = useState<Array<{ name: string; ref: string }>>([]);
+  const [nameManagerOpen, setNameManagerOpen] = useState(false);
+  const [newRangeName, setNewRangeName] = useState('');
+  const [newRangeRef, setNewRangeRef] = useState('');
+  const [textToColsOpen, setTextToColsOpen] = useState(false);
+  const [textToColsDelim, setTextToColsDelim] = useState<',' | ';' | '\t' | ' '>(',');
+  const [validationOpen, setValidationOpen] = useState(false);
+  const [validationInput, setValidationInput] = useState('');
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [noteInput, setNoteInput] = useState('');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(prev => (prev === msg ? null : prev)), 2600);
+  }, []);
   const [fillDrag, setFillDrag] = useState<{ baseRange: { minR: number; maxR: number; minC: number; maxC: number }; targetRow: number; targetCol: number } | null>(null);
   const fillDragRef = useRef(fillDrag);
   fillDragRef.current = fillDrag;
@@ -345,6 +369,41 @@ const ExcelApp = () => {
     };
   }, []);
 
+  // Consume shared preferences (theme, accent, fontSize, autoSave, autoSaveInterval)
+  useEffect(() => {
+    const applyPrefs = (prefs: any) => {
+      if (!prefs) return;
+      const root = document.documentElement;
+      if (prefs.theme === 'dark') root.classList.add('dark');
+      else if (prefs.theme === 'light') root.classList.remove('dark');
+      else if (prefs.theme === 'system') {
+        const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+        root.classList.toggle('dark', Boolean(prefersDark));
+      }
+      if (typeof prefs.accent === 'string' && prefs.accent) {
+        root.style.setProperty('--ox-accent', prefs.accent);
+      }
+      if (typeof prefs.fontSize === 'number' && prefs.fontSize > 8 && prefs.fontSize < 30) {
+        root.style.setProperty('--ox-ui-font-size', `${prefs.fontSize}px`);
+      }
+      if (typeof prefs.autoSave === 'boolean') {
+        if (prefs.autoSave) FileEngine.enableAutoSave();
+        else FileEngine.disableAutoSave();
+      }
+      if (typeof prefs.autoSaveInterval === 'number' && prefs.autoSaveInterval > 0) {
+        const ms = prefs.autoSaveInterval < 1000 ? prefs.autoSaveInterval * 1000 : prefs.autoSaveInterval;
+        FileEngine.setAutoSaveInterval(ms);
+      }
+    };
+
+    const api = (window as any).electronAPI;
+    api?.preferences?.get?.().then(applyPrefs).catch(() => {});
+    const unsub = api?.preferences?.onChange?.((nextPrefs: any) => applyPrefs(nextPrefs));
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
+
   useEffect(() => {
     CommandDispatcher.registerRegistry(FileCommandRegistry.all());
     FileEngine.initialize();
@@ -423,6 +482,35 @@ const ExcelApp = () => {
       }
       if ((lower.endsWith('.md') || lower.endsWith('.txt')) && currentSheet) {
         return CsvParser.stringifyWorksheet(currentSheet, lower.endsWith('.md') ? ' | ' : '\t');
+      }
+      if (lower.endsWith('.xml') && currentSheet) {
+        const escXml = (s: any) =>
+          String(s ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;');
+        const rowsMap = new Map<number, Map<number, any>>();
+        for (const c of currentSheet.getCellsMap().values()) {
+          if (c.value === null || c.value === undefined || c.value === '') continue;
+          if (!rowsMap.has(c.row)) rowsMap.set(c.row, new Map());
+          rowsMap.get(c.row)!.set(c.col, c);
+        }
+        const sortedRows = Array.from(rowsMap.keys()).sort((a, b) => a - b);
+        const xmlRows = sortedRows.map(r => {
+          const colsMap = rowsMap.get(r)!;
+          const sortedCols = Array.from(colsMap.keys()).sort((a, b) => a - b);
+          const xmlCells = sortedCols.map(col => {
+            const cell = colsMap.get(col);
+            const rawVal = cell?.value;
+            const isNum = typeof rawVal === 'number' || (typeof rawVal === 'string' && rawVal.trim() !== '' && !isNaN(Number(rawVal)));
+            const formulaAttr = cell?.formula ? ` ss:Formula="${escXml(cell.formula)}"` : '';
+            return `<Cell ss:Index="${col}"${formulaAttr}><Data ss:Type="${isNum ? 'Number' : 'String'}">${escXml(rawVal)}</Data></Cell>`;
+          }).join('');
+          return `<Row ss:Index="${r}">${xmlCells}</Row>`;
+        }).join('\n');
+        return `<?xml version="1.0" encoding="UTF-8"?>\n<?mso-application progid="Excel.Sheet"?>\n<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\n  <Worksheet ss:Name="${escXml(currentSheet.name || 'Sheet1')}">\n    <Table>\n${xmlRows}\n    </Table>\n  </Worksheet>\n</Workbook>`;
       }
       return workbook.serialize();
     });
@@ -624,11 +712,12 @@ const ExcelApp = () => {
     const onPreparingPrint = () => {
       let minR = 1, maxR = 1, minC = 1, maxC = 1;
 
-      if (selectionRange && (selectionRange.start.row !== selectionRange.end.row || selectionRange.start.col !== selectionRange.end.col)) {
-        minR = Math.min(selectionRange.start.row, selectionRange.end.row);
-        maxR = Math.max(selectionRange.start.row, selectionRange.end.row);
-        minC = Math.min(selectionRange.start.col, selectionRange.end.col);
-        maxC = Math.max(selectionRange.start.col, selectionRange.end.col);
+      const activePrintRange = printArea || (selectionRange && (selectionRange.start.row !== selectionRange.end.row || selectionRange.start.col !== selectionRange.end.col) ? selectionRange : null);
+      if (activePrintRange) {
+        minR = Math.min(activePrintRange.start.row, activePrintRange.end.row);
+        maxR = Math.max(activePrintRange.start.row, activePrintRange.end.row);
+        minC = Math.min(activePrintRange.start.col, activePrintRange.end.col);
+        maxC = Math.max(activePrintRange.start.col, activePrintRange.end.col);
       } else {
         const cellsMap = (activeSheet as any).cells as Map<string, any>;
         for (const cell of cellsMap.values()) {
@@ -703,7 +792,8 @@ const ExcelApp = () => {
         container.style.top = '0';
         document.body.appendChild(container);
       }
-      container.innerHTML = `<div class="ox-page-box" style="padding: 40px; background: white; color: black;">${html}</div>`;
+      const pageCss = `<style>@page { size: ${pageOrientation}; } ${fitToPage ? 'table { width: 100% !important; }' : ''}</style>`;
+      container.innerHTML = `${pageCss}<div class="ox-page-box" style="padding: 40px; background: white; color: black;">${html}</div>`;
     };
 
     const onFinishPrint = () => {
@@ -717,7 +807,7 @@ const ExcelApp = () => {
       document.removeEventListener('officex:preparing-print', onPreparingPrint);
       document.removeEventListener('officex:finish-print', onFinishPrint);
     };
-  }, [selectionRange, activeSheet, colWidths, rowHeights]);
+  }, [selectionRange, activeSheet, colWidths, rowHeights, printArea, pageOrientation, fitToPage]);
 
   const parser = useMemo(() => new FormulaParser(), []);
   const graph = useMemo(() => new DependencyGraph(), []);
@@ -771,6 +861,7 @@ const ExcelApp = () => {
       mergedCells: sheet.mergedCells || [],
       hiddenRows: Array.from(sheet.hiddenRows || []),
       shapes: sheet.shapes || [],
+      images: sheet.images || [],
       charts: sheet.charts || [],
       tables: sheet.tables || [],
       rowHeights: rHeights,
@@ -789,6 +880,7 @@ const ExcelApp = () => {
       sheet.mergedCells = data.mergedCells || [];
       sheet.hiddenRows = new Set(data.hiddenRows || []);
       if (data.shapes) sheet.shapes = data.shapes;
+      if (data.images) sheet.images = data.images;
       if (data.charts) sheet.charts = data.charts;
       if (data.tables) sheet.tables = data.tables;
       if (data.rowHeights) setRowHeights(data.rowHeights);
@@ -1043,6 +1135,10 @@ const ExcelApp = () => {
   };
 
   const updateCell = (row: number, col: number, rawInput: string, commitSnapshot: boolean = true) => {
+    if (isSheetProtected) {
+      showToast('Trang tính đang bị khóa (Protect Sheet). Vào tab Xem lại để mở khóa.');
+      return;
+    }
     calcEngine.setWorkbook(workbook);
     calcEngine.updateCell(activeSheet, row, col, rawInput);
     if (commitSnapshot) {
@@ -1286,6 +1382,11 @@ const ExcelApp = () => {
     { id: 'file', label: 'Tệp', content: null },
     { id: 'home', label: 'Trang chủ', content: null },
     { id: 'insert', label: 'Chèn', content: null },
+    { id: 'page_layout', label: 'Bố cục', content: null },
+    { id: 'formulas', label: 'Công thức', content: null },
+    { id: 'data', label: 'Dữ liệu', content: null },
+    { id: 'review', label: 'Xem lại', content: null },
+    { id: 'view', label: 'Xem', content: null },
     { id: 'ai', label: '✨ AI', content: null },
   ];
 
@@ -1681,6 +1782,112 @@ const ExcelApp = () => {
             setVersion(v => v + 1);
             saveSnapshot();
           }
+        }
+      },
+      {
+        id: 'EXCEL.EDIT.PASTE_FORMULAS', name: 'Paste Formulas Only', handler: () => {
+          const cb = clipboardStateRef.current;
+          const ac = activeCellRef.current;
+          const sheet = activeSheetRef.current;
+          const sr = selectionRangeRef.current;
+          if (!cb) return;
+          const targetMinR = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
+          const targetMinC = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
+          const cbMinR = Math.min(cb.range.start.row, cb.range.end.row);
+          const cbMaxR = Math.max(cb.range.start.row, cb.range.end.row);
+          const cbMinC = Math.min(cb.range.start.col, cb.range.end.col);
+          const cbMaxC = Math.max(cb.range.start.col, cb.range.end.col);
+          const deltaR = targetMinR - cbMinR;
+          const deltaC = targetMinC - cbMinC;
+          const buffer: string[][] = [];
+          for (let r = 0; r <= cbMaxR - cbMinR; r++) {
+            buffer[r] = [];
+            for (let c = 0; c <= cbMaxC - cbMinC; c++) {
+              buffer[r][c] = getCellEditText(sheet.getCell(cbMinR + r, cbMinC + c));
+            }
+          }
+          calcEngine.setWorkbook(workbookRef.current);
+          for (let r = 0; r <= cbMaxR - cbMinR; r++) {
+            for (let c = 0; c <= cbMaxC - cbMinC; c++) {
+              const raw = buffer[r][c];
+              const nextVal = raw.startsWith('=') ? shiftFormulaRelative(raw, deltaR, deltaC) : raw;
+              calcEngine.updateCell(sheet, targetMinR + r, targetMinC + c, nextVal);
+            }
+          }
+          if (cb.type === 'cut') setClipboardState(null);
+          setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
+          saveSnapshot();
+          setVersion(v => v + 1);
+        }
+      },
+      {
+        id: 'EXCEL.EDIT.PASTE_FORMATS', name: 'Paste Formats Only', handler: () => {
+          const cb = clipboardStateRef.current;
+          const ac = activeCellRef.current;
+          const sheet = activeSheetRef.current;
+          const sr = selectionRangeRef.current;
+          if (!cb) return;
+          const targetMinR = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
+          const targetMinC = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
+          const cbMinR = Math.min(cb.range.start.row, cb.range.end.row);
+          const cbMaxR = Math.max(cb.range.start.row, cb.range.end.row);
+          const cbMinC = Math.min(cb.range.start.col, cb.range.end.col);
+          const cbMaxC = Math.max(cb.range.start.col, cb.range.end.col);
+          const buffer: any[][] = [];
+          for (let r = 0; r <= cbMaxR - cbMinR; r++) {
+            buffer[r] = [];
+            for (let c = 0; c <= cbMaxC - cbMinC; c++) {
+              const f = sheet.getCell(cbMinR + r, cbMinC + c).format;
+              buffer[r][c] = f ? JSON.parse(JSON.stringify(f)) : {};
+            }
+          }
+          for (let r = 0; r <= cbMaxR - cbMinR; r++) {
+            for (let c = 0; c <= cbMaxC - cbMinC; c++) {
+              const dest = sheet.getCell(targetMinR + r, targetMinC + c);
+              dest.format = { ...buffer[r][c] };
+            }
+          }
+          saveSnapshot();
+          setVersion(v => v + 1);
+        }
+      },
+      {
+        id: 'EXCEL.EDIT.PASTE_TRANSPOSE', name: 'Paste Transpose', handler: () => {
+          const cb = clipboardStateRef.current;
+          const ac = activeCellRef.current;
+          const sheet = activeSheetRef.current;
+          const sr = selectionRangeRef.current;
+          if (!cb) return;
+          const targetMinR = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
+          const targetMinC = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
+          const cbMinR = Math.min(cb.range.start.row, cb.range.end.row);
+          const cbMaxR = Math.max(cb.range.start.row, cb.range.end.row);
+          const cbMinC = Math.min(cb.range.start.col, cb.range.end.col);
+          const cbMaxC = Math.max(cb.range.start.col, cb.range.end.col);
+          const buffer: { value: string; format: any }[][] = [];
+          for (let r = 0; r <= cbMaxR - cbMinR; r++) {
+            buffer[r] = [];
+            for (let c = 0; c <= cbMaxC - cbMinC; c++) {
+              const cell = sheet.getCell(cbMinR + r, cbMinC + c);
+              buffer[r][c] = {
+                value: getCellEditText(cell),
+                format: cell.format ? JSON.parse(JSON.stringify(cell.format)) : undefined,
+              };
+            }
+          }
+          calcEngine.setWorkbook(workbookRef.current);
+          for (let r = 0; r <= cbMaxR - cbMinR; r++) {
+            for (let c = 0; c <= cbMaxC - cbMinC; c++) {
+              const destR = targetMinR + c;
+              const destC = targetMinC + r;
+              calcEngine.updateCell(sheet, destR, destC, buffer[r][c].value);
+              if (buffer[r][c].format) sheet.getCell(destR, destC).format = { ...buffer[r][c].format };
+            }
+          }
+          if (cb.type === 'cut') setClipboardState(null);
+          setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
+          saveSnapshot();
+          setVersion(v => v + 1);
         }
       },
       {
@@ -2580,13 +2787,43 @@ const ExcelApp = () => {
         }
       },
       {
-        id: 'EXCEL.CELL.INSERT_CELLS', name: 'Insert Cells', handler: () => {
+        id: 'EXCEL.CELL.INSERT_CELLS', name: 'Insert Cells', handler: (_api, payload: any) => {
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
-          const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
-          activeSheetRef.current.insertRow(r);
-          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
-          saveSnapshot(); setVersion(v => v + 1);
+          const sheet = activeSheetRef.current;
+          const shift = payload?.shift === 'right' ? 'right' : 'down';
+          const minR = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
+          const maxR = sr ? Math.max(sr.start.row, sr.end.row) : ac.row;
+          const minC = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
+          const maxC = sr ? Math.max(sr.start.col, sr.end.col) : ac.col;
+          const cellsMap = sheet.getCellsMap() as Map<string, any>;
+
+          if (shift === 'right') {
+            const colsShift = maxC - minC + 1;
+            const entries = Array.from(cellsMap.entries())
+              .filter(([, cell]) => cell.row >= minR && cell.row <= maxR && cell.col >= minC)
+              .sort((a, b) => b[1].col - a[1].col);
+            for (const [key, cell] of entries) {
+              cellsMap.delete(key);
+              const newCol = cell.col + colsShift;
+              cell.col = newCol;
+              cellsMap.set(`${cell.row},${newCol}`, cell);
+            }
+          } else {
+            const rowsShift = maxR - minR + 1;
+            const entries = Array.from(cellsMap.entries())
+              .filter(([, cell]) => cell.col >= minC && cell.col <= maxC && cell.row >= minR)
+              .sort((a, b) => b[1].row - a[1].row);
+            for (const [key, cell] of entries) {
+              cellsMap.delete(key);
+              const newRow = cell.row + rowsShift;
+              cell.row = newRow;
+              cellsMap.set(`${newRow},${cell.col}`, cell);
+            }
+          }
+          engineRef.current.rebuildAndRecalculate(sheet);
+          saveSnapshot();
+          setVersion(v => v + 1);
         }
       },
       {
@@ -2626,13 +2863,49 @@ const ExcelApp = () => {
         }
       },
       {
-        id: 'EXCEL.CELL.DELETE_CELLS', name: 'Delete Cells', handler: () => {
+        id: 'EXCEL.CELL.DELETE_CELLS', name: 'Delete Cells', handler: (_api, payload: any) => {
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
-          const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
-          activeSheetRef.current.deleteRow(r);
-          engineRef.current.rebuildAndRecalculate(activeSheetRef.current);
-          saveSnapshot(); setVersion(v => v + 1);
+          const sheet = activeSheetRef.current;
+          const shift = payload?.shift === 'left' ? 'left' : 'up';
+          const minR = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
+          const maxR = sr ? Math.max(sr.start.row, sr.end.row) : ac.row;
+          const minC = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
+          const maxC = sr ? Math.max(sr.start.col, sr.end.col) : ac.col;
+          const cellsMap = sheet.getCellsMap() as Map<string, any>;
+
+          if (shift === 'left') {
+            const colsShift = maxC - minC + 1;
+            for (let r = minR; r <= maxR; r++) {
+              for (let c = minC; c <= maxC; c++) cellsMap.delete(`${r},${c}`);
+            }
+            const entries = Array.from(cellsMap.entries())
+              .filter(([, cell]) => cell.row >= minR && cell.row <= maxR && cell.col > maxC)
+              .sort((a, b) => a[1].col - b[1].col);
+            for (const [key, cell] of entries) {
+              cellsMap.delete(key);
+              const newCol = cell.col - colsShift;
+              cell.col = newCol;
+              cellsMap.set(`${cell.row},${newCol}`, cell);
+            }
+          } else {
+            const rowsShift = maxR - minR + 1;
+            for (let r = minR; r <= maxR; r++) {
+              for (let c = minC; c <= maxC; c++) cellsMap.delete(`${r},${c}`);
+            }
+            const entries = Array.from(cellsMap.entries())
+              .filter(([, cell]) => cell.col >= minC && cell.col <= maxC && cell.row > maxR)
+              .sort((a, b) => a[1].row - b[1].row);
+            for (const [key, cell] of entries) {
+              cellsMap.delete(key);
+              const newRow = cell.row - rowsShift;
+              cell.row = newRow;
+              cellsMap.set(`${newRow},${cell.col}`, cell);
+            }
+          }
+          engineRef.current.rebuildAndRecalculate(sheet);
+          saveSnapshot();
+          setVersion(v => v + 1);
         }
       },
 
@@ -2934,41 +3207,147 @@ const ExcelApp = () => {
       },
 
       {
+        id: 'EXCEL.INSERT.IMAGE', name: 'Insert Image', handler: (_api, payload: any) => {
+          if (!payload?.src) return;
+          const sheet = activeSheetRef.current as any;
+          const scrollLeft = gridPanelRef.current?.scrollLeft || 0;
+          const scrollTop = gridPanelRef.current?.scrollTop || 0;
+          const newImg: FloatingImageData = {
+            id: 'img_' + Date.now() + Math.random().toString(36).slice(2, 7),
+            src: payload.src,
+            name: payload.name || 'Image',
+            x: Math.max(0, scrollLeft + 80),
+            y: Math.max(0, scrollTop + 60),
+            width: Number(payload.width) || 260,
+            height: Number(payload.height) || 180,
+          };
+          if (!Array.isArray(sheet.images)) sheet.images = [];
+          sheet.images.push(newImg);
+          saveSnapshot();
+          setVersion(v => v + 1);
+          showToast(`Đã chèn ảnh: ${newImg.name}`);
+        }
+      },
+
+      {
         id: 'EXCEL.INSERT.CHART', name: 'Insert Chart', handler: (_api, payload) => {
           if (!payload?.type) return;
           const sheet = activeSheetRef.current;
+          const sr = selectionRangeRef.current;
           const scrollLeft = gridPanelRef.current?.scrollLeft || 0;
           const scrollTop = gridPanelRef.current?.scrollTop || 0;
           const viewportWidth = gridPanelRef.current?.clientWidth || 800;
           const viewportHeight = gridPanelRef.current?.clientHeight || 600;
-          const w = 400, h = 280;
+          const w = 420, h = 290;
           const cx = scrollLeft + (viewportWidth / 2) - (w / 2);
           const cy = scrollTop + (viewportHeight / 2) - (h / 2);
 
           const isPie = payload.type === 'pie' || payload.type === 'donut';
           const isRadar = payload.type === 'radar';
           const isWaterfall = payload.type === 'waterfall';
+          const palette = ['#3B82F6', '#EF4444', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899'];
 
-          let series: any[], labels: string[];
-          if (isPie) {
-            series = [{ name: 'Dữ liệu', values: [35, 25, 20, 15, 5] }];
-            labels = ['Nhóm A', 'Nhóm B', 'Nhóm C', 'Nhóm D', 'Nhóm E'];
-          } else if (isRadar) {
-            series = [
-              { name: 'Quý 1', values: [80, 60, 70, 85, 90, 75], color: '#3B82F6' },
-              { name: 'Quý 2', values: [65, 80, 55, 70, 60, 88], color: '#EF4444' },
-            ];
-            labels = ['Doanh số', 'Chi phí', 'Lợi nhuận', 'KH mới', 'Hài lòng', 'Tăng trưởng'];
-          } else if (isWaterfall) {
-            series = [{ name: 'Thay đổi', values: [120, 45, -20, 30, -15, 80] }];
-            labels = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'];
-          } else {
-            series = [
-              { name: 'Doanh thu', values: [120, 190, 150, 210, 180, 240], color: '#3B82F6' },
-              { name: 'Chi phí',   values: [80,  130, 110, 155, 130, 175], color: '#EF4444' },
-              { name: 'Lợi nhuận', values: [40,  60,  40,  55,  50,  65],  color: '#10B981' },
-            ];
-            labels = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'];
+          // Try binding actual labels & numeric series from selected range
+          let series: any[] = [];
+          let labels: string[] = [];
+          let boundFromSelection = false;
+
+          if (sr) {
+            const minR = Math.min(sr.start.row, sr.end.row);
+            const maxR = Math.max(sr.start.row, sr.end.row);
+            const minC = Math.min(sr.start.col, sr.end.col);
+            const maxC = Math.max(sr.start.col, sr.end.col);
+            const nRows = maxR - minR + 1;
+            const nCols = maxC - minC + 1;
+
+            const toNum = (v: any): number | null => {
+              if (v === null || v === undefined || v === '') return null;
+              if (typeof v === 'number' && Number.isFinite(v)) return v;
+              const cleaned = String(v).replace(/,/g, '').trim();
+              if (!cleaned) return null;
+              const n = Number(cleaned);
+              return Number.isFinite(n) ? n : null;
+            };
+
+            if (nRows >= 2 && nCols >= 2) {
+              const firstRowAllNonNum = Array.from({ length: nCols }, (_, ci) => toNum(sheet.getCell(minR, minC + ci).value))
+                .slice(1)
+                .every(v => v === null);
+              const firstColAllLabels = Array.from({ length: nRows - (firstRowAllNonNum ? 1 : 0) }, (_, ri) => {
+                const r = minR + (firstRowAllNonNum ? 1 : 0) + ri;
+                return toNum(sheet.getCell(r, minC).value) === null && String(sheet.getCell(r, minC).value ?? '').trim() !== '';
+              }).some(Boolean);
+
+              const dataStartR = firstRowAllNonNum ? minR + 1 : minR;
+              const dataStartC = firstColAllLabels ? minC + 1 : minC;
+              const rowLabels: string[] = [];
+              for (let r = dataStartR; r <= maxR; r++) {
+                rowLabels.push(firstColAllLabels ? String(sheet.getCell(r, minC).value ?? `R${r}`) : `Dòng ${r - dataStartR + 1}`);
+              }
+              const parsedSeries: any[] = [];
+              for (let c = dataStartC; c <= maxC; c++) {
+                const vals: number[] = [];
+                let hasAnyNum = false;
+                for (let r = dataStartR; r <= maxR; r++) {
+                  const num = toNum(sheet.getCell(r, c).value);
+                  if (num !== null) hasAnyNum = true;
+                  vals.push(num ?? 0);
+                }
+                if (hasAnyNum) {
+                  const name = firstRowAllNonNum
+                    ? String(sheet.getCell(minR, c).value ?? getColName(c))
+                    : getColName(c);
+                  parsedSeries.push({ name, values: vals, color: palette[parsedSeries.length % palette.length] });
+                }
+              }
+              if (parsedSeries.length > 0 && rowLabels.length > 0) {
+                labels = rowLabels;
+                series = isPie ? [parsedSeries[0]] : parsedSeries;
+                boundFromSelection = true;
+              }
+            } else if (nRows >= 1 && nCols >= 1) {
+              const vals: number[] = [];
+              const lbls: string[] = [];
+              let hasNum = false;
+              for (let r = minR; r <= maxR; r++) {
+                for (let c = minC; c <= maxC; c++) {
+                  const n = toNum(sheet.getCell(r, c).value);
+                  if (n !== null) {
+                    hasNum = true;
+                    vals.push(n);
+                    lbls.push(getCellRef(r, c));
+                  }
+                }
+              }
+              if (hasNum) {
+                labels = lbls;
+                series = [{ name: 'Dữ liệu', values: vals, color: palette[0] }];
+                boundFromSelection = true;
+              }
+            }
+          }
+
+          if (!boundFromSelection) {
+            if (isPie) {
+              series = [{ name: 'Dữ liệu', values: [35, 25, 20, 15, 5] }];
+              labels = ['Nhóm A', 'Nhóm B', 'Nhóm C', 'Nhóm D', 'Nhóm E'];
+            } else if (isRadar) {
+              series = [
+                { name: 'Quý 1', values: [80, 60, 70, 85, 90, 75], color: '#3B82F6' },
+                { name: 'Quý 2', values: [65, 80, 55, 70, 60, 88], color: '#EF4444' },
+              ];
+              labels = ['Doanh số', 'Chi phí', 'Lợi nhuận', 'KH mới', 'Hài lòng', 'Tăng trưởng'];
+            } else if (isWaterfall) {
+              series = [{ name: 'Thay đổi', values: [120, 45, -20, 30, -15, 80] }];
+              labels = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'];
+            } else {
+              series = [
+                { name: 'Doanh thu', values: [120, 190, 150, 210, 180, 240], color: '#3B82F6' },
+                { name: 'Chi phí',   values: [80,  130, 110, 155, 130, 175], color: '#EF4444' },
+                { name: 'Lợi nhuận', values: [40,  60,  40,  55,  50,  65],  color: '#10B981' },
+              ];
+              labels = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'];
+            }
           }
 
           const typeNames: Record<string, string> = {
@@ -2992,6 +3371,7 @@ const ExcelApp = () => {
           sheet.charts.push(newChart);
           saveSnapshot();
           setVersion(v => v + 1);
+          showToast(boundFromSelection ? 'Đã tạo biểu đồ từ vùng dữ liệu đang chọn.' : 'Đã tạo biểu đồ (dữ liệu mẫu — bấm "Sửa dữ liệu" để chỉnh).');
         }
       },
 
@@ -3149,6 +3529,204 @@ const ExcelApp = () => {
             }}
           />}
           {activeTab === 'insert' && <InsertRibbon />}
+          {activeTab === 'page_layout' && (
+            <PageLayoutRibbon
+              orientation={pageOrientation}
+              showGridlines={showGridlines}
+              fitToPage={fitToPage}
+              printAreaLabel={printArea ? `${getCellRef(Math.min(printArea.start.row, printArea.end.row), Math.min(printArea.start.col, printArea.end.col))}:${getCellRef(Math.max(printArea.start.row, printArea.end.row), Math.max(printArea.start.col, printArea.end.col))}` : ''}
+              onToggleOrientation={() => {
+                setPageOrientation(prev => (prev === 'portrait' ? 'landscape' : 'portrait'));
+                showToast(`Hướng trang: ${pageOrientation === 'portrait' ? 'Khổ ngang (Landscape)' : 'Khổ dọc (Portrait)'}`);
+              }}
+              onToggleGridlines={() => setShowGridlines(prev => !prev)}
+              onToggleFitToPage={() => {
+                setFitToPage(prev => !prev);
+                showToast(!fitToPage ? 'Đã bật Fit to Page khi in.' : 'Đã tắt Fit to Page.');
+              }}
+              onSetPrintArea={() => {
+                if (selectionRange) {
+                  setPrintArea(selectionRange);
+                  showToast('Đã đặt vùng in từ vùng chọn.');
+                } else {
+                  setPrintArea({ start: activeCell, end: activeCell });
+                  showToast(`Đã đặt vùng in: ${getCellRef(activeCell.row, activeCell.col)}`);
+                }
+              }}
+              onClearPrintArea={() => {
+                setPrintArea(null);
+                showToast('Đã xóa vùng in.');
+              }}
+            />
+          )}
+          {activeTab === 'formulas' && (
+            <FormulasRibbon
+              showFormulas={showFormulas}
+              namedRangesCount={namedRanges.length}
+              onToggleShowFormulas={() => setShowFormulas(prev => !prev)}
+              onOpenNameManager={() => {
+                const defaultRef = selectionRange
+                  ? `${getCellRef(Math.min(selectionRange.start.row, selectionRange.end.row), Math.min(selectionRange.start.col, selectionRange.end.col))}:${getCellRef(Math.max(selectionRange.start.row, selectionRange.end.row), Math.max(selectionRange.start.col, selectionRange.end.col))}`
+                  : getCellRef(activeCell.row, activeCell.col);
+                setNewRangeRef(defaultRef);
+                setNewRangeName('');
+                setNameManagerOpen(true);
+              }}
+              onInsertQuickFormula={(fnName) => {
+                if (isSheetProtected) {
+                  showToast('Trang tính đang bị khóa.');
+                  return;
+                }
+                let formula = `=${fnName}()`;
+                if (fnName === 'IF') formula = `=IF(A1>0,"Đạt","Chưa đạt")`;
+                else if (fnName === 'VLOOKUP') formula = `=VLOOKUP(A1,B1:D10,2,FALSE)`;
+                else if (selectionRange && (selectionRange.start.row !== selectionRange.end.row || selectionRange.start.col !== selectionRange.end.col)) {
+                  const r1 = Math.min(selectionRange.start.row, selectionRange.end.row);
+                  const r2 = Math.max(selectionRange.start.row, selectionRange.end.row);
+                  const c1 = Math.min(selectionRange.start.col, selectionRange.end.col);
+                  const c2 = Math.max(selectionRange.start.col, selectionRange.end.col);
+                  formula = `=${fnName}(${getCellRef(r1, c1)}:${getCellRef(r2, c2)})`;
+                  setActiveCell({ row: r2 + 1, col: c1 });
+                  setFormulaBarText(formula);
+                  updateCell(r2 + 1, c1, formula, true);
+                  return;
+                }
+                setFormulaBarText(formula);
+                setIsEditing(true);
+                setTimeout(() => {
+                  const el = document.getElementById(`cell-input-${activeCell.row}-${activeCell.col}`) as HTMLInputElement | null;
+                  el?.focus();
+                }, 0);
+              }}
+            />
+          )}
+          {activeTab === 'data' && (
+            <DataRibbon
+              onImportCsv={() => {
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.accept = '.csv,.tsv,.txt';
+                input.onchange = (e) => {
+                  const file = (e.target as HTMLInputElement).files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const text = typeof reader.result === 'string' ? reader.result : '';
+                    if (!text) return;
+                    const delim = file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',';
+                    const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').filter(l => l.length > 0);
+                    calcEngine.setWorkbook(workbook);
+                    lines.forEach((line, rIdx) => {
+                      const cols = line.split(delim).map(c => c.replace(/^"|"$/g, '').trim());
+                      cols.forEach((val, cIdx) => {
+                        calcEngine.updateCell(activeSheet, activeCell.row + rIdx, activeCell.col + cIdx, val);
+                      });
+                    });
+                    saveSnapshot();
+                    setVersion(v => v + 1);
+                    showToast(`Đã nhập ${lines.length} dòng từ ${file.name}`);
+                  };
+                  reader.readAsText(file, 'utf-8');
+                };
+                input.click();
+              }}
+              onRemoveDuplicates={() => {
+                if (isSheetProtected) {
+                  showToast('Trang tính đang bị khóa.');
+                  return;
+                }
+                const sr = selectionRange || { start: activeCell, end: activeCell };
+                const minR = Math.min(sr.start.row, sr.end.row);
+                const maxR = Math.max(sr.start.row, sr.end.row);
+                const minC = Math.min(sr.start.col, sr.end.col);
+                const maxC = Math.max(sr.start.col, sr.end.col);
+                const seen = new Set<string>();
+                const keptRows: string[][] = [];
+                let removed = 0;
+                for (let r = minR; r <= maxR; r++) {
+                  const vals: string[] = [];
+                  for (let c = minC; c <= maxC; c++) {
+                    vals.push(String(activeSheet.getCell(r, c).value ?? ''));
+                  }
+                  const key = vals.join('\u0001');
+                  if (seen.has(key) && vals.some(v => v !== '')) {
+                    removed++;
+                  } else {
+                    seen.add(key);
+                    keptRows.push(vals);
+                  }
+                }
+                calcEngine.setWorkbook(workbook);
+                for (let r = minR; r <= maxR; r++) {
+                  const rowVals = keptRows[r - minR];
+                  for (let c = minC; c <= maxC; c++) {
+                    calcEngine.updateCell(activeSheet, r, c, rowVals ? rowVals[c - minC] : '');
+                  }
+                }
+                saveSnapshot();
+                setVersion(v => v + 1);
+                showToast(`Đã xóa ${removed} dòng trùng lặp.`);
+              }}
+              onTextToColumns={() => setTextToColsOpen(true)}
+              onOpenDataValidation={() => {
+                const cell = activeSheet.getCell(activeCell.row, activeCell.col);
+                const existing: string[] = (cell.format as any)?.validationList || [];
+                setValidationInput(existing.join(', '));
+                setValidationOpen(true);
+              }}
+            />
+          )}
+          {activeTab === 'review' && (
+            <ReviewRibbon
+              isSheetProtected={isSheetProtected}
+              activeCellHasNote={Boolean((activeSheet.getCell(activeCell.row, activeCell.col).format as any)?.note)}
+              onEditCellNote={() => {
+                const existing = (activeSheet.getCell(activeCell.row, activeCell.col).format as any)?.note || '';
+                setNoteInput(existing);
+                setNoteModalOpen(true);
+              }}
+              onDeleteCellNote={() => {
+                const cell = activeSheet.getCell(activeCell.row, activeCell.col);
+                if (cell.format && (cell.format as any).note) {
+                  delete (cell.format as any).note;
+                  saveSnapshot();
+                  setVersion(v => v + 1);
+                  showToast('Đã xóa ghi chú.');
+                }
+              }}
+              onToggleProtectSheet={() => {
+                setIsSheetProtected(prev => {
+                  const next = !prev;
+                  showToast(next ? 'Đã khóa trang tính (Chỉ đọc).' : 'Đã mở khóa trang tính.');
+                  return next;
+                });
+              }}
+            />
+          )}
+          {activeTab === 'view' && (
+            <ViewRibbon
+              freezePanesAt={freezePanesAt}
+              showGridlines={showGridlines}
+              formulaBarVisible={formulaBarVisible}
+              zoom={zoom}
+              onToggleFreezePanes={() => {
+                setFreezePanesAt(prev => {
+                  if (prev) {
+                    setFreezeTopRow(false);
+                    showToast('Đã bỏ cố định khung.');
+                    return null;
+                  }
+                  const pos = { row: activeCell.row, col: activeCell.col };
+                  if (pos.row >= 2) setFreezeTopRow(true);
+                  showToast(`Đã cố định khung tại ${getCellRef(pos.row, pos.col)}.`);
+                  return pos;
+                });
+              }}
+              onToggleGridlines={() => setShowGridlines(prev => !prev)}
+              onToggleFormulaBar={() => setFormulaBarVisible(prev => !prev)}
+              onSetZoom={(z) => setZoom(z)}
+            />
+          )}
           {activeTab === 'ai' && <AIRibbon 
             isPanelOpen={isAIPanelOpen} 
             onPanelToggle={() => setIsAIPanelOpen(!isAIPanelOpen)} 
@@ -3441,6 +4019,26 @@ const ExcelApp = () => {
                 }
               }}
             />
+            <FloatingImagesLayer
+              images={(activeSheet as any).images || []}
+              zoom={zoom}
+              onUpdateImage={(id, updates) => {
+                const imgs: FloatingImageData[] = (activeSheet as any).images || [];
+                const img = imgs.find(i => i.id === id);
+                if (img) {
+                  Object.assign(img, updates);
+                  saveSnapshot();
+                  setVersion(v => v + 1);
+                }
+              }}
+              onDeleteImage={(id) => {
+                if (Array.isArray((activeSheet as any).images)) {
+                  (activeSheet as any).images = (activeSheet as any).images.filter((i: FloatingImageData) => i.id !== id);
+                  saveSnapshot();
+                  setVersion(v => v + 1);
+                }
+              }}
+            />
             <FloatingChartLayer
               charts={activeSheet.charts || []}
               zoom={zoom}
@@ -3497,7 +4095,7 @@ const ExcelApp = () => {
                     const r = rIndex + 1;
                     if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) return null;
                     return (
-                      <tr key={r} className={freezeTopRow && r === 1 ? 'sticky top-0 z-30 bg-white shadow-sm' : undefined}>
+                      <tr key={r} className={(freezeTopRow && r === 1) || (freezePanesAt && r < freezePanesAt.row) ? 'sticky top-0 z-30 bg-white shadow-sm' : undefined}>
                         {Array.from({ length: colCount }).map((_, cIndex) => {
                           const c = cIndex + 1;
                           if (colWidths[c] === 0) return null;
@@ -3523,7 +4121,9 @@ const ExcelApp = () => {
                             activeCell.col >= (mergedArea?.start.col || c) && activeCell.col <= (mergedArea?.end.col || c);
 
                           const cell = activeSheet.getCell(r, c);
-                          const displayVal = formatCellDisplay(cell.value, cell.format);
+                          const displayVal = showFormulas && cell.formula ? cell.formula : formatCellDisplay(cell.value, cell.format);
+                          const cellNote: string | undefined = (cell.format as any)?.note;
+                          const validationList: string[] | undefined = (cell.format as any)?.validationList;
                           const isSelected = isCellSelected(r, c) || (mergedArea && isCellSelected(mergedArea.start.row, mergedArea.start.col));
 
                           let boxShadow = '';
@@ -3626,9 +4226,47 @@ const ExcelApp = () => {
                                   setIsEditing(false);
                                 }
                               }}
-                              className={`border-t border-l border-border p-0 m-0 ${isActive ? 'z-30 relative bg-white' : isSelected ? 'bg-blue-500/20' : ''}`}
-                              style={{ width: cellW, minWidth: cellW, maxWidth: cellW, height: cellH, boxShadow, ...cellStyle }}
+                              className={`${showGridlines ? 'border-t border-l border-border' : 'border-0'} p-0 m-0 relative ${isActive ? 'z-30 bg-white' : isSelected ? 'bg-blue-500/20' : ''}`}
+                              style={{
+                                width: cellW, minWidth: cellW, maxWidth: cellW, height: cellH, boxShadow, ...cellStyle,
+                                ...(freezePanesAt && c < freezePanesAt.col ? { position: 'sticky', left: 0, zIndex: isActive ? 35 : 25, backgroundColor: cellStyle.backgroundColor || '#ffffff' } : {}),
+                              }}
+                              title={cellNote ? `Ghi chú: ${cellNote}` : undefined}
                             >
+                              {cellNote && (
+                                <div
+                                  title={cellNote}
+                                  style={{
+                                    position: 'absolute',
+                                    top: 0,
+                                    right: 0,
+                                    width: 0,
+                                    height: 0,
+                                    borderLeft: '7px solid transparent',
+                                    borderTop: '7px solid #ef4444',
+                                    zIndex: 45,
+                                    pointerEvents: 'auto',
+                                  }}
+                                />
+                              )}
+                              {isActive && Array.isArray(validationList) && validationList.length > 0 && (
+                                <select
+                                  value={String(cell.value ?? '')}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => {
+                                    updateCell(r, c, e.target.value, true);
+                                    setFormulaBarText(e.target.value);
+                                  }}
+                                  className="absolute right-0 top-0 bottom-0 z-50 bg-white border border-green-600 rounded text-[11px] px-1 outline-none cursor-pointer shadow"
+                                  style={{ maxWidth: Math.max(96, cellW) }}
+                                >
+                                  <option value="">-- Chọn --</option>
+                                  {validationList.map((opt, oi) => (
+                                    <option key={oi} value={opt}>{opt}</option>
+                                  ))}
+                                </select>
+                              )}
                               {isActive ? (
                                 <div className="relative w-full h-full">
                                   {!isEditing && (
@@ -4416,6 +5054,223 @@ const ExcelApp = () => {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Name Manager Modal */}
+      {nameManagerOpen && (
+        <div className="fixed inset-0 z-[9999] bg-black/45 flex items-center justify-center p-4" onClick={() => setNameManagerOpen(false)}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-[460px] p-5 flex flex-col gap-3 text-slate-800" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="text-sm font-bold">🏷️ Name Manager (Quản lý tên vùng)</h3>
+              <button onClick={() => setNameManagerOpen(false)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+            </div>
+            <div className="flex gap-2 text-xs">
+              <input
+                value={newRangeName}
+                onChange={e => setNewRangeName(e.target.value)}
+                placeholder="Tên vùng (vd: DoanhThu)"
+                className="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg outline-none focus:border-green-600"
+              />
+              <input
+                value={newRangeRef}
+                onChange={e => setNewRangeRef(e.target.value)}
+                placeholder="A1:A10"
+                className="w-28 px-2.5 py-1.5 border border-slate-300 rounded-lg font-mono outline-none focus:border-green-600"
+              />
+              <button
+                onClick={() => {
+                  const name = newRangeName.trim().replace(/\s+/g, '_');
+                  const ref = newRangeRef.trim().toUpperCase();
+                  if (!name || !ref) return;
+                  setNamedRanges(prev => [...prev.filter(r => r.name !== name), { name, ref }]);
+                  setNewRangeName('');
+                  showToast(`Đã lưu vùng "${name}" = ${ref}`);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-green-700 hover:bg-green-800 text-white font-semibold"
+              >
+                Thêm
+              </button>
+            </div>
+            <div className="max-h-52 overflow-y-auto border border-slate-200 rounded-lg divide-y text-xs">
+              {namedRanges.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 italic">Chưa có tên vùng nào được tạo.</div>
+              ) : namedRanges.map((nr) => (
+                <div key={nr.name} className="px-3 py-2 flex items-center justify-between hover:bg-slate-50">
+                  <div>
+                    <span className="font-bold text-slate-800">{nr.name}</span>
+                    <span className="ml-2 font-mono text-slate-500">{nr.ref}</span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      onClick={() => {
+                        const parts = nr.ref.split(':');
+                        const start = getCellRefCoords(parts[0].replace(/\$/g, ''));
+                        const end = parts[1] ? getCellRefCoords(parts[1].replace(/\$/g, '')) : start;
+                        if (start && end) {
+                          setActiveCell(start);
+                          setSelectionRange({ start, end });
+                          setNameManagerOpen(false);
+                          showToast(`Đã chọn vùng ${nr.name}`);
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold"
+                    >
+                      Chọn
+                    </button>
+                    <button
+                      onClick={() => setNamedRanges(prev => prev.filter(x => x.name !== nr.name))}
+                      className="px-2 py-0.5 rounded bg-red-50 text-red-600 hover:bg-red-100 font-semibold"
+                    >
+                      Xóa
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Text to Columns Modal */}
+      {textToColsOpen && (
+        <div className="fixed inset-0 z-[9999] bg-black/45 flex items-center justify-center p-4" onClick={() => setTextToColsOpen(false)}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-[380px] p-5 flex flex-col gap-3 text-slate-800" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="text-sm font-bold">Tách cột (Text to Columns)</h3>
+              <button onClick={() => setTextToColsOpen(false)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+            </div>
+            <div className="text-xs text-slate-600">Chọn ký tự phân tách cho vùng đang chọn:</div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {([
+                { label: 'Dấu phẩy (,)', val: ',' },
+                { label: 'Dấu chấm phẩy (;)', val: ';' },
+                { label: 'Tab (\\t)', val: '\t' },
+                { label: 'Khoảng trắng', val: ' ' },
+              ] as const).map(opt => (
+                <label key={opt.label} className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer ${textToColsDelim === opt.val ? 'border-green-600 bg-green-50' : 'border-slate-200'}`}>
+                  <input type="radio" checked={textToColsDelim === opt.val} onChange={() => setTextToColsDelim(opt.val)} />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 mt-1 text-xs">
+              <button onClick={() => setTextToColsOpen(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-medium">Hủy</button>
+              <button
+                onClick={() => {
+                  const sr = selectionRange || { start: activeCell, end: activeCell };
+                  const minR = Math.min(sr.start.row, sr.end.row);
+                  const maxR = Math.max(sr.start.row, sr.end.row);
+                  const startC = Math.min(sr.start.col, sr.end.col);
+                  calcEngine.setWorkbook(workbook);
+                  let splitCount = 0;
+                  for (let r = minR; r <= maxR; r++) {
+                    const text = String(activeSheet.getCell(r, startC).value ?? '');
+                    if (!text.includes(textToColsDelim)) continue;
+                    const parts = text.split(textToColsDelim).map(p => p.trim());
+                    parts.forEach((p, idx) => {
+                      calcEngine.updateCell(activeSheet, r, startC + idx, p);
+                    });
+                    splitCount++;
+                  }
+                  saveSnapshot();
+                  setVersion(v => v + 1);
+                  setTextToColsOpen(false);
+                  showToast(`Đã tách cột ${splitCount} dòng.`);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-green-700 hover:bg-green-800 text-white font-semibold"
+              >
+                Thực hiện
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Data Validation Modal */}
+      {validationOpen && (
+        <div className="fixed inset-0 z-[9999] bg-black/45 flex items-center justify-center p-4" onClick={() => setValidationOpen(false)}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-[400px] p-5 flex flex-col gap-3 text-slate-800" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="text-sm font-bold">Data Validation (Dropdown List)</h3>
+              <button onClick={() => setValidationOpen(false)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+            </div>
+            <div className="text-xs text-slate-600">
+              Nhập danh sách giá trị cách nhau bởi dấu phẩy (để trống để xóa validation):
+            </div>
+            <input
+              autoFocus
+              value={validationInput}
+              onChange={e => setValidationInput(e.target.value)}
+              placeholder="Đạt, Chưa đạt, Đang xử lý"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs outline-none focus:border-green-600"
+            />
+            <div className="flex justify-end gap-2 mt-1 text-xs">
+              <button onClick={() => setValidationOpen(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-medium">Hủy</button>
+              <button
+                onClick={() => {
+                  const list = validationInput.split(',').map(v => v.trim()).filter(Boolean);
+                  applyFormatToSelection(cell => {
+                    if (!cell.format) cell.format = {};
+                    if (list.length > 0) (cell.format as any).validationList = list;
+                    else delete (cell.format as any).validationList;
+                  });
+                  saveSnapshot();
+                  setVersion(v => v + 1);
+                  setValidationOpen(false);
+                  showToast(list.length > 0 ? `Đã gắn dropdown (${list.length} lựa chọn).` : 'Đã xóa Data Validation.');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-green-700 hover:bg-green-800 text-white font-semibold"
+              >
+                Áp dụng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cell Note / Comment Modal */}
+      {noteModalOpen && (
+        <div className="fixed inset-0 z-[9999] bg-black/45 flex items-center justify-center p-4" onClick={() => setNoteModalOpen(false)}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-[400px] p-5 flex flex-col gap-3 text-slate-800" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="text-sm font-bold">💬 Ghi chú ô {getCellRef(activeCell.row, activeCell.col)}</h3>
+              <button onClick={() => setNoteModalOpen(false)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+            </div>
+            <textarea
+              autoFocus
+              rows={4}
+              value={noteInput}
+              onChange={e => setNoteInput(e.target.value)}
+              placeholder="Nhập ghi chú cho ô này..."
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs outline-none focus:border-amber-500 resize-none"
+            />
+            <div className="flex justify-end gap-2 text-xs">
+              <button onClick={() => setNoteModalOpen(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-medium">Hủy</button>
+              <button
+                onClick={() => {
+                  const cell = activeSheet.getCell(activeCell.row, activeCell.col);
+                  if (!cell.format) cell.format = {};
+                  if (noteInput.trim()) (cell.format as any).note = noteInput.trim();
+                  else delete (cell.format as any).note;
+                  saveSnapshot();
+                  setVersion(v => v + 1);
+                  setNoteModalOpen(false);
+                  showToast('Đã lưu ghi chú.');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+              >
+                Lưu ghi chú
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="fixed bottom-10 right-4 z-[99999] bg-slate-900/90 text-white text-xs font-medium px-4 py-2 rounded-lg shadow-xl border border-slate-700">
+          {toastMsg}
         </div>
       )}
     </div>

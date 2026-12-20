@@ -1,5 +1,18 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import * as fs from 'fs';
+import { Response } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -63,6 +76,18 @@ export class MobileController {
     return this.mobileService.confirmPaymentSent(userId, id);
   }
 
+  @Public()
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @Post('payments/webhook')
+  @HttpCode(HttpStatus.OK)
+  paymentWebhook(
+    @Headers('authorization') authHeader: string | undefined,
+    @Headers('x-webhook-secret') secretHeader: string | undefined,
+    @Body() body: Record<string, any>,
+  ) {
+    return this.mobileService.handlePaymentWebhook(authHeader, secretHeader, body);
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('admin/payments')
   listAdminPayments(@CurrentUser('role') role: string) {
@@ -95,6 +120,30 @@ export class MobileController {
     @Body() body: AiChatDto,
   ) {
     return this.mobileService.aiChatProxy(userId, body);
+  }
+
+  @Public()
+  @Get('ota/manifest')
+  getOtaManifest() {
+    return this.mobileService.getOtaManifest();
+  }
+
+  @Public()
+  @Get('ota/bundle')
+  getOtaBundle(@Res() res: Response) {
+    const bundle = this.mobileService.getOtaBundleFile();
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${bundle.filename}"`);
+    res.setHeader('Content-Length', String(bundle.sizeBytes));
+    const stream = fs.createReadStream(bundle.filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, message: 'Failed to stream OTA bundle' });
+      } else {
+        res.end();
+      }
+    });
+    stream.pipe(res);
   }
 
   @Public()

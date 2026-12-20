@@ -1859,6 +1859,48 @@ function ClosePanel({ onClose }: { onClose: () => void }) {
 
 // ─── 13. ACCOUNT PANEL ───────────────────────────────────────────────────────
 function AccountPanel() {
+  const [userInfo, setUserInfo] = useState<{
+    name: string;
+    email: string;
+    plan: string;
+    status: string;
+    expiresAt?: string;
+    isLoggedIn: boolean;
+  }>({
+    name: 'Chưa đăng nhập',
+    email: '—',
+    plan: 'Free',
+    status: 'Offline / Local',
+    isLoggedIn: false,
+  });
+
+  useEffect(() => {
+    let mounted = true;
+    const loadStatus = async () => {
+      try {
+        const api = (window as any).electronAPI;
+        const res = await api?.license?.getStatus?.();
+        if (!mounted || !res) return;
+        const u = res.user || res.account || res;
+        const loggedIn = Boolean(res.isAuthenticated || res.loggedIn || u?.email);
+        setUserInfo({
+          name: u?.fullName || u?.displayName || u?.name || (loggedIn ? u?.email?.split('@')[0] : 'Khách (Local)'),
+          email: u?.email || 'Chưa liên kết tài khoản',
+          plan: res.planName || res.plan?.name || res.tier || (res.isPro ? 'OfficeX Pro' : 'Free'),
+          status: res.active || res.isValid ? 'Active' : loggedIn ? 'Đã đăng nhập' : 'Local mode',
+          expiresAt: res.expiresAt ? new Date(res.expiresAt).toLocaleDateString('vi-VN') : undefined,
+          isLoggedIn: loggedIn,
+        });
+      } catch {}
+    };
+    loadStatus();
+    const unsub = (window as any).electronAPI?.license?.onChanged?.(() => loadStatus());
+    return () => {
+      mounted = false;
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
+
   return (
     <div style={{ flex: 1, display: 'flex', gap: 40, overflow: 'hidden' }}>
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -1872,16 +1914,21 @@ function AccountPanel() {
             display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, flexShrink: 0,
           }}>👤</div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 18, fontWeight: 700 }}>OfficeX User</div>
-            <div style={{ fontSize: 13, opacity: 0.75, marginTop: 2 }}>user@officex.app</div>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>{userInfo.name}</div>
+            <div style={{ fontSize: 13, opacity: 0.75, marginTop: 2 }}>{userInfo.email}</div>
             <div style={{ marginTop: 8 }}>
-              <span style={S.tag('#fff', 'rgba(255,255,255,0.2)')}>Pro License</span>
+              <span style={S.tag('#fff', 'rgba(255,255,255,0.2)')}>{userInfo.plan}</span>
             </div>
           </div>
-          <button
-            onClick={() => CommandDispatcher.dispatch('PPT.FILE.SIGNOUT')}
-            style={{ padding: '8px 16px', background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
-          >Sign Out</button>
+          {userInfo.isLoggedIn && (
+            <button
+              onClick={async () => {
+                try { await (window as any).electronAPI?.license?.logout?.(); } catch {}
+                CommandDispatcher.dispatch('PPT.FILE.SIGNOUT');
+              }}
+              style={{ padding: '8px 16px', background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+            >Sign Out</button>
+          )}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1900,8 +1947,10 @@ function AccountPanel() {
           background: 'linear-gradient(135deg, #F8FAFF, #EEF3FB)',
         }}>
           <div style={{ fontSize: 22, marginBottom: 8 }}>⭐</div>
-          <div style={{ fontSize: 16, fontWeight: 700, color: '#2B579A' }}>OfficeX Pro</div>
-          <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>Active · Renews Jan 2027</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#2B579A' }}>{userInfo.plan}</div>
+          <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
+            {userInfo.status}{userInfo.expiresAt ? ` · Hết hạn ${userInfo.expiresAt}` : ''}
+          </div>
           <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
             {['✅ All editing features', '✅ Cloud sync', '✅ AI assistant', '✅ Priority support'].map(f => (
               <div key={f} style={{ fontSize: 12, color: '#444' }}>{f}</div>

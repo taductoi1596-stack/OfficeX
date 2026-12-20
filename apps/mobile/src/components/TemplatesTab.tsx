@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Eye, Search, X } from 'lucide-react';
-import { TEMPLATE_TOPICS, TEMPLATES_CATALOG } from '../data/templatesCatalog';
+import {
+  buildExcelTemplateSheets,
+  buildPptTemplateSlides,
+  buildWordTemplateHtml,
+  TEMPLATE_TOPICS,
+  TEMPLATES_CATALOG,
+} from '../data/templatesCatalog';
 import type { AppKind, TemplateItem } from '../types';
 
 interface TemplatesTabProps {
@@ -14,6 +20,250 @@ const APP_FILTERS: Array<{ id: 'all' | AppKind; label: string }> = [
   { id: 'excel', label: 'Excel (12)' },
   { id: 'powerpoint', label: 'PPT (12)' },
 ];
+
+interface WordPreviewBlock {
+  tag: 'h1' | 'h2' | 'p';
+  text: string;
+}
+
+function extractWordBlocks(templateId: string, maxBlocks = 6): WordPreviewBlock[] {
+  const html = buildWordTemplateHtml(templateId);
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const blocks: WordPreviewBlock[] = [];
+    for (const el of Array.from(doc.body.children)) {
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt) continue;
+      const t = el.tagName.toLowerCase();
+      blocks.push({
+        tag: t === 'h1' ? 'h1' : t === 'h2' ? 'h2' : 'p',
+        text: txt,
+      });
+      if (blocks.length >= maxBlocks) break;
+    }
+    return blocks;
+  } catch {
+    return [];
+  }
+}
+
+function TemplateMiniPreview({ tpl }: { tpl: TemplateItem }) {
+  const wordBlocks = useMemo(
+    () => (tpl.app === 'word' ? extractWordBlocks(tpl.id, 5) : []),
+    [tpl.app, tpl.id],
+  );
+  const excelPreview = useMemo(() => {
+    if (tpl.app !== 'excel') return null;
+    const sheet = buildExcelTemplateSheets(tpl.id)[0];
+    if (!sheet) return null;
+    const nonEmptyRows = sheet.rows.filter((r) => r.some((c) => c.trim() !== '')).slice(0, 5);
+    let maxCol = 3;
+    for (const r of nonEmptyRows) {
+      for (let c = r.length - 1; c >= 0; c--) {
+        if (r[c]?.trim()) {
+          if (c + 1 > maxCol) maxCol = Math.min(4, c + 1);
+          break;
+        }
+      }
+    }
+    return nonEmptyRows.map((r) => r.slice(0, maxCol));
+  }, [tpl.app, tpl.id]);
+  const pptFirstSlide = useMemo(
+    () => (tpl.app === 'powerpoint' ? buildPptTemplateSlides(tpl.id)[0] : null),
+    [tpl.app, tpl.id],
+  );
+
+  if (tpl.app === 'word') {
+    return (
+      <div className="w-full h-full bg-white text-slate-800 rounded-lg p-2 overflow-hidden shadow-inner flex flex-col gap-0.5">
+        {wordBlocks.length === 0 ? (
+          <div className="text-[7px] text-slate-400 italic">Trang trắng A4...</div>
+        ) : (
+          wordBlocks.map((b, i) => (
+            <div
+              key={i}
+              className={
+                b.tag === 'h1'
+                  ? 'text-[7.5px] font-extrabold text-blue-900 leading-tight truncate'
+                  : b.tag === 'h2'
+                    ? 'text-[6.5px] font-bold text-slate-900 leading-tight truncate mt-0.5'
+                    : 'text-[5.8px] text-slate-600 leading-snug line-clamp-2'
+              }
+            >
+              {b.text}
+            </div>
+          ))
+        )}
+      </div>
+    );
+  }
+
+  if (tpl.app === 'excel') {
+    return (
+      <div className="w-full h-full bg-white rounded-lg overflow-hidden shadow-inner border border-slate-200">
+        {!excelPreview || excelPreview.length === 0 ? (
+          <div className="grid grid-cols-3 h-full">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="border-[0.5px] border-slate-200" />
+            ))}
+          </div>
+        ) : (
+          <table className="w-full border-collapse table-fixed">
+            <tbody>
+              {excelPreview.map((row, ri) => (
+                <tr key={ri}>
+                  {row.map((cell, ci) => (
+                    <td
+                      key={ci}
+                      className={`border-[0.5px] border-slate-300 px-1 py-[2px] text-[5.5px] truncate ${
+                        ri === 0
+                          ? 'bg-emerald-600 text-white font-bold'
+                          : ri % 2 === 1
+                            ? 'bg-slate-50 text-slate-700'
+                            : 'bg-white text-slate-700'
+                      }`}
+                    >
+                      {cell.startsWith('=') ? 'fx' : cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    );
+  }
+
+  // PowerPoint live miniature slide
+  return (
+    <div
+      className="slide-surface w-full h-full rounded-lg p-2.5 flex flex-col justify-center overflow-hidden shadow-inner"
+      style={{
+        background: pptFirstSlide
+          ? `linear-gradient(135deg, ${pptFirstSlide.bgColor}, #020617)`
+          : '#0f172a',
+      }}
+    >
+      <div
+        className="w-5 h-[2px] rounded-full mb-1"
+        style={{ background: pptFirstSlide?.accentColor || '#f97316' }}
+      />
+      <div className="text-[7.5px] font-extrabold text-white leading-tight line-clamp-2">
+        {pptFirstSlide?.title || tpl.title}
+      </div>
+      <div className="text-[5.5px] text-slate-200/85 leading-snug line-clamp-2 mt-0.5 whitespace-pre-line">
+        {pptFirstSlide?.body || tpl.desc}
+      </div>
+    </div>
+  );
+}
+
+function TemplateFullPreview({ tpl }: { tpl: TemplateItem }) {
+  const wordBlocks = useMemo(
+    () => (tpl.app === 'word' ? extractWordBlocks(tpl.id, 18) : []),
+    [tpl.app, tpl.id],
+  );
+  const excelSheet = useMemo(() => {
+    if (tpl.app !== 'excel') return null;
+    const sheet = buildExcelTemplateSheets(tpl.id)[0];
+    if (!sheet) return null;
+    const rows = sheet.rows.filter((r) => r.some((c) => c.trim() !== '')).slice(0, 10);
+    let maxCol = 4;
+    for (const r of rows) {
+      for (let c = r.length - 1; c >= 0; c--) {
+        if (r[c]?.trim()) {
+          if (c + 1 > maxCol) maxCol = Math.min(6, c + 1);
+          break;
+        }
+      }
+    }
+    return { name: sheet.name, rows: rows.map((r) => r.slice(0, maxCol)) };
+  }, [tpl.app, tpl.id]);
+  const pptSlides = useMemo(
+    () => (tpl.app === 'powerpoint' ? buildPptTemplateSlides(tpl.id) : []),
+    [tpl.app, tpl.id],
+  );
+
+  if (tpl.app === 'word') {
+    return (
+      <div className="bg-white text-slate-900 rounded-xl p-3.5 max-h-56 overflow-y-auto shadow-inner space-y-1.5 border border-slate-300">
+        {wordBlocks.length === 0 ? (
+          <div className="text-xs text-slate-400 italic">Bắt đầu với trang trắng A4 chuẩn.</div>
+        ) : (
+          wordBlocks.map((b, i) => (
+            <div
+              key={i}
+              className={
+                b.tag === 'h1'
+                  ? 'text-sm font-extrabold text-blue-900'
+                  : b.tag === 'h2'
+                    ? 'text-xs font-bold text-slate-900 pt-1'
+                    : 'text-[11px] text-slate-700 leading-relaxed'
+              }
+            >
+              {b.text}
+            </div>
+          ))
+        )}
+      </div>
+    );
+  }
+
+  if (tpl.app === 'excel') {
+    return (
+      <div className="bg-white rounded-xl overflow-auto max-h-56 border border-slate-300">
+        {!excelSheet || excelSheet.rows.length === 0 ? (
+          <div className="p-4 text-xs text-slate-400 italic text-center">Bảng tính trống Sheet1</div>
+        ) : (
+          <table className="w-full border-collapse text-[10px]">
+            <tbody>
+              {excelSheet.rows.map((row, ri) => (
+                <tr key={ri}>
+                  {row.map((cell, ci) => (
+                    <td
+                      key={ci}
+                      className={`border border-slate-200 px-2 py-1 whitespace-nowrap ${
+                        ri === 0
+                          ? 'bg-emerald-600 text-white font-bold'
+                          : ri % 2 === 1
+                            ? 'bg-slate-50 text-slate-800'
+                            : 'bg-white text-slate-800'
+                      }`}
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+      {pptSlides.map((sl, i) => (
+        <div
+          key={sl.id}
+          className="slide-surface aspect-video rounded-xl p-3 flex flex-col justify-center relative overflow-hidden border border-slate-700"
+          style={{ background: `linear-gradient(135deg, ${sl.bgColor}, #020617)` }}
+        >
+          <div className="w-8 h-1 rounded-full mb-1.5" style={{ background: sl.accentColor }} />
+          <div className="text-xs font-extrabold text-white leading-tight">{sl.title}</div>
+          <div className="text-[10px] text-slate-200/90 mt-1 whitespace-pre-line line-clamp-3 leading-snug">
+            {sl.body}
+          </div>
+          <span className="absolute bottom-1.5 right-2.5 text-[9px] text-slate-300/70">
+            Slide {i + 1}/{pptSlides.length}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function TemplatesTab({ onUseTemplate, onRegisterBackHandler }: TemplatesTabProps) {
   const [appFilter, setAppFilter] = useState<'all' | AppKind>('all');
@@ -51,16 +301,16 @@ export default function TemplatesTab({ onUseTemplate, onRegisterBackHandler }: T
 
   const appColor = (app: AppKind) =>
     app === 'word'
-      ? 'border-blue-500/30 bg-blue-500/10 text-blue-300'
+      ? 'border-blue-500/30 bg-blue-500/15 text-blue-200'
       : app === 'excel'
-        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-        : 'border-orange-500/30 bg-orange-500/10 text-orange-300';
+        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-200'
+        : 'border-orange-500/30 bg-orange-500/15 text-orange-200';
 
   return (
     <div className="p-4 space-y-3.5 pb-24">
       <div>
         <h2 className="text-lg font-extrabold text-white">Kho 36 mẫu Việt hóa</h2>
-        <p className="text-xs text-slate-400">Tạo nhanh báo cáo, hợp đồng, bảng lương, pitch deck...</p>
+        <p className="text-xs text-slate-400">Xem trước trực tiếp báo cáo, hợp đồng, bảng lương, pitch deck...</p>
       </div>
 
       {/* Search */}
@@ -122,24 +372,24 @@ export default function TemplatesTab({ onUseTemplate, onRegisterBackHandler }: T
             key={tpl.id}
             className="rounded-2xl bg-[#111827] border border-slate-800 overflow-hidden flex flex-col"
           >
-            {/* Mini preview */}
+            {/* Live miniature preview */}
             <div
               onClick={() => setPreviewTpl(tpl)}
-              className="h-24 p-2.5 bg-gradient-to-br from-slate-900 to-[#161f33] relative flex flex-col justify-between cursor-pointer"
+              className="h-28 p-2 bg-gradient-to-br from-slate-900 to-[#161f33] relative cursor-pointer"
             >
-              <div className="flex items-center justify-between">
-                <img src={appIcon(tpl.app)} alt={tpl.app} className="w-6 h-6 rounded-md" />
-                {tpl.badge && (
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded-full border font-bold ${appColor(tpl.app)}`}>
-                    {tpl.badge}
-                  </span>
-                )}
+              <TemplateMiniPreview tpl={tpl} />
+              <div className="absolute top-2.5 left-2.5 flex items-center gap-1">
+                <img src={appIcon(tpl.app)} alt={tpl.app} className="w-5 h-5 rounded-md shadow" />
               </div>
-              <div className="space-y-1">
-                <div className="h-1.5 rounded bg-slate-600/70 w-3/4" />
-                <div className="h-1 rounded bg-slate-700/70 w-full" />
-                <div className="h-1 rounded bg-slate-700/70 w-5/6" />
-              </div>
+              {tpl.badge && (
+                <span
+                  className={`absolute top-2.5 right-2.5 text-[9px] px-1.5 py-0.5 rounded-full border font-bold backdrop-blur ${appColor(
+                    tpl.app,
+                  )}`}
+                >
+                  {tpl.badge}
+                </span>
+              )}
             </div>
 
             <div className="p-2.5 flex-1 flex flex-col gap-1.5">
@@ -209,10 +459,10 @@ export default function TemplatesTab({ onUseTemplate, onRegisterBackHandler }: T
         </div>
       </div>
 
-      {/* Quick preview modal */}
+      {/* Quick preview modal with live content */}
       {previewTpl && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#111827] border border-slate-700 rounded-3xl p-5 space-y-4">
+          <div className="w-full max-w-sm bg-[#111827] border border-slate-700 rounded-3xl p-5 space-y-3.5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-3">
                 <img src={appIcon(previewTpl.app)} alt="" className="w-10 h-10 rounded-xl" />
@@ -226,14 +476,21 @@ export default function TemplatesTab({ onUseTemplate, onRegisterBackHandler }: T
               </button>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">{previewTpl.desc}</p>
+
+            {/* Full live preview */}
             <div className="space-y-1.5">
-              <div className="text-[11px] font-bold text-slate-400 uppercase">Cấu trúc mẫu</div>
+              <div className="text-[11px] font-bold text-slate-400 uppercase">Xem trước nội dung</div>
+              <TemplateFullPreview tpl={previewTpl} />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
               {previewTpl.sections.map((s) => (
-                <div key={s} className="text-xs bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-slate-200">
+                <span key={s} className="text-[10px] bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-slate-300">
                   • {s}
-                </div>
+                </span>
               ))}
             </div>
+
             <button
               onClick={() => {
                 const chosen = previewTpl;

@@ -2336,6 +2336,21 @@ export function CanvasEditor() {
 
       // Full document model — used by FileEngine to serialize the doc (with images)
       getDocModel: () => doc,
+      scrollToPara: (paraIdx: number) => {
+        const container = scrollRef.current;
+        if (!container || !pages.length) return;
+        const pageIdx = pages.findIndex(pg => pg.lines?.some((ln: any) => ln.paraIdx === paraIdx));
+        if (pageIdx >= 0) {
+          let offsetY = 0;
+          for (let i = 0; i < pageIdx; i++) {
+            offsetY += (pages[i].section.pageSetup.height + PAGE_GAP) * zoom;
+          }
+          container.scrollTo({ top: Math.max(0, offsetY), behavior: 'smooth' });
+        }
+        if (paraIdx >= 0 && paraIdx < doc.paras.length) {
+          setCaret({ paraIdx, charOffset: 0 });
+        }
+      },
     };
     EditorAPI.registerLegacy(api);
     return () => EditorAPI.registerLegacy(null as any);
@@ -2599,7 +2614,7 @@ export function CanvasEditor() {
           onCompositionUpdate={onCompositionUpdate}
           onCompositionEnd={onCompositionEnd}
           style={{ position: 'fixed', top: -9999, left: -9999, width: 1, height: 1, opacity: 0, resize: 'none', border: 'none', padding: 0 }}
-          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={document.documentElement.dataset.spellcheck !== 'false'}
         />
 
         {/* Find & Replace Panel */}
@@ -2634,7 +2649,7 @@ export function CanvasEditor() {
         {/* Rulers and Canvas Container */}
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', minHeight: 0 }}>
           
-          <div className="no-print" style={{ display: 'flex', flexShrink: 0 }}>
+          <div className="no-print ox-ruler-bar" style={{ display: 'flex', flexShrink: 0 }}>
             {/* Top-Left Corner Spacer */}
             <div style={{ width: 14, height: 14, background: '#e5e7eb', borderRight: '1px solid #d1d5db', borderBottom: '1px solid #d1d5db', flexShrink: 0 }} />
             
@@ -2661,7 +2676,7 @@ export function CanvasEditor() {
           </div>
           
           <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}>
-            <div className="no-print">
+            <div className="no-print ox-ruler-col">
               <VerticalRuler 
                 ref={vRulerRef}
                 zoom={zoom}

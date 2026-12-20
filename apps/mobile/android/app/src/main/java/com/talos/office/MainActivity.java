@@ -1,14 +1,20 @@
 package com.talos.office;
 
 import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.IntentCompat;
@@ -33,6 +39,7 @@ public class MainActivity extends BridgeActivity {
     private ActivityResultLauncher<Intent> googleSignInLauncher;
     private final AtomicReference<String> pendingIntentJson = new AtomicReference<>("");
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private WebView activePrintWebView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -277,6 +284,45 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String getPendingIntentFile() {
             return pendingIntentJson.getAndSet("");
+        }
+
+        @JavascriptInterface
+        public void printHtml(String title, String html) {
+            runOnUiThread(() -> {
+                try {
+                    String safeTitle = (title != null && !title.trim().isEmpty())
+                        ? title.trim()
+                        : "TalosDocument";
+                    String safeHtml = html != null ? html : "";
+                    WebView printView = new WebView(MainActivity.this);
+                    printView.getSettings().setJavaScriptEnabled(false);
+                    printView.getSettings().setAllowFileAccess(false);
+                    printView.getSettings().setAllowContentAccess(false);
+                    printView.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                            return true;
+                        }
+
+                        @Override
+                        public void onPageFinished(WebView view, String url) {
+                            try {
+                                PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                                if (printManager != null) {
+                                    PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(safeTitle);
+                                    PrintAttributes attrs = new PrintAttributes.Builder()
+                                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                                        .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                                        .build();
+                                    printManager.print(safeTitle, adapter, attrs);
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                    });
+                    activePrintWebView = printView;
+                    printView.loadDataWithBaseURL(null, safeHtml, "text/html", "UTF-8", null);
+                } catch (Exception ignored) {}
+            });
         }
     }
 }

@@ -386,27 +386,95 @@ export function AIDeckGeneratorModal({
   const [customTopic, setCustomTopic] = useState('');
   const [slideCount, setSlideCount] = useState(5);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [aiStatusNote, setAiStatusNote] = useState<'idle' | 'online' | 'offline'>('idle');
 
   if (!isOpen) return null;
 
-  const handleStart = () => {
-    setIsGenerating(true);
-    setTimeout(() => {
-      let tpl = { ...AI_DECK_PRESETS[selectedKey] };
-      if (customTopic.trim()) {
-        tpl = {
-          ...tpl,
-          topic: customTopic,
-          slides: tpl.slides.map((s, idx) => {
-            if (idx === 0) return { ...s, title: customTopic.toUpperCase() };
-            return s;
-          }),
-        };
+  const buildFallbackDeck = (base: AIDeckTemplate, topic: string, count: number): AIDeckTemplate => {
+    const src = base.slides;
+    const slides = Array.from({ length: count }, (_, idx) => {
+      const s = src[idx % src.length];
+      if (idx === 0 && topic.trim()) {
+        return { ...s, title: topic.trim().toUpperCase() };
       }
-      onGenerate(tpl);
-      setIsGenerating(false);
-      onClose();
-    }, 800);
+      if (idx >= src.length) {
+        return { ...s, title: `${s.title} (${idx + 1})` };
+      }
+      return { ...s };
+    });
+    return {
+      ...base,
+      topic: topic.trim() || base.topic,
+      slides,
+    };
+  };
+
+  const handleStart = async () => {
+    setIsGenerating(true);
+    setAiStatusNote('idle');
+    const basePreset = AI_DECK_PRESETS[selectedKey] || AI_DECK_PRESETS.business;
+    const topicText = customTopic.trim() || basePreset.topic;
+
+    try {
+      const aiApi = (window as any).electronAPI?.ai;
+      if (aiApi?.chat) {
+        const res = await aiApi.chat({
+          appId: 'powerpoint',
+          temperature: 0.7,
+          maxTokens: 2048,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Bạn là chuyên gia thiết kế bài thuyết trình. Chỉ trả về JSON hợp lệ dạng mảng slides: {"slides":[{"layout":"cover"|"cards"|"content"|"chart","title":"...","subtitle":"...","bullets":["..."]}]}. Không giải thích thêm.',
+            },
+            {
+              role: 'user',
+              content: `Hãy tạo đúng ${slideCount} slide bằng tiếng Việt cho chủ đề: "${topicText}". Slide 1 dùng layout "cover", các slide sau dùng "content" hoặc "cards" với 3-4 gạch đầu dòng súc tích.`,
+            },
+          ],
+        });
+        const content = String(res?.content || '').trim();
+        const jsonMatch = content.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const parsed = JSON.parse(jsonMatch[0]);
+          if (Array.isArray(parsed?.slides) && parsed.slides.length > 0) {
+            const generatedSlides = parsed.slides.slice(0, slideCount).map((s: any, idx: number) => ({
+              title: String(s?.title || `Slide ${idx + 1}`),
+              subtitle: s?.subtitle ? String(s.subtitle) : undefined,
+              layout: (['cover', 'cards', 'chart', 'timeline', 'split', 'quote', 'big-number', 'process', 'cta'].includes(s?.layout)
+                ? s.layout
+                : idx === 0
+                ? 'cover'
+                : 'cards') as any,
+              cards: Array.isArray(s?.bullets)
+                ? s.bullets.slice(0, 4).map((b: any, bi: number) => ({
+                    title: `Điểm ${bi + 1}`,
+                    body: String(b),
+                  }))
+                : undefined,
+            }));
+            setAiStatusNote('online');
+            onGenerate({
+              ...basePreset,
+              topic: topicText,
+              slides: generatedSlides,
+            });
+            setIsGenerating(false);
+            onClose();
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fall through to graceful local preset fallback
+    }
+
+    setAiStatusNote('offline');
+    const fallbackTpl = buildFallbackDeck(basePreset, topicText, slideCount);
+    onGenerate(fallbackTpl);
+    setIsGenerating(false);
+    setTimeout(() => onClose(), 300);
   };
 
   return (
@@ -514,8 +582,12 @@ export function AIDeckGeneratorModal({
         {/* Footer */}
         <div className="p-5 bg-slate-950/60 border-t border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs text-slate-400">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            Tự động tạo layout, thẻ highlight, biểu đồ & màu sắc
+            <span className={`w-2 h-2 rounded-full ${aiStatusNote === 'offline' ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'}`}></span>
+            {aiStatusNote === 'offline'
+              ? 'AI ngoại tuyến — đã dùng mẫu có sẵn'
+              : aiStatusNote === 'online'
+              ? 'Đã tạo bằng AI trực tuyến'
+              : 'Ưu tiên AI trực tuyến · tự fallback mẫu nếu ngoại tuyến'}
           </div>
 
           <div className="flex items-center gap-3">
