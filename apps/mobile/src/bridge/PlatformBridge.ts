@@ -18,7 +18,7 @@ export const GOOGLE_ANDROID_CLIENT_ID =
   '27218421232-hj4lvegr4u6bnpot1p9ircilepdhr564.apps.googleusercontent.com';
 // Set your Google OAuth "Web application" Client ID (same GCP project 27218421232) for Android requestIdToken().
 export const GOOGLE_WEB_CLIENT_ID = '';
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 
 export const DEFAULT_BANK: BankInfo = {
   bankCode: 'VPB',
@@ -42,6 +42,9 @@ const KEY_REMEMBER_EMAIL = 'talos_remember_email';
 
 const FETCH_TIMEOUT_MS = 25000;
 let inFlightRefresh: Promise<boolean> | null = null;
+let authEpoch = 0;
+let pendingGoogleTimer: number | null = null;
+let pendingGoogleReject: ((err: Error) => void) | null = null;
 
 async function prefGet(key: string): Promise<string | null> {
   try {
@@ -129,12 +132,14 @@ export const PlatformBridge = {
   },
 
   async saveTokens(accessToken: string, refreshToken: string, userId?: string) {
+    authEpoch += 1;
     await prefSet(KEY_ACCESS_TOKEN, accessToken);
     await prefSet(KEY_REFRESH_TOKEN, refreshToken);
     if (userId) await prefSet(KEY_USER_ID, userId);
   },
 
   async clearTokens() {
+    authEpoch += 1;
     await Promise.all([
       prefRemove(KEY_ACCESS_TOKEN),
       prefRemove(KEY_REFRESH_TOKEN),
@@ -194,6 +199,7 @@ export const PlatformBridge = {
 
   async tryRefreshToken(): Promise<boolean> {
     if (inFlightRefresh) return inFlightRefresh;
+    const startEpoch = authEpoch;
     inFlightRefresh = (async () => {
       const { userId, refreshToken } = await this.getTokens();
       if (!userId || !refreshToken) return false;
@@ -207,12 +213,14 @@ export const PlatformBridge = {
           },
           15000,
         );
+        if (authEpoch !== startEpoch) return false;
         if (res.status === 401 || res.status === 403) {
           await this.clearTokens();
           return false;
         }
         if (!res.ok) return false;
         const data = unwrapData<{ accessToken: string; refreshToken: string }>(await res.json());
+        if (authEpoch !== startEpoch) return false;
         if (data?.accessToken && data?.refreshToken) {
           await this.saveTokens(data.accessToken, data.refreshToken, userId);
           return true;
@@ -239,10 +247,18 @@ export const PlatformBridge = {
         body: { email: email.trim().toLowerCase(), password },
         auth: false,
       });
+      if (!data?.accessToken || !data?.refreshToken) {
+        throw new Error('Phản hồi đăng nhập từ server không hợp lệ.');
+      }
       await PlatformBridge.saveTokens(data.accessToken, data.refreshToken, data.user?.id);
-      const status = await PlatformBridge.license.getStatus();
-      await prefSet(KEY_USER_ID, status.user.id);
-      return status;
+      try {
+        const status = await PlatformBridge.license.getStatus();
+        if (status?.user?.id) await prefSet(KEY_USER_ID, status.user.id);
+        return status;
+      } catch (err) {
+        if (!data.user?.id) await PlatformBridge.clearTokens();
+        throw err;
+      }
     },
 
     async register(email: string, password: string, displayName: string) {
@@ -263,7 +279,10 @@ export const PlatformBridge = {
         body: { idToken },
         auth: false,
       });
-      await PlatformBridge.saveTokens(data.accessToken, data.refreshToken, data.licenseStatus?.user?.id);
+      if (!data?.accessToken || !data?.refreshToken || !data?.licenseStatus?.user?.id) {
+        throw new Error('Phản hồi đăng nhập Google từ server không hợp lệ.');
+      }
+      await PlatformBridge.saveTokens(data.accessToken, data.refreshToken, data.licenseStatus.user.id);
       return data.licenseStatus;
     },
 
@@ -277,13 +296,39 @@ export const PlatformBridge = {
           );
           return;
         }
-        const clientId = GOOGLE_WEB_CLIENT_ID || GOOGLE_ANDROID_CLIENT_ID;
-        const timer = window.setTimeout(() => {
+        if (!GOOGLE_WEB_CLIENT_ID) {
+          reject(
+            new Error(
+              'Chưa cấu hình GOOGLE_WEB_CLIENT_ID (loại Web application trong Google Cloud Console). Vui lòng đăng nhập bằng Email/Mật khẩu.',
+            ),
+          );
+          return;
+        }
+
+        // Cancel any previous pending Google sign-in attempt cleanly
+        if (pendingGoogleTimer !== null) {
+          window.clearTimeout(pendingGoogleTimer);
+          pendingGoogleTimer = null;
+        }
+        if (pendingGoogleReject) {
+          pendingGoogleReject(new Error('Đã hủy lượt đăng nhập Google trước đó.'));
+          pendingGoogleReject = null;
+        }
+
+        pendingGoogleReject = reject;
+        pendingGoogleTimer = window.setTimeout(() => {
+          pendingGoogleTimer = null;
+          pendingGoogleReject = null;
+          delete window.__onTalosGoogleSignIn;
           reject(new Error('Hết thời gian chờ đăng nhập Google.'));
         }, 120000);
 
         window.__onTalosGoogleSignIn = (raw: string) => {
-          window.clearTimeout(timer);
+          if (pendingGoogleTimer !== null) {
+            window.clearTimeout(pendingGoogleTimer);
+            pendingGoogleTimer = null;
+          }
+          pendingGoogleReject = null;
           delete window.__onTalosGoogleSignIn;
           try {
             const parsed = JSON.parse(raw);
@@ -298,9 +343,13 @@ export const PlatformBridge = {
         };
 
         try {
-          window.TalosNative.signInWithGoogle(clientId);
+          window.TalosNative.signInWithGoogle(GOOGLE_WEB_CLIENT_ID);
         } catch (err: any) {
-          window.clearTimeout(timer);
+          if (pendingGoogleTimer !== null) {
+            window.clearTimeout(pendingGoogleTimer);
+            pendingGoogleTimer = null;
+          }
+          pendingGoogleReject = null;
           delete window.__onTalosGoogleSignIn;
           reject(err);
         }

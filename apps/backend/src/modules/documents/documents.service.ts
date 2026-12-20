@@ -78,6 +78,12 @@ export class DocumentsService {
       throw new ForbiddenException('Not enough permissions to edit');
     }
 
+    if (dto.fileKey !== undefined && dto.fileKey !== null) {
+      if (typeof dto.fileKey !== 'string' || dto.fileKey.includes('..') || !dto.fileKey.startsWith(`user-${doc.ownerId}/`)) {
+        throw new ForbiddenException('Invalid fileKey for this document');
+      }
+    }
+
     return this.prisma.document.update({
       where: { id },
       data: {

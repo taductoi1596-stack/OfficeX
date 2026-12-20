@@ -95,16 +95,22 @@ export class AuthService {
   }
 
   async logout(userId: string, refreshToken: string) {
+    if (!refreshToken || typeof refreshToken !== 'string' || !refreshToken.trim()) {
+      throw new BadRequestException('refreshToken is required');
+    }
     await this.prisma.session.deleteMany({
       where: {
         userId,
-        refreshToken,
+        refreshToken: refreshToken.trim(),
       },
     });
     return { success: true };
   }
 
   async refreshTokens(userId: string, refreshToken: string) {
+    if (!userId || !refreshToken) {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
     const session = await this.prisma.session.findUnique({
       where: { refreshToken },
     });
@@ -114,12 +120,18 @@ export class AuthService {
     }
 
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !user.isActive || (user.licenseStatus && user.licenseStatus !== 'APPROVED' && user.licenseStatus !== 'UNLICENSED')) {
+    const role = String(user?.role || '').toUpperCase();
+    const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
+    const status = String(user?.licenseStatus || '').toUpperCase();
+    if (!user || !user.isActive || (!isAdmin && status && status !== 'APPROVED' && status !== 'UNLICENSED')) {
       throw new UnauthorizedException('User inactive or awaiting approval');
     }
 
-    // Rotate refresh token
-    await this.prisma.session.delete({ where: { id: session.id } });
+    // Atomic rotation to prevent TOCTOU double-refresh 500 errors
+    const del = await this.prisma.session.deleteMany({ where: { id: session.id, refreshToken } });
+    if (del.count !== 1) {
+      throw new UnauthorizedException('Refresh token already rotated');
+    }
 
     return this.generateTokens(user);
   }

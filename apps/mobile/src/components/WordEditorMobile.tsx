@@ -25,25 +25,68 @@ interface WordEditorMobileProps {
   fileName: string;
   initialHtml: string;
   onBack: () => void;
-  onSaveDraft: (title: string, html: string) => void;
+  onSaveDraft: (title: string, html: string) => Promise<void> | void;
+  onRegisterBackHandler?: (fn: (() => void) | null) => void;
   onOpenAi: (contextText: string) => void;
   onToast: (msg: string) => void;
 }
+
+const SAFE_HTML_TAGS = new Set([
+  'p', 'div', 'span', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
+  'h1', 'h2', 'h3', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'blockquote',
+]);
+const SAFE_CSS_PROPS = new Set(['color', 'background-color', 'font-size', 'font-weight', 'font-style', 'text-align', 'text-decoration']);
 
 function sanitizeHtml(raw: string): string {
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(raw || '', 'text/html');
-    doc.querySelectorAll('script, iframe, object, embed, link, meta, style').forEach((el) => el.remove());
-    doc.querySelectorAll('*').forEach((el) => {
+    const cleanNode = (node: Node) => {
+      if (node.nodeType === Node.TEXT_NODE) return;
+      if (node.nodeType !== Node.ELEMENT_NODE) {
+        node.parentNode?.removeChild(node);
+        return;
+      }
+      const el = node as HTMLElement;
+      const tag = el.tagName.toLowerCase();
+      if (['script', 'iframe', 'object', 'embed', 'link', 'meta', 'style', 'svg', 'math', 'form', 'button', 'input', 'textarea', 'select', 'noscript', 'template', 'base'].includes(tag)) {
+        el.remove();
+        return;
+      }
+      if (!SAFE_HTML_TAGS.has(tag)) {
+        // Unwrap unknown container tags keeping safe text children
+        const parent = el.parentNode;
+        if (parent) {
+          while (el.firstChild) parent.insertBefore(el.firstChild, el);
+          parent.removeChild(el);
+        }
+        return;
+      }
       for (const attr of Array.from(el.attributes)) {
         const name = attr.name.toLowerCase();
-        const val = attr.value.toLowerCase().trim();
-        if (name.startsWith('on') || ((name === 'href' || name === 'src') && val.startsWith('javascript:'))) {
+        if (name === 'colspan' || name === 'rowspan') {
+          const n = parseInt(attr.value, 10);
+          if (!Number.isFinite(n) || n < 1 || n > 20) el.removeAttribute(attr.name);
+        } else if (name === 'style') {
+          const safeDecls: string[] = [];
+          attr.value.split(';').forEach((decl) => {
+            const idx = decl.indexOf(':');
+            if (idx <= 0) return;
+            const prop = decl.slice(0, idx).trim().toLowerCase();
+            const val = decl.slice(idx + 1).trim();
+            if (SAFE_CSS_PROPS.has(prop) && val && !/url\s*\(|expression\s*\(|javascript:|data:|vbscript:/i.test(val.replace(/[\s\u0000-\u001F]/g, ''))) {
+              safeDecls.push(`${prop}:${val}`);
+            }
+          });
+          if (safeDecls.length > 0) el.setAttribute('style', safeDecls.join(';'));
+          else el.removeAttribute('style');
+        } else {
           el.removeAttribute(attr.name);
         }
       }
-    });
+      Array.from(el.childNodes).forEach(cleanNode);
+    };
+    Array.from(doc.body.childNodes).forEach(cleanNode);
     return doc.body.innerHTML;
   } catch {
     return '';
@@ -56,6 +99,7 @@ export default function WordEditorMobile({
   initialHtml,
   onBack,
   onSaveDraft,
+  onRegisterBackHandler,
   onOpenAi,
   onToast,
 }: WordEditorMobileProps) {
@@ -77,32 +121,38 @@ export default function WordEditorMobile({
     exec('insertHTML', html);
   };
 
-  const handleSave = (share = false) => {
+  const handleSave = async (share = false) => {
     const html = sanitizeHtml(editorRef.current?.innerHTML || '');
-    onSaveDraft(title, html);
+    await onSaveDraft(title, html);
     setDirty(false);
     if (!share) {
       onToast('Đã lưu bản nháp vào máy.');
     }
   };
 
-  const handleBack = () => {
+  const handleBack = async () => {
     if (dirty) {
       const html = sanitizeHtml(editorRef.current?.innerHTML || '');
-      onSaveDraft(title, html);
+      await onSaveDraft(title, html);
       onToast('Đã tự động lưu bản nháp.');
     }
     onBack();
   };
 
+  React.useEffect(() => {
+    onRegisterBackHandler?.(() => { void handleBack(); });
+    return () => onRegisterBackHandler?.(null);
+  });
+
   const handleExport = async () => {
     try {
       setBusy(true);
       const html = sanitizeHtml(editorRef.current?.innerHTML || '');
-      onSaveDraft(title, html);
+      await onSaveDraft(title, html);
       setDirty(false);
       const b64 = await exportWordToDocxBase64(title, html);
-      const outName = fileName.toLowerCase().endsWith('.docx') ? fileName : `${title || 'TalosDocument'}.docx`;
+      const base = (title || fileName.replace(/\.docx$/i, '') || 'TalosDocument').trim();
+      const outName = base.toLowerCase().endsWith('.docx') ? base : `${base}.docx`;
       await PlatformBridge.files.saveBinaryAndShare(
         outName,
         b64,
@@ -111,6 +161,7 @@ export default function WordEditorMobile({
       );
       onToast(`Đã xuất ${outName}`);
     } catch (err: any) {
+      if (/cancel/i.test(String(err?.message || err))) return;
       onToast(`Lỗi xuất DOCX: ${err?.message || err}`);
     } finally {
       setBusy(false);

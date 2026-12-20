@@ -401,20 +401,25 @@ const ExcelApp = () => {
           let tds = '';
           for (let col = 1; col <= maxC; col++) {
             const cell = rowsMap.get(r)!.get(col);
-            const raw = String(cell?.value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const raw = String(cell?.value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
             const f = cell?.format || {};
+            const safeCss = (v: unknown) => {
+              const s = String(v || '').replace(/[;"'<>\\]/g, '').trim();
+              return s && !/url\s*\(|expression\s*\(/i.test(s) ? s : '';
+            };
             const style = [
               f.fontWeight === 'bold' || f.bold ? 'font-weight:bold' : '',
               f.fontStyle === 'italic' || f.italic ? 'font-style:italic' : '',
-              f.color ? `color:${f.color}` : '',
-              f.backgroundColor ? `background:${f.backgroundColor}` : '',
-              f.textAlign ? `text-align:${f.textAlign}` : '',
+              safeCss(f.color) ? `color:${safeCss(f.color)}` : '',
+              safeCss(f.backgroundColor) ? `background:${safeCss(f.backgroundColor)}` : '',
+              safeCss(f.textAlign) ? `text-align:${safeCss(f.textAlign)}` : '',
             ].filter(Boolean).join(';');
             tds += `<td style="border:1px solid #cbd5e1;padding:4px 8px;${style}">${raw}</td>`;
           }
           return `<tr>${tds}</tr>`;
         }).join('');
-        return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${currentSheet.name}</title></head><body style="font-family:Calibri,Arial,sans-serif;padding:24px"><table style="border-collapse:collapse">${rowsHtml}</table></body></html>`;
+        const safeSheetTitle = String(currentSheet.name || 'Sheet1').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${safeSheetTitle}</title></head><body style="font-family:Calibri,Arial,sans-serif;padding:24px"><table style="border-collapse:collapse">${rowsHtml}</table></body></html>`;
       }
       if ((lower.endsWith('.md') || lower.endsWith('.txt')) && currentSheet) {
         return CsvParser.stringifyWorksheet(currentSheet, lower.endsWith('.md') ? ' | ' : '\t');
@@ -724,7 +729,7 @@ const ExcelApp = () => {
           cell.value = val;
         }
         if (rIdx === 0) {
-          cell.format = { ...(cell.format || {}), bold: true, backgroundColor: '#e2e8f0' };
+          cell.format = { ...(cell.format || {}), fontWeight: 'bold', backgroundColor: '#e2e8f0' };
         }
       });
     });

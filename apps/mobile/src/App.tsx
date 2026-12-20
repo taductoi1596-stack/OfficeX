@@ -70,6 +70,9 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
   const openFileRef = useRef<(name: string, buffer: ArrayBuffer) => Promise<void>>(async () => {});
+  const editorBackHandlerRef = useRef<(() => void) | null>(null);
+  const authReadyRef = useRef(false);
+  const pendingIntentFileRef = useRef<{ name: string; buffer: ArrayBuffer } | null>(null);
   const uiStateRef = useRef({ authModalOpen: false, aiOpen: false, hasEditor: false, tab: 'home' as TabId });
   uiStateRef.current = { authModalOpen, aiOpen, hasEditor: Boolean(activeEditor), tab };
 
@@ -101,7 +104,11 @@ export default function App() {
         } else if (st.aiOpen) {
           setAiOpen(false);
         } else if (st.hasEditor) {
-          setActiveEditor(null);
+          if (editorBackHandlerRef.current) {
+            editorBackHandlerRef.current();
+          } else {
+            setActiveEditor(null);
+          }
         } else if (st.tab !== 'home') {
           setTab('home');
         } else {
@@ -134,16 +141,31 @@ export default function App() {
       }
 
       PlatformBridge.shell.checkVersion().then(setVersionInfo).catch(() => {});
+      authReadyRef.current = true;
+      // Drain buffered cold-start intent file after startup license check completes
+      const queued = pendingIntentFileRef.current;
+      if (queued) {
+        pendingIntentFileRef.current = null;
+        await openFileRef.current(queued.name, queued.buffer);
+      }
     })();
 
-    // Listen for Android file open intents using a fresh ref (no stale licenseStatus closure)
+    // Listen for Android file open intents using fresh ref + buffer before auth check resolves
     const handleNativeFile = async (raw: string) => {
       try {
-        const payload = JSON.parse(raw) as { name: string; base64: string };
+        const payload = JSON.parse(raw) as { name?: string; base64?: string; error?: string };
+        if (payload?.error) {
+          showToast(payload.error);
+          return;
+        }
         if (!payload?.name || !payload?.base64) return;
         const bin = atob(payload.base64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        if (!authReadyRef.current) {
+          pendingIntentFileRef.current = { name: payload.name, buffer: bytes.buffer };
+          return;
+        }
         await openFileRef.current(payload.name, bytes.buffer);
       } catch (err: any) {
         showToast(`Không mở được tệp: ${err?.message || err}`);
@@ -381,6 +403,7 @@ export default function App() {
               fileName={activeEditor.fileName}
               initialHtml={activeEditor.wordHtml || '<p></p>'}
               onBack={() => setActiveEditor(null)}
+              onRegisterBackHandler={(fn) => { editorBackHandlerRef.current = fn; }}
               onSaveDraft={(t, html) => saveDraft('word', t, html, activeEditor.fileName, activeEditor.docId)}
               onOpenAi={(ctx) => openAiAssistant('word', ctx)}
               onToast={showToast}
@@ -393,6 +416,7 @@ export default function App() {
               fileName={activeEditor.fileName}
               initialSheets={activeEditor.excelSheets || buildExcelTemplateSheets('e_blank')}
               onBack={() => setActiveEditor(null)}
+              onRegisterBackHandler={(fn) => { editorBackHandlerRef.current = fn; }}
               onSaveDraft={(t, sheets) =>
                 saveDraft('excel', t, JSON.stringify(sheets), activeEditor.fileName, activeEditor.docId)
               }
@@ -407,6 +431,7 @@ export default function App() {
               fileName={activeEditor.fileName}
               initialSlides={activeEditor.pptSlides || buildPptTemplateSlides('p_blank')}
               onBack={() => setActiveEditor(null)}
+              onRegisterBackHandler={(fn) => { editorBackHandlerRef.current = fn; }}
               onSaveDraft={(t, slides) =>
                 saveDraft('powerpoint', t, JSON.stringify(slides), activeEditor.fileName, activeEditor.docId)
               }

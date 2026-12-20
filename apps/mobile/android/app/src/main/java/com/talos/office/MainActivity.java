@@ -1,5 +1,6 @@
 package com.talos.office;
 
+import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -10,6 +11,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.content.IntentCompat;
 import com.getcapacitor.BridgeActivity;
 import com.google.android.gms.auth.api.signin.GoogleSignIn;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
@@ -20,6 +22,7 @@ import com.google.android.gms.tasks.Task;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -50,7 +53,7 @@ public class MainActivity extends BridgeActivity {
                         obj.put("email", account.getEmail() != null ? account.getEmail() : "");
                     } else {
                         obj.put("ok", false);
-                        obj.put("error", "Không nhận được Google ID Token. Vui lòng tạo thêm OAuth Client ID loại Web application trong Google Cloud Console và cập nhật GOOGLE_WEB_CLIENT_ID.");
+                        obj.put("error", "Không nhận được Google ID Token. Vui lòng tạo OAuth Client ID loại Web application và cập nhật GOOGLE_WEB_CLIENT_ID.");
                     }
                     sendJsCallback("__onTalosGoogleSignIn", obj.toString());
                 } catch (ApiException e) {
@@ -99,56 +102,120 @@ public class MainActivity extends BridgeActivity {
         handleIncomingIntent(intent);
     }
 
+    private boolean isSupportedFileName(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".docx") || lower.endsWith(".xlsx") || lower.endsWith(".csv")
+            || lower.endsWith(".pptx") || lower.endsWith(".txt") || lower.endsWith(".md");
+    }
+
+    private void emitFileError(String msg) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("error", msg);
+            String json = obj.toString();
+            pendingIntentJson.set(json);
+            deliverPendingIntentToJs();
+        } catch (Exception ignored) {}
+    }
+
     private void handleIncomingIntent(Intent intent) {
-        if (intent == null) return;
+        if (intent == null || ioExecutor.isShutdown()) return;
         String action = intent.getAction();
         Uri uri = null;
         if (Intent.ACTION_VIEW.equals(action)) {
             uri = intent.getData();
         } else if (Intent.ACTION_SEND.equals(action)) {
-            uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri.class);
+            if (uri == null) {
+                ClipData clip = intent.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    uri = clip.getItemAt(0).getUri();
+                }
+            }
         }
         if (uri == null) return;
 
         final Uri targetUri = uri;
-        ioExecutor.execute(() -> {
-            try (InputStream in = getContentResolver().openInputStream(targetUri)) {
-                if (in == null) return;
+        try {
+            ioExecutor.execute(() -> {
                 String name = resolveFileName(targetUri);
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int total = 0;
-                int read;
-                while ((read = in.read(buf)) != -1) {
-                    total += read;
-                    if (total > MAX_INTENT_BYTES) {
+                if (!isSupportedFileName(name)) {
+                    emitFileError("Định dạng tệp chưa được hỗ trợ: " + name);
+                    return;
+                }
+                long declaredSize = resolveFileSize(targetUri);
+                if (declaredSize > MAX_INTENT_BYTES) {
+                    emitFileError("Tệp vượt quá giới hạn 15 MB.");
+                    return;
+                }
+                try (InputStream in = getContentResolver().openInputStream(targetUri)) {
+                    if (in == null) {
+                        emitFileError("Không đọc được tệp được chia sẻ.");
                         return;
                     }
-                    out.write(buf, 0, read);
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int total = 0;
+                    int read;
+                    while ((read = in.read(buf)) != -1) {
+                        total += read;
+                        if (total > MAX_INTENT_BYTES) {
+                            emitFileError("Tệp vượt quá giới hạn 15 MB.");
+                            return;
+                        }
+                        out.write(buf, 0, read);
+                    }
+                    JSONObject obj = new JSONObject();
+                    obj.put("name", name);
+                    obj.put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+                    pendingIntentJson.set(obj.toString());
+                    deliverPendingIntentToJs();
+                } catch (Exception e) {
+                    emitFileError("Lỗi đọc tệp: " + e.getMessage());
                 }
-                JSONObject obj = new JSONObject();
-                obj.put("name", name);
-                obj.put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
-                String json = obj.toString();
-                pendingIntentJson.set(json);
-                sendJsCallback("__onTalosOpenFileIntent", json);
-            } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {}
+    }
+
+    // Consume pendingIntentJson atomically inside UI thread runnable to prevent double delivery
+    private void deliverPendingIntentToJs() {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) return;
+        webView.post(() -> {
+            String json = pendingIntentJson.getAndSet("");
+            if (json == null || json.isEmpty()) return;
+            String quoted = JSONObject.quote(json);
+            webView.evaluateJavascript(
+                "if (window.__onTalosOpenFileIntent) { window.__onTalosOpenFileIntent(" + quoted + "); }",
+                null
+            );
         });
     }
 
+    private long resolveFileSize(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (idx >= 0 && !cursor.isNull(idx)) return cursor.getLong(idx);
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
     private String resolveFileName(Uri uri) {
-        String ext = ".docx";
+        String ext = "";
         try {
             String mime = getContentResolver().getType(uri);
             if (mime != null) {
-                if (mime.contains("spreadsheetml")) ext = ".xlsx";
+                if (mime.contains("wordprocessingml")) ext = ".docx";
+                else if (mime.contains("spreadsheetml")) ext = ".xlsx";
                 else if (mime.contains("presentationml")) ext = ".pptx";
                 else if (mime.contains("csv")) ext = ".csv";
                 else if (mime.contains("text/plain")) ext = ".txt";
             }
         } catch (Exception ignored) {}
 
-        String name = "document" + ext;
+        String name = ext.isEmpty() ? "document.bin" : "document" + ext;
         try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);

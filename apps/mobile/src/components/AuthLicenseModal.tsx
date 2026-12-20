@@ -49,44 +49,64 @@ export default function AuthLicenseModal({
   const reqGenRef = useRef(0);
   const emailRef = useRef(email);
   emailRef.current = email;
+  const baselineLicenseRef = useRef<{ canAccess: boolean; expiresAt: number }>({
+    canAccess: false,
+    expiresAt: 0,
+  });
+  const pollInFlightRef = useRef(false);
 
   useEffect(() => {
     if (open) {
       setError('');
       setInfo('');
       setQrFailed(false);
+      baselineLicenseRef.current = {
+        canAccess: Boolean(licenseStatus?.canAccessApps),
+        expiresAt: Number(licenseStatus?.user?.expiresAt || 0),
+      };
       PlatformBridge.getRememberedEmail().then((saved) => {
         if (saved && !emailRef.current) setEmail(saved);
       });
     } else {
-      // Reset transient sensitive fields when modal closes
+      // Reset transient sensitive fields & stale payment UI when modal closes
       reqGenRef.current += 1;
       setPassword('');
       setResetCode('');
       setNewPassword('');
       setForgotStep(1);
       setTab('login');
+      setPaymentReq(null);
+      setSelectedPlan(null);
+      setQrFailed(false);
       setError('');
       setInfo('');
     }
   }, [open]);
 
   // Auto-poll activation status every 8 seconds while awaiting Admin approval
+  // Compares against baseline snapshot so already-VIP users renewing don't falsely auto-close!
   useEffect(() => {
     if (!open || !paymentReq || paymentReq.status !== 'awaiting_approval') return;
     const gen = reqGenRef.current;
     const timer = window.setInterval(async () => {
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
       try {
         const status = await PlatformBridge.license.getStatus();
         if (gen !== reqGenRef.current) return;
         onAuthChange(status);
-        if (status.canAccessApps) {
-          onToast('Bản quyền đã được Admin kích hoạt!');
+        const base = baselineLicenseRef.current;
+        const newlyActivated = !base.canAccess && status.canAccessApps;
+        const extended = Number(status.user?.expiresAt || 0) > base.expiresAt;
+        if (newlyActivated || extended) {
+          onToast(extended ? 'Đã gia hạn bản quyền thành công!' : 'Bản quyền đã được Admin kích hoạt!');
           setPaymentReq(null);
           onClose();
         }
       } catch {
         // ignore transient polling errors
+      } finally {
+        pollInFlightRef.current = false;
       }
     }, 8000);
     return () => window.clearInterval(timer);
@@ -218,6 +238,10 @@ export default function AuthLicenseModal({
       setError('');
       setQrFailed(false);
       setSelectedPlan(plan);
+      baselineLicenseRef.current = {
+        canAccess: Boolean(licenseStatus?.canAccessApps),
+        expiresAt: Number(licenseStatus?.user?.expiresAt || 0),
+      };
       const res = await PlatformBridge.license.createPaymentRequest(plan.id);
       if (gen !== reqGenRef.current) return;
       setPaymentReq(res.request);
@@ -255,8 +279,11 @@ export default function AuthLicenseModal({
       const status = await PlatformBridge.license.getStatus();
       if (gen !== reqGenRef.current) return;
       onAuthChange(status);
-      if (status.canAccessApps) {
-        onToast('Bản quyền đã được kích hoạt!');
+      const base = baselineLicenseRef.current;
+      const newlyActivated = !base.canAccess && status.canAccessApps;
+      const extended = Number(status.user?.expiresAt || 0) > base.expiresAt;
+      if (newlyActivated || extended || (!paymentReq && status.canAccessApps)) {
+        onToast(extended ? 'Đã gia hạn bản quyền thành công!' : 'Bản quyền đã được kích hoạt!');
         onClose();
       } else {
         onToast(`Trạng thái hiện tại: ${status.timeRemaining.formatted}`);
@@ -272,19 +299,24 @@ export default function AuthLicenseModal({
   const handleSwitchAccount = async () => {
     if (busy) return;
     reqGenRef.current += 1;
-    await PlatformBridge.auth.logout();
-    setPaymentReq(null);
-    setSelectedPlan(null);
-    setEmail('');
-    setPassword('');
-    setFullName('');
-    setResetCode('');
-    setNewPassword('');
-    setForgotStep(1);
-    setTab('login');
-    setError('');
-    setInfo('');
-    onAuthChange(null);
+    setBusy(true);
+    try {
+      await PlatformBridge.auth.logout();
+      setPaymentReq(null);
+      setSelectedPlan(null);
+      setEmail('');
+      setPassword('');
+      setFullName('');
+      setResetCode('');
+      setNewPassword('');
+      setForgotStep(1);
+      setTab('login');
+      setError('');
+      setInfo('');
+      onAuthChange(null);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const copyText = (val: string, label: string) => {

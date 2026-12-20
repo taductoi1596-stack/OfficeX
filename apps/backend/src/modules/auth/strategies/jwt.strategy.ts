@@ -22,7 +22,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       where: { id: payload.sub },
     });
 
-    if (!user || !user.isActive || user.licenseStatus === 'BLOCKED' || user.licenseStatus === 'REJECTED') {
+    const status = String(user?.licenseStatus || '').toUpperCase();
+    if (!user || !user.isActive || status === 'BLOCKED' || status === 'REJECTED') {
       throw new UnauthorizedException('User inactive or blocked');
     }
 

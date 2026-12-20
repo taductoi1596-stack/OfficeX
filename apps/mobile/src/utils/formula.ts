@@ -2,6 +2,7 @@
 
 const MAX_RANGE_CELLS = 10000;
 const STRICT_NUM_RE = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+const ERROR_RE = /^#(ERR|CYCLE|NAME\?|RANGE!|DIV\/0!|REF!|VALUE!|N\/A|NUM!)/;
 const SUPPORTED_FNS = new Set(['SUM', 'AVERAGE', 'AVG', 'MIN', 'MAX', 'COUNT', 'ROUND', 'ABS']);
 
 export function colIndexToLetter(index: number): string {
@@ -37,7 +38,36 @@ function parseCellRef(ref: string): { r: number; c: number } | null {
 }
 
 function isErrorValue(val: string): boolean {
-  return /^#(ERR|CYCLE|NAME\?|RANGE!|DIV\/0!)/.test(val);
+  return ERROR_RE.test(val.trim());
+}
+
+function findInnermostFunctionCall(expr: string): { name: string; start: number; end: number; argsText: string } | null {
+  // Scan left-to-right for the first function call whose argument parens are balanced and contain no nested function calls
+  const nameRe = /([A-Z][A-Z0-9_]*)\(/gi;
+  let match: RegExpExecArray | null;
+  let lastValid: { name: string; start: number; end: number; argsText: string } | null = null;
+  while ((match = nameRe.exec(expr)) !== null) {
+    const start = match.index;
+    const openIdx = match.index + match[0].length - 1;
+    let depth = 1;
+    let i = openIdx + 1;
+    while (i < expr.length && depth > 0) {
+      if (expr[i] === '(') depth++;
+      else if (expr[i] === ')') depth--;
+      i++;
+    }
+    if (depth === 0) {
+      const candidate = {
+        name: match[1].toUpperCase(),
+        start,
+        end: i,
+        argsText: expr.slice(openIdx + 1, i - 1),
+      };
+      // Prefer the deepest/rightmost call so nested calls evaluate inside-out
+      lastValid = candidate;
+    }
+  }
+  return lastValid;
 }
 
 function expandRange(
@@ -45,16 +75,26 @@ function expandRange(
   rows: string[][],
   visited: Set<string>,
 ): { nums: number[]; error?: string } {
-  const parts = rangeStr.split(':');
+  const trimmed = rangeStr.trim();
+  if (!trimmed) return { nums: [] };
+  if (isErrorValue(trimmed)) return { nums: [], error: trimmed };
+
+  const parts = trimmed.split(':');
   if (parts.length !== 2) {
-    const ref = parseCellRef(rangeStr);
-    if (!ref) {
-      const n = parseStrictNumber(rangeStr);
+    const ref = parseCellRef(trimmed);
+    if (ref) {
+      const v = evaluateCellValue(rows, ref.r, ref.c, visited);
+      if (isErrorValue(v)) return { nums: [], error: v };
+      const n = parseStrictNumber(v);
       return { nums: n !== null ? [n] : [] };
     }
-    const v = evaluateCellValue(rows, ref.r, ref.c, visited);
-    if (isErrorValue(v)) return { nums: [], error: v };
-    const n = parseStrictNumber(v);
+    const directNum = parseStrictNumber(trimmed);
+    if (directNum !== null) return { nums: [directNum] };
+
+    // Evaluate arbitrary sub-expression (e.g. 1+2, 1/0, ROUND(A1,0))
+    const evaluated = evalFormulaExpr(trimmed, rows, visited);
+    if (isErrorValue(evaluated)) return { nums: [], error: evaluated };
+    const n = parseStrictNumber(evaluated);
     return { nums: n !== null ? [n] : [] };
   }
 
@@ -175,66 +215,10 @@ function evalArithmetic(expr: string): number | string {
   return result;
 }
 
-function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>): string {
-  let expr = rawExpr.trim();
-  if (!expr) return '';
-
-  // Resolve functions iteratively (innermost first)
-  let guard = 0;
-  while (guard++ < 30) {
-    const fnMatch = expr.match(/([A-Z][A-Z0-9_]*)\(([^()]*)\)/i);
-    if (!fnMatch) break;
-    const fnName = fnMatch[1].toUpperCase();
-    if (!SUPPORTED_FNS.has(fnName)) {
-      return '#NAME?';
-    }
-    const argParts = splitTopLevelArgs(fnMatch[2]);
-    let replaced = '0';
-
-    if (fnName === 'SUM' || fnName === 'AVERAGE' || fnName === 'AVG' || fnName === 'MIN' || fnName === 'MAX' || fnName === 'COUNT') {
-      const vals: number[] = [];
-      for (const p of argParts) {
-        const res = expandRange(p, rows, visited);
-        if (res.error) return res.error;
-        vals.push(...res.nums);
-      }
-      if (fnName === 'SUM') {
-        replaced = String(vals.reduce((s, v) => s + v, 0));
-      } else if (fnName === 'AVERAGE' || fnName === 'AVG') {
-        replaced = vals.length ? String(vals.reduce((s, v) => s + v, 0) / vals.length) : '0';
-      } else if (fnName === 'MIN') {
-        replaced = vals.length ? String(Math.min(...vals)) : '0';
-      } else if (fnName === 'MAX') {
-        replaced = vals.length ? String(Math.max(...vals)) : '0';
-      } else {
-        replaced = String(vals.length);
-      }
-    } else if (fnName === 'ROUND') {
-      const vStr = evalFormulaExpr(argParts[0] || '0', rows, visited);
-      if (isErrorValue(vStr)) return vStr;
-      const dStr = evalFormulaExpr(argParts[1] || '0', rows, visited);
-      if (isErrorValue(dStr)) return dStr;
-      const v = parseStrictNumber(vStr);
-      const dRaw = parseStrictNumber(dStr);
-      if (v === null || dRaw === null) return '#ERR';
-      const d = Math.max(-10, Math.min(10, Math.trunc(dRaw)));
-      const factor = Math.pow(10, d);
-      const rounded = Math.round((v + Number.EPSILON) * factor) / factor;
-      replaced = Number.isFinite(rounded) ? String(rounded) : '0';
-    } else if (fnName === 'ABS') {
-      const vStr = evalFormulaExpr(argParts[0] || '0', rows, visited);
-      if (isErrorValue(vStr)) return vStr;
-      const v = parseStrictNumber(vStr);
-      if (v === null) return '#ERR';
-      replaced = String(Math.abs(v));
-    }
-
-    expr = expr.slice(0, fnMatch.index!) + replaced + expr.slice(fnMatch.index! + fnMatch[0].length);
-  }
-
-  // Replace cell refs with evaluated numbers; propagate errors immediately
+function replaceCellRefs(expr: string, rows: string[][], visited: Set<string>): { expr: string; error?: string } {
   let refErr: string | null = null;
-  expr = expr.replace(/\$?[A-Z]+\$?\d+/gi, (tok) => {
+  // Negative lookbehind prevents matching scientific notation exponents like e2 inside 1e2 or 1.5e3
+  const replaced = expr.replace(/(?<![0-9.])\$?[A-Z]+\$?\d+/gi, (tok) => {
     const ref = parseCellRef(tok);
     if (!ref) return '0';
     const val = evaluateCellValue(rows, ref.r, ref.c, visited);
@@ -245,9 +229,87 @@ function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>
     const n = parseStrictNumber(val);
     return n !== null ? String(n) : '0';
   });
-  if (refErr) return refErr;
+  return refErr ? { expr: replaced, error: refErr } : { expr: replaced };
+}
 
-  const num = evalArithmetic(expr);
+function roundHalfAwayFromZero(v: number, digits: number): number {
+  const d = Math.max(-10, Math.min(10, Math.trunc(digits)));
+  const factor = Math.pow(10, d);
+  const sign = v < 0 ? -1 : 1;
+  const scaled = Number((Math.abs(v) * factor).toPrecision(12));
+  const rounded = (sign * Math.round(scaled)) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>): string {
+  let expr = rawExpr.trim();
+  if (!expr) return '';
+  if (isErrorValue(expr)) return expr;
+
+  // Resolve functions iteratively (inside-out with balanced paren matching)
+  let guard = 0;
+  while (guard++ < 30) {
+    const call = findInnermostFunctionCall(expr);
+    if (!call) break;
+    if (!SUPPORTED_FNS.has(call.name)) {
+      return '#NAME?';
+    }
+    const argParts = splitTopLevelArgs(call.argsText);
+    let replaced = '0';
+
+    if (
+      call.name === 'SUM' ||
+      call.name === 'AVERAGE' ||
+      call.name === 'AVG' ||
+      call.name === 'MIN' ||
+      call.name === 'MAX' ||
+      call.name === 'COUNT'
+    ) {
+      const vals: number[] = [];
+      for (const p of argParts) {
+        const res = expandRange(p, rows, visited);
+        if (res.error) return res.error;
+        vals.push(...res.nums);
+      }
+      if (call.name === 'SUM') {
+        replaced = String(vals.reduce((s, v) => s + v, 0));
+      } else if (call.name === 'AVERAGE' || call.name === 'AVG') {
+        replaced = vals.length ? String(vals.reduce((s, v) => s + v, 0) / vals.length) : '0';
+      } else if (call.name === 'MIN') {
+        replaced = vals.length ? String(Math.min(...vals)) : '0';
+      } else if (call.name === 'MAX') {
+        replaced = vals.length ? String(Math.max(...vals)) : '0';
+      } else {
+        replaced = String(vals.length);
+      }
+    } else if (call.name === 'ROUND') {
+      if (argParts.length < 1 || argParts.length > 2) return '#ERR';
+      const vStr = evalFormulaExpr(argParts[0], rows, visited);
+      if (isErrorValue(vStr)) return vStr;
+      const dStr = argParts[1] !== undefined ? evalFormulaExpr(argParts[1], rows, visited) : '0';
+      if (isErrorValue(dStr)) return dStr;
+      const v = parseStrictNumber(vStr);
+      const dRaw = parseStrictNumber(dStr);
+      if (v === null || dRaw === null) return '#ERR';
+      const rounded = roundHalfAwayFromZero(v, dRaw);
+      replaced = Number.isFinite(rounded) ? String(rounded) : '0';
+    } else if (call.name === 'ABS') {
+      if (argParts.length !== 1) return '#ERR';
+      const vStr = evalFormulaExpr(argParts[0], rows, visited);
+      if (isErrorValue(vStr)) return vStr;
+      const v = parseStrictNumber(vStr);
+      if (v === null) return '#ERR';
+      replaced = String(Math.abs(v));
+    }
+
+    expr = expr.slice(0, call.start) + replaced + expr.slice(call.end);
+  }
+
+  // Replace cell refs safely (ignoring scientific notation exponents)
+  const sub = replaceCellRefs(expr, rows, visited);
+  if (sub.error) return sub.error;
+
+  const num = evalArithmetic(sub.expr);
   if (typeof num === 'string') return num;
   return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(4)));
 }
@@ -276,7 +338,7 @@ export function formatCellDisplay(val: string): string {
   if (STRICT_NUM_RE.test(val.trim())) {
     const num = Number(val);
     if (Math.abs(num) >= 1000) {
-      return num.toLocaleString('vi-VN');
+      return num.toLocaleString('vi-VN', { maximumFractionDigits: 4 });
     }
     return String(num);
   }

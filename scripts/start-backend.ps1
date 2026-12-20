@@ -44,5 +44,6 @@ if ($Build -or -not (Test-Path (Join-Path $backendDir 'dist\main.js'))) {
   if ($LASTEXITCODE -ne 0) { throw "Backend build failed with code $LASTEXITCODE" }
 }
 
-Write-Host '[INFO] Starting Talos Office Backend on port 4000...' -ForegroundColor Cyan
+if (-not $env:NODE_ENV) { $env:NODE_ENV = 'production' }
+Write-Host "[INFO] Starting Talos Office Backend on port 4000 (NODE_ENV=$env:NODE_ENV)..." -ForegroundColor Cyan
 node (Join-Path $backendDir 'dist\main.js')

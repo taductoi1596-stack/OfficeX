@@ -20,7 +20,8 @@ interface PowerPointEditorMobileProps {
   fileName: string;
   initialSlides: SlideItem[];
   onBack: () => void;
-  onSaveDraft: (title: string, slides: SlideItem[]) => void;
+  onSaveDraft: (title: string, slides: SlideItem[]) => Promise<void> | void;
+  onRegisterBackHandler?: (fn: (() => void) | null) => void;
   onOpenAi: (contextText: string) => void;
   onToast: (msg: string) => void;
 }
@@ -40,6 +41,7 @@ export default function PowerPointEditorMobile({
   initialSlides,
   onBack,
   onSaveDraft,
+  onRegisterBackHandler,
   onOpenAi,
   onToast,
 }: PowerPointEditorMobileProps) {
@@ -84,21 +86,31 @@ export default function PowerPointEditorMobile({
     setActiveIdx((i) => Math.max(0, i - 1));
   };
 
-  const handleBack = () => {
+  const handleBack = async () => {
+    if (presenting) {
+      setPresenting(false);
+      return;
+    }
     if (dirty) {
-      onSaveDraft(title, slides);
+      await onSaveDraft(title, slides);
       onToast('Đã tự động lưu bản nháp bài thuyết trình.');
     }
     onBack();
   };
 
+  React.useEffect(() => {
+    onRegisterBackHandler?.(() => { void handleBack(); });
+    return () => onRegisterBackHandler?.(null);
+  });
+
   const handleExport = async () => {
     try {
       setBusy(true);
-      onSaveDraft(title, slides);
+      await onSaveDraft(title, slides);
       setDirty(false);
       const b64 = await exportPptToPptxBase64(slides);
-      const outName = fileName.toLowerCase().endsWith('.pptx') ? fileName : `${title || 'TalosSlides'}.pptx`;
+      const base = (title || fileName.replace(/\.pptx$/i, '') || 'TalosSlides').trim();
+      const outName = base.toLowerCase().endsWith('.pptx') ? base : `${base}.pptx`;
       await PlatformBridge.files.saveBinaryAndShare(
         outName,
         b64,
@@ -107,6 +119,7 @@ export default function PowerPointEditorMobile({
       );
       onToast(`Đã xuất ${outName}`);
     } catch (err: any) {
+      if (/cancel/i.test(String(err?.message || err))) return;
       onToast(`Lỗi xuất PPTX: ${err?.message || err}`);
     } finally {
       setBusy(false);

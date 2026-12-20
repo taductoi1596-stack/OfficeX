@@ -34,6 +34,7 @@ extraResources:
     filter:
       - "**/*.ps1"
       - "**/*.cmd"
+      - "!uninstall-*.cmd"
   # Icons ứng dụng
   - from: "../../resources/icons"
     to: "icons"

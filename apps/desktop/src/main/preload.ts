@@ -98,7 +98,13 @@ contextBridge.exposeInMainWorld('ipc', {
 
 contextBridge.exposeInMainWorld('electronAPI', {
   invoke: safeInvoke,
-  invokeRaw: (request: any) => ipcRenderer.invoke('ipc-invoke', request),
+  invokeRaw: (request: any) => {
+    const channel = request?.channel;
+    if (typeof channel !== 'string' || !ALLOWED_INVOKE_CHANNELS.has(channel) || channel === 'ipc-invoke') {
+      return Promise.reject(new Error(`Blocked IPC channel: ${String(channel)}`));
+    }
+    return ipcRenderer.invoke('ipc-invoke', request);
+  },
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   onRequestClose: (callback: () => void) => {
     const sub = () => callback();

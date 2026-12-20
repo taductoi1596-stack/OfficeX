@@ -252,6 +252,10 @@ export class MobileService {
         reject(new Error(`Invalid URL: ${urlStr}`));
         return;
       }
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+        reject(new Error(`Unsupported URL protocol: ${u.protocol}`));
+        return;
+      }
       const lib = u.protocol === 'https:' ? https : http;
       const req = lib.request(
         {
@@ -391,11 +395,14 @@ export class MobileService {
         }
       }
     };
+    let closedErr: Error | null = null;
     const onError = (e: Error) => {
+      closedErr = e;
       while (waiters.length) waiters.shift()?.rej(e);
     };
     const onClose = () => {
-      while (waiters.length) waiters.shift()?.rej(new Error('SMTP connection closed unexpectedly'));
+      if (!closedErr) closedErr = new Error('SMTP connection closed unexpectedly');
+      while (waiters.length) waiters.shift()?.rej(closedErr);
     };
 
     const attachSocket = (sock: net.Socket | tls.TLSSocket) => {
@@ -411,12 +418,19 @@ export class MobileService {
 
     attachSocket(socket);
     await new Promise<void>((res, rej) => {
-      socket.once(cfg.secure ? 'secureConnect' : 'connect', () => res());
+      const onConnect = () => {
+        socket.removeListener('error', rej);
+        res();
+      };
+      socket.once(cfg.secure ? 'secureConnect' : 'connect', onConnect);
       socket.once('error', rej);
       socket.setTimeout(15000, () => socket.destroy(new Error('SMTP timeout')));
     });
 
-    const wait = () => new Promise<{ code: number; text: string }>((res, rej) => waiters.push({ res, rej }));
+    const wait = () => {
+      if (closedErr) return Promise.reject(closedErr);
+      return new Promise<{ code: number; text: string }>((res, rej) => waiters.push({ res, rej }));
+    };
     const cmd = async (line: string, codes: number[]) => {
       socket.write(`${line}\r\n`);
       const r = await wait();
@@ -435,16 +449,22 @@ export class MobileService {
           throw new Error('SMTP server does not advertise STARTTLS; refusing plaintext AUTH');
         }
         await cmd('STARTTLS', [220]);
+        socket.setTimeout(0);
         detachSocket(socket);
         const tlsSock = tls.connect({ socket, servername: cfg.host, rejectUnauthorized: true });
         await new Promise<void>((res, rej) => {
-          tlsSock.once('secureConnect', () => res());
+          const onSec = () => {
+            tlsSock.removeListener('error', rej);
+            res();
+          };
+          tlsSock.once('secureConnect', onSec);
           tlsSock.once('error', rej);
           tlsSock.setTimeout(15000, () => tlsSock.destroy(new Error('SMTP STARTTLS timeout')));
         });
         socket = tlsSock;
         buf = '';
         lines = [];
+        closedErr = null;
         attachSocket(socket);
         ehlo = await cmd('EHLO talos-office.local', [250]);
       }
@@ -469,14 +489,24 @@ export class MobileService {
     }
   }
 
-  private getAllowedGoogleClientIds(): string[] {
-    return [
+  private async getAllowedGoogleClientIds(): Promise<string[]> {
+    const ids = new Set<string>();
+    for (const raw of [
       process.env.GOOGLE_ANDROID_CLIENT_ID,
       process.env.GOOGLE_WEB_CLIENT_ID,
       process.env.GOOGLE_CLIENT_ID,
-    ]
-      .map((s) => String(s || '').trim())
-      .filter(Boolean);
+    ]) {
+      const clean = String(raw || '').trim();
+      if (clean) ids.add(clean);
+    }
+    if (ids.size === 0) {
+      const dbCfg = await this.getSystemConfigDoc('google_oauth_config');
+      for (const raw of [dbCfg?.clientId, dbCfg?.androidClientId, dbCfg?.webClientId]) {
+        const clean = String(raw || '').trim();
+        if (clean) ids.add(clean);
+      }
+    }
+    return Array.from(ids);
   }
 
   // ── Google Sign-In Verification (Android / Desktop ID Token) ───────────────
@@ -485,7 +515,7 @@ export class MobileService {
       throw new BadRequestException('idToken is required');
     }
 
-    const allowedClientIds = this.getAllowedGoogleClientIds();
+    const allowedClientIds = await this.getAllowedGoogleClientIds();
     if (allowedClientIds.length === 0) {
       throw new InternalServerErrorException('Google OAuth client IDs are not configured on server');
     }
@@ -648,8 +678,25 @@ export class MobileService {
     if (!rawUser?.resetCodeHash || !rawUser?.resetCodeExpiresAt) {
       throw new BadRequestException('Mã xác nhận không hợp lệ hoặc chưa được yêu cầu.');
     }
-    const attempts = Number(rawUser.resetAttempts || 0);
-    if (attempts >= RESET_MAX_ATTEMPTS) {
+
+    const expMs = toEpochMs(rawUser.resetCodeExpiresAt);
+    if (!Number.isFinite(expMs) || expMs < Date.now()) {
+      throw new BadRequestException('Mã xác nhận đã hết hạn.');
+    }
+
+    // Atomically consume an attempt BEFORE verifying hash so concurrent guesses cannot bypass lockout
+    const incRes: any = await (this.prisma as any).$runCommandRaw({
+      update: 'User',
+      updates: [{
+        q: {
+          _id: rawUser._id,
+          resetCodeHash: rawUser.resetCodeHash,
+          $or: [{ resetAttempts: { $lt: RESET_MAX_ATTEMPTS } }, { resetAttempts: { $exists: false } }],
+        },
+        u: { $inc: { resetAttempts: 1 } },
+      }],
+    });
+    if (Number(incRes?.nModified ?? incRes?.n ?? 0) !== 1) {
       await (this.prisma as any).$runCommandRaw({
         update: 'User',
         updates: [{
@@ -660,37 +707,37 @@ export class MobileService {
       throw new BadRequestException('Đã vượt quá số lần thử sai. Vui lòng yêu cầu mã mới.');
     }
 
-    const expMs = toEpochMs(rawUser.resetCodeExpiresAt);
-    if (!Number.isFinite(expMs) || expMs < Date.now()) {
-      throw new BadRequestException('Mã xác nhận đã hết hạn.');
-    }
     const expected = Buffer.from(String(rawUser.resetCodeHash), 'hex');
     const actual = Buffer.from(crypto.createHash('sha256').update(cleanCode).digest('hex'), 'hex');
     if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-      const nextAttempts = attempts + 1;
-      await (this.prisma as any).$runCommandRaw({
-        update: 'User',
-        updates: [{
-          q: { _id: rawUser._id },
-          u: nextAttempts >= RESET_MAX_ATTEMPTS
-            ? { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } }
-            : { $set: { resetAttempts: nextAttempts } },
-        }],
-      });
+      if (Number(rawUser.resetAttempts || 0) + 1 >= RESET_MAX_ATTEMPTS) {
+        await (this.prisma as any).$runCommandRaw({
+          update: 'User',
+          updates: [{
+            q: { _id: rawUser._id },
+            u: { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } },
+          }],
+        });
+      }
       throw new BadRequestException('Mã xác nhận không chính xác.');
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
-    await (this.prisma as any).$runCommandRaw({
+    const updRes: any = await (this.prisma as any).$runCommandRaw({
       update: 'User',
       updates: [{
-        q: { _id: rawUser._id },
+        q: { _id: rawUser._id, resetCodeHash: rawUser.resetCodeHash },
         u: {
           $set: { passwordHash, updatedAt: { $date: new Date().toISOString() } },
           $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' },
         },
       }],
     });
+    if (Number(updRes?.nModified ?? updRes?.n ?? 0) !== 1) {
+      throw new BadRequestException('Mã xác nhận đã được sử dụng hoặc hết hạn.');
+    }
+    // Revoke existing sessions after password change
+    await this.prisma.session.deleteMany({ where: { userId: String(rawUser._id) } }).catch(() => {});
     return { success: true, message: 'Đặt lại mật khẩu thành công!' };
   }
 
@@ -765,6 +812,9 @@ export class MobileService {
     }
     if (doc.status === 'rejected') {
       throw new ConflictException('Đơn thanh toán này đã bị từ chối.');
+    }
+    if (doc.status === 'approving') {
+      throw new ConflictException('Đơn thanh toán đang được Admin xử lý.');
     }
     if (doc.status === 'awaiting_approval') {
       return {
@@ -846,7 +896,7 @@ export class MobileService {
       update: 'PaymentRequests',
       updates: [{
         q: { _id: doc._id, status: { $in: ['pending', 'awaiting_approval'] } },
-        u: { $set: { status: 'approving', updatedAt: { $date: nowIso } } },
+        u: { $set: { status: 'approving', approvingAt: { $date: nowIso }, updatedAt: { $date: nowIso } } },
       }],
     });
     const claimed = Number(claim?.nModified ?? claim?.n ?? 0);
@@ -854,6 +904,7 @@ export class MobileService {
       throw new ConflictException(`Đơn ${doc._id} đang được xử lý hoặc đã hoàn tất.`);
     }
 
+    let userUpdated = false;
     try {
       const target = await this.prisma.user.findUnique({ where: { id: doc.userId } });
       if (!target) throw new NotFoundException('Không tìm thấy user.');
@@ -875,6 +926,7 @@ export class MobileService {
           licenseKey: target.licenseKey || `WPS-2026-${crypto.randomBytes(8).toString('hex').toUpperCase()}`,
         },
       });
+      userUpdated = true;
       await (this.prisma as any).$runCommandRaw({
         update: 'User',
         updates: [{ q: { _id: target.id }, u: { $unset: { lastAutoUninstallAt: '' } } }],
@@ -884,19 +936,27 @@ export class MobileService {
         update: 'PaymentRequests',
         updates: [{
           q: { _id: doc._id },
-          u: { $set: { status: 'approved', resolvedAt: { $date: new Date().toISOString() }, updatedAt: { $date: new Date().toISOString() } } },
+          u: {
+            $set: { status: 'approved', resolvedAt: { $date: new Date().toISOString() }, updatedAt: { $date: new Date().toISOString() } },
+            $unset: { approvingAt: '' },
+          },
         }],
       });
       return { success: true, message: `Đã duyệt đơn ${doc._id} cho ${doc.email}.` };
     } catch (err) {
-      // Roll back claim so Admin can retry
-      await (this.prisma as any).$runCommandRaw({
-        update: 'PaymentRequests',
-        updates: [{
-          q: { _id: doc._id, status: 'approving' },
-          u: { $set: { status: doc.status || 'awaiting_approval', updatedAt: { $date: new Date().toISOString() } } },
-        }],
-      }).catch(() => {});
+      // ONLY roll back claim if User update did NOT already succeed (prevents double-credit!)
+      if (!userUpdated) {
+        await (this.prisma as any).$runCommandRaw({
+          update: 'PaymentRequests',
+          updates: [{
+            q: { _id: doc._id, status: 'approving' },
+            u: {
+              $set: { status: doc.status || 'awaiting_approval', updatedAt: { $date: new Date().toISOString() } },
+              $unset: { approvingAt: '' },
+            },
+          }],
+        }).catch(() => {});
+      }
       throw err;
     }
   }
@@ -918,13 +978,16 @@ export class MobileService {
     }
 
     const nowIso = new Date().toISOString();
-    await (this.prisma as any).$runCommandRaw({
+    const rejRes: any = await (this.prisma as any).$runCommandRaw({
       update: 'PaymentRequests',
       updates: [{
         q: { _id: doc._id, status: { $in: ['pending', 'awaiting_approval'] } },
         u: { $set: { status: 'rejected', resolvedAt: { $date: nowIso }, updatedAt: { $date: nowIso } } },
       }],
     });
+    if (Number(rejRes?.nModified ?? rejRes?.n ?? 0) !== 1) {
+      throw new ConflictException(`Đơn ${cleanId} đang được xử lý hoặc đã hoàn tất.`);
+    }
     return { success: true, message: `Đã từ chối đơn ${cleanId}.` };
   }
 
@@ -960,7 +1023,10 @@ export class MobileService {
     const candidates: Array<{ url: string; token: string }> = [];
     const pub = aiCfg?.publicOllamaUrl ? normalizeBaseUrl(String(aiCfg.publicOllamaUrl)) : '';
     const fb = aiCfg?.fallbackOllamaUrl ? normalizeBaseUrl(String(aiCfg.fallbackOllamaUrl)) : 'http://127.0.0.1:11434';
-    if (pub) candidates.push({ url: pub, token: publicToken });
+    if (pub) {
+      const isSafeTokenTarget = /^https:\/\//i.test(pub) || /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(pub);
+      candidates.push({ url: pub, token: isSafeTokenTarget ? publicToken : '' });
+    }
     if (fb && fb !== pub) candidates.push({ url: fb, token: '' });
 
     let lastErr: any = null;
@@ -993,6 +1059,7 @@ export class MobileService {
           if (typeof reply === 'string') {
             return { model, reply };
           }
+          lastErr = new Error('AI server returned empty/unsupported payload format');
         } catch (err: any) {
           lastErr = err;
           if (![404, 405, 500].includes(err?.statusCode)) break;
@@ -1004,11 +1071,11 @@ export class MobileService {
 
   getMobileVersionInfo() {
     return {
-      version: process.env.MOBILE_APP_VERSION || '1.0.1',
+      version: process.env.MOBILE_APP_VERSION || '1.0.2',
       minVersion: process.env.MOBILE_MIN_VERSION || '1.0.0',
       releasedAt: process.env.MOBILE_RELEASED_AT || DEFAULT_RELEASED_AT,
       downloadUrl: process.env.MOBILE_DOWNLOAD_URL || 'https://github.com/taductoi1596-stack/OfficeX/releases/latest',
-      notes: 'Talos Office Android v1.0.1 — Vá lỗi bảo mật, xuất PPTX/XLSX/DOCX chuẩn OOXML, sửa tên file tiếng Việt & hỗ trợ nút Back Android.',
+      notes: 'Talos Office Android v1.0.2 — Vá công thức khoa học/SUM/ROUND, PPTX chuẩn MS PowerPoint, sửa Back/Intent & polling gia hạn VIP.',
     };
   }
 }

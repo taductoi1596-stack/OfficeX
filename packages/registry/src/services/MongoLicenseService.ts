@@ -523,10 +523,8 @@ export class MongoLicenseService {
     if (account.status === 'blocked' || account.status === 'rejected') {
       return { success: true, message: genericMsg };
     }
-    const lastReqMs = document.resetRequestedAt instanceof Date
-      ? document.resetRequestedAt.getTime()
-      : Number(document.resetRequestedAt || 0);
-    if (Number.isFinite(lastReqMs) && lastReqMs > 0 && Date.now() - lastReqMs < 60_000) {
+    const lastReqMs = toEpoch(document.resetRequestedAt);
+    if (lastReqMs > 0 && Date.now() - lastReqMs < 60_000) {
       return { success: true, message: genericMsg };
     }
     const code = String(crypto.randomInt(100000, 1000000));
@@ -577,40 +575,49 @@ export class MongoLicenseService {
     if (!document || !document.resetCodeHash || !document.resetCodeExpiresAt) {
       return { success: false, message: 'Mã xác nhận không hợp lệ hoặc chưa được yêu cầu.' };
     }
-    const attempts = Number(document.resetAttempts || 0);
-    if (attempts >= 5) {
+    const expiresMs = toEpoch(document.resetCodeExpiresAt);
+    if (expiresMs <= 0 || expiresMs < Date.now()) {
+      return { success: false, message: 'Mã xác nhận đã hết hạn. Vui lòng yêu cầu mã mới.' };
+    }
+    // Atomically increment resetAttempts BEFORE checking hash to block concurrent brute-force
+    const incDoc = await users.findOneAndUpdate(
+      {
+        _id: document._id,
+        resetCodeHash: document.resetCodeHash,
+        $or: [{ resetAttempts: { $lt: 5 } }, { resetAttempts: { $exists: false } }],
+      },
+      { $inc: { resetAttempts: 1 } },
+      { returnDocument: 'after' },
+    );
+    if (!incDoc) {
       await users.updateOne(
         { _id: document._id },
         { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } },
       );
       return { success: false, message: 'Đã vượt quá số lần thử sai. Vui lòng yêu cầu mã mới.' };
     }
-    const expiresMs = document.resetCodeExpiresAt instanceof Date
-      ? document.resetCodeExpiresAt.getTime()
-      : Number(document.resetCodeExpiresAt);
-    if (!Number.isFinite(expiresMs) || expiresMs < Date.now()) {
-      return { success: false, message: 'Mã xác nhận đã hết hạn. Vui lòng yêu cầu mã mới.' };
-    }
     const expected = Buffer.from(document.resetCodeHash, 'hex');
     const actual = Buffer.from(crypto.createHash('sha256').update(trimmedCode).digest('hex'), 'hex');
     if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-      const nextAttempts = attempts + 1;
-      await users.updateOne(
-        { _id: document._id },
-        nextAttempts >= 5
-          ? { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } }
-          : { $set: { resetAttempts: nextAttempts } },
-      );
+      if (Number(incDoc.resetAttempts || 0) >= 5) {
+        await users.updateOne(
+          { _id: document._id },
+          { $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' } },
+        );
+      }
       return { success: false, message: 'Mã xác nhận không chính xác.' };
     }
     const passwordHash = await bcrypt.hash(newPassword, 12);
-    await users.updateOne(
-      { _id: document._id },
+    const updRes = await users.updateOne(
+      { _id: document._id, resetCodeHash: document.resetCodeHash },
       {
         $set: { passwordHash, updatedAt: new Date() },
         $unset: { resetCodeHash: '', resetCodeExpiresAt: '', resetRequestedAt: '', resetAttempts: '' },
       },
     );
+    if (updRes.modifiedCount !== 1) {
+      return { success: false, message: 'Mã xác nhận đã được sử dụng hoặc hết hạn.' };
+    }
     return { success: true, message: 'Đặt lại mật khẩu thành công! Bạn có thể đăng nhập bằng mật khẩu mới.' };
   }
 
@@ -903,6 +910,9 @@ export class MongoLicenseService {
     if (existing.status === 'rejected') {
       return { success: false, message: 'Đơn thanh toán này đã bị từ chối.', request: this.toPaymentRecord(existing) };
     }
+    if (existing.status === 'approving') {
+      return { success: false, message: 'Đơn thanh toán đang được Admin xử lý.', request: this.toPaymentRecord(existing) };
+    }
     if (existing.status === 'awaiting_approval') {
       return { success: true, message: `Đơn ${existing._id} đã được gửi tới Quản trị viên, vui lòng chờ đối chiếu.`, request: this.toPaymentRecord(existing) };
     }
@@ -967,6 +977,7 @@ export class MongoLicenseService {
       return { success: false, message: `Đơn ${reqDoc._id} đang được xử lý hoặc đã hoàn tất.` };
     }
 
+    let userUpdated = false;
     try {
       const users = await getUserCollection();
       const target = await users.findOne({ _id: reqDoc.userId });
@@ -993,13 +1004,16 @@ export class MongoLicenseService {
       }
 
       await users.updateOne({ _id: target._id }, { $set, $unset: { lastAutoUninstallAt: '' } });
+      userUpdated = true;
       await col.updateOne({ _id: reqDoc._id }, { $set: { status: 'approved', resolvedAt: new Date(), updatedAt: new Date() } });
       return {
         success: true,
         message: `Đã duyệt đơn ${reqDoc._id} và kích hoạt ${plan.name} cho ${reqDoc.email}!`,
       };
     } catch (err) {
-      await col.updateOne({ _id: reqDoc._id, status: 'approving' }, { $set: { status: prevStatus, updatedAt: new Date() } }).catch(() => {});
+      if (!userUpdated) {
+        await col.updateOne({ _id: reqDoc._id, status: 'approving' }, { $set: { status: prevStatus, updatedAt: new Date() } }).catch(() => {});
+      }
       throw err;
     }
   }
@@ -1011,8 +1025,16 @@ export class MongoLicenseService {
     const col = await this.getPaymentCollection();
     const reqDoc = await col.findOne({ _id: String(requestId || '').trim() });
     if (!reqDoc) return { success: false, message: 'Không tìm thấy đơn thanh toán.' };
+    if (reqDoc.status === 'approved') return { success: false, message: 'Không thể từ chối đơn đã được duyệt.' };
+    if (reqDoc.status === 'approving') return { success: false, message: 'Đơn đang được xử lý, vui lòng thử lại sau.' };
     const now = new Date();
-    await col.updateOne({ _id: reqDoc._id }, { $set: { status: 'rejected', resolvedAt: now, updatedAt: now } });
+    const res = await col.updateOne(
+      { _id: reqDoc._id, status: { $in: ['pending', 'awaiting_approval'] } },
+      { $set: { status: 'rejected', resolvedAt: now, updatedAt: now } },
+    );
+    if (res.modifiedCount !== 1) {
+      return { success: false, message: 'Đơn đã thay đổi trạng thái trước đó.' };
+    }
     return { success: true, message: `Đã từ chối đơn thanh toán ${reqDoc._id}.` };
   }
 

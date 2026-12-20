@@ -474,7 +474,11 @@ lifecycle.bootstrap(async () => {
             };
           }
 
+          const ALLOWED_LAUNCH_APPS = new Set(['word', 'excel', 'powerpoint', 'ai', 'launcher', 'settings', 'updater', 'recovery-ui']);
           const appId = typeof payload === 'string' ? payload : (payload as any)?.appId;
+          if (typeof appId !== 'string' || !ALLOWED_LAUNCH_APPS.has(appId)) {
+            return { success: false, message: 'Ứng dụng không hợp lệ.' };
+          }
           const documentPath = typeof payload === 'object' ? (payload as any)?.filePath : undefined;
           const templateId = typeof payload === 'object' ? (payload as any)?.template : undefined;
           if (documentPath) {
@@ -507,8 +511,16 @@ lifecycle.bootstrap(async () => {
         console.log(`[AppManager] mode=${isPackaged ? 'packaged' : 'dev'} workspaceRoot=${workspaceRoot}`);
         const installerService = new WindowsAppInstallerService(workspaceRoot);
 
+        const ALLOWED_MANAGED_APPS = new Set(['word', 'excel', 'powerpoint', 'ai', 'suite']);
         registerBoth('app-manager:install', async (payload: any) => {
           const appId = typeof payload === 'string' ? payload : (payload?.appId || payload?.id);
+          if (typeof appId !== 'string' || !ALLOWED_MANAGED_APPS.has(appId)) {
+            return { success: false, message: 'Mã ứng dụng không hợp lệ.' };
+          }
+          const lic = await licenseService.getStatus();
+          if (!lic.isLoggedIn || (!lic.canAccessApps && !lic.isAdmin)) {
+            return { success: false, message: 'Vui lòng đăng nhập và có bản quyền hợp lệ để cài đặt ứng dụng.' };
+          }
           console.log('[IPC:AppManager] Installing app:', appId);
           const result = await installerService.installApp(appId);
           if (result.success) {
@@ -519,6 +531,9 @@ lifecycle.bootstrap(async () => {
 
         registerBoth('app-manager:uninstall', async (payload: any) => {
           const appId = typeof payload === 'string' ? payload : (payload?.appId || payload?.id);
+          if (typeof appId !== 'string' || !ALLOWED_MANAGED_APPS.has(appId)) {
+            return { success: false, message: 'Mã ứng dụng không hợp lệ.' };
+          }
           console.log('[IPC:AppManager] Uninstalling app:', appId);
           const result = await installerService.uninstallApp(appId);
           if (result.success) {
@@ -888,12 +903,19 @@ lifecycle.bootstrap(async () => {
         // ── App Reinstall Handler (uninstall + install in sequence) ──────────
         registerBoth('app-manager:reinstall', async (payload: any) => {
           const appId = typeof payload === 'string' ? payload : (payload?.appId || payload?.id);
+          if (typeof appId !== 'string' || !ALLOWED_MANAGED_APPS.has(appId)) {
+            return { success: false, message: 'Mã ứng dụng không hợp lệ.' };
+          }
+          const lic = await licenseService.getStatus();
+          if (!lic.isLoggedIn || (!lic.canAccessApps && !lic.isAdmin)) {
+            return { success: false, message: 'Vui lòng đăng nhập và có bản quyền hợp lệ để cài đặt lại ứng dụng.' };
+          }
           console.log('[IPC:AppManager] Reinstalling app:', appId);
-          // Step 1: uninstall cleanly
-          await installerService.uninstallApp(appId);
-          // Small delay to let Windows release file handles
+          const unRes = await installerService.uninstallApp(appId);
+          if (!unRes?.success) {
+            return { success: false, message: unRes?.message || 'Gỡ cài đặt cũ thất bại.' };
+          }
           await new Promise((r) => setTimeout(r, 800));
-          // Step 2: install fresh
           const result = await installerService.installApp(appId);
           if (result.success) {
             notificationService.show('Cài đặt lại thành công', `${appId.toUpperCase()} đã được cài đặt lại vào Windows!`);
@@ -1049,7 +1071,6 @@ lifecycle.bootstrap(async () => {
             const printers = await win.webContents.getPrintersAsync();
             const targetName = options?.printer || options?.deviceName;
             const matchedPrinter = printers.find((p: any) => p.name === targetName || p.displayName === targetName)
-              || printers.find((p: any) => p.name.toLowerCase().includes('brother') || p.name.toLowerCase().includes('printer'))
               || printers.find((p: any) => p.isDefault)
               || printers[0];
 
@@ -1070,7 +1091,7 @@ lifecycle.bootstrap(async () => {
               console.log('[Electron Print Result]', success, failureReason);
               // Do not re-open the dialog when the user simply pressed Cancel.
               const reason = String(failureReason || '');
-              if (!success && reason && !/cancel/i.test(reason)) {
+              if (!success && reason && !/cancel/i.test(reason) && !win.isDestroyed()) {
                 console.log('[Electron Print Fallback] Retrying with default printer dialog...');
                 win.webContents.print({ silent: false, printBackground: true });
               }
@@ -1078,7 +1099,9 @@ lifecycle.bootstrap(async () => {
             return true;
           } catch (err) {
             console.error('[Electron Print Exception]', err);
-            win.webContents.print({ silent: false, printBackground: true });
+            if (!win.isDestroyed()) {
+              win.webContents.print({ silent: false, printBackground: true });
+            }
             return false;
           }
         });
@@ -1089,11 +1112,23 @@ lifecycle.bootstrap(async () => {
         });
 
         registerBoth('update:setFeedUrl', async (payload: any) => {
+          const lic = await licenseService.getStatus();
+          if (!lic.isAdmin) {
+            return { success: false, message: 'Chỉ Admin mới có quyền thay đổi Update Feed URL.', feedUrl: updateService.getFeedUrl() };
+          }
           const url = typeof payload === 'string' ? payload : payload?.url;
           if (url && typeof url === 'string') {
-            updateService.setFeedUrl(url.trim());
+            try {
+              const parsed = new URL(url.trim());
+              if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))) {
+                return { success: false, message: 'Feed URL phải sử dụng HTTPS.', feedUrl: updateService.getFeedUrl() };
+              }
+              updateService.setFeedUrl(parsed.toString());
+            } catch {
+              return { success: false, message: 'Feed URL không hợp lệ.', feedUrl: updateService.getFeedUrl() };
+            }
           }
-          return { feedUrl: updateService.getFeedUrl() };
+          return { success: true, feedUrl: updateService.getFeedUrl() };
         });
 
         let updaterReadyResolve: (() => void) | null = null;
@@ -1256,7 +1291,6 @@ lifecycle.bootstrap(async () => {
             const printers = await win.webContents.getPrintersAsync();
             const targetName = options?.printer || options?.deviceName;
             const matchedPrinter = printers.find((p: any) => p.name === targetName || p.displayName === targetName)
-              || printers.find((p: any) => p.name.toLowerCase().includes('brother') || p.name.toLowerCase().includes('printer'))
               || printers.find((p: any) => p.isDefault)
               || printers[0];
 
@@ -1277,7 +1311,7 @@ lifecycle.bootstrap(async () => {
               console.log('[Electron Print Result]', success, failureReason);
               // Do not re-open the dialog when the user simply pressed Cancel.
               const reason = String(failureReason || '');
-              if (!success && reason && !/cancel/i.test(reason)) {
+              if (!success && reason && !/cancel/i.test(reason) && !win.isDestroyed()) {
                 console.log('[Electron Print Fallback] Retrying with default printer dialog...');
                 win.webContents.print({ silent: false, printBackground: true });
               }
@@ -1285,7 +1319,9 @@ lifecycle.bootstrap(async () => {
             return true;
           } catch (err) {
             console.error('[Electron Print Exception]', err);
-            win.webContents.print({ silent: false, printBackground: true });
+            if (!win.isDestroyed()) {
+              win.webContents.print({ silent: false, printBackground: true });
+            }
             return false;
           }
         });
@@ -1433,11 +1469,13 @@ lifecycle.bootstrap(async () => {
               javascript: false,
             },
           });
+          const tmpHtmlPath = path.join(app.getPath('temp'), `talos-pdf-${Date.now()}-${Math.random().toString(36).slice(2)}.html`);
           try {
-            await hiddenWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+            await fsPromises.writeFile(tmpHtmlPath, html, 'utf-8');
+            await hiddenWin.loadFile(tmpHtmlPath);
             const pdfBuffer = await hiddenWin.webContents.printToPDF({
               printBackground: true,
-              marginsType: 0,
+              margins: { marginType: 'default' },
               pageSize: (payload?.pageSize as any) || 'A4',
               landscape: payload?.orientation === 'landscape',
             });
@@ -1452,6 +1490,7 @@ lifecycle.bootstrap(async () => {
             return { success: false, error: err?.message || String(err) };
           } finally {
             try { if (!hiddenWin.isDestroyed()) hiddenWin.destroy(); } catch {}
+            try { await fsPromises.unlink(tmpHtmlPath); } catch {}
           }
         });
 

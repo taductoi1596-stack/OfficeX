@@ -2823,15 +2823,17 @@ export const App = () => {
                                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                                     : req.status === 'awaiting_approval'
                                       ? 'bg-amber-500/20 text-amber-300 border-amber-500/30 animate-pulse'
-                                      : req.status === 'rejected'
-                                        ? 'bg-red-500/20 text-red-300 border-red-500/30'
-                                        : 'bg-slate-700/50 text-slate-300 border-slate-600'
+                                      : req.status === 'approving'
+                                        ? 'bg-blue-500/20 text-blue-300 border-blue-500/30 animate-pulse'
+                                        : req.status === 'rejected'
+                                          ? 'bg-red-500/20 text-red-300 border-red-500/30'
+                                          : 'bg-slate-700/50 text-slate-300 border-slate-600'
                                 }`}>
-                                  {req.status === 'approved' ? 'Đã duyệt' : req.status === 'awaiting_approval' ? 'Chờ duyệt CK' : req.status === 'rejected' ? 'Đã từ chối' : 'Chưa báo CK'}
+                                  {req.status === 'approved' ? 'Đã duyệt' : req.status === 'awaiting_approval' ? 'Chờ duyệt CK' : req.status === 'approving' ? 'Đang xử lý...' : req.status === 'rejected' ? 'Đã từ chối' : 'Chưa báo CK'}
                                 </span>
                               </td>
                               <td className="px-4 py-3 text-right space-x-2">
-                                {req.status !== 'approved' && req.status !== 'rejected' && (
+                                {req.status !== 'approved' && req.status !== 'rejected' && req.status !== 'approving' && (
                                   <>
                                     <button
                                       onClick={() => void handleApprovePayment(req.id)}
@@ -2960,7 +2962,9 @@ export const App = () => {
                       const isRejected = u.status === 'rejected';
                       const isAdmin = u.role === 'admin';
 
-                      const plan = SUBSCRIPTION_PLANS.find((p) => p.id === u.planId) || { name: u.planId };
+                      const plan = u.planId === 'none'
+                        ? { name: 'Chưa chọn gói' }
+                        : SUBSCRIPTION_PLANS.find((p) => p.id === u.planId) || { name: u.planId || 'Chưa chọn gói' };
                       const remainingMs = isApproved ? Math.max(0, (u.expiresAt || 0) - Date.now()) : 0;
                       const remainingDays = Math.floor(remainingMs / (1000 * 60 * 60 * 24));
 
@@ -3654,9 +3658,11 @@ export const App = () => {
                         </div>
                       </div>
 
-                      {activePaymentOrder.status === 'awaiting_approval' ? (
+                      {activePaymentOrder.status === 'awaiting_approval' || activePaymentOrder.status === 'approving' ? (
                         <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs text-center font-semibold">
-                          ✓ Đã gửi yêu cầu xác nhận đơn <strong>{activePaymentOrder.transferContent}</strong> tới Admin. Vui lòng chờ Admin đối chiếu và kích hoạt!
+                          ✓ {activePaymentOrder.status === 'approving'
+                            ? `Đơn ${activePaymentOrder.transferContent} đang được Admin xử lý kích hoạt...`
+                            : <>Đã gửi yêu cầu xác nhận đơn <strong>{activePaymentOrder.transferContent}</strong> tới Admin. Vui lòng chờ Admin đối chiếu và kích hoạt!</>}
                         </div>
                       ) : (
                         <button

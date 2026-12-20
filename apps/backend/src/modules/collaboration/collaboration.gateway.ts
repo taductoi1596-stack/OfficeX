@@ -70,8 +70,9 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
     }
     const collab = await this.prisma.collaboration.findUnique({
       where: { documentId_userId: { documentId, userId } },
+      include: { document: { select: { isDeleted: true } } },
     });
-    if (!collab) {
+    if (!collab || collab.document?.isDeleted) {
       return { event: 'join-error', data: { message: 'Forbidden: no access to document' } };
     }
     client.join(`doc-${documentId}`);

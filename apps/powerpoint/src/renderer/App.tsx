@@ -453,29 +453,45 @@ export const PPTApp = () => {
       const pres = presentationRef.current;
       const w = pres.slideWidth || 960;
       const h = pres.slideHeight || 540;
-      const escHtml = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const escHtml = (s: string) =>
+        String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      const safeCss = (s: string | undefined, fallback: string) => {
+        const clean = String(s || '').replace(/[;"'<>\\]/g, '').trim();
+        return clean && !/url\s*\(|expression\s*\(/i.test(clean) ? clean : fallback;
+      };
+      const safeImgSrc = (url: string) => {
+        const u = String(url || '').trim();
+        return /^(data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,|https?:\/\/)/i.test(u) ? escHtml(u) : '';
+      };
       container.innerHTML = pres.slides.map(slide => {
         const shapesHtml = [...slide.shapes]
           .sort((a, b) => (a.format?.zIndex || 0) - (b.format?.zIndex || 0))
           .map(s => {
             const f = s.format || {};
-            const rot = f.rotation ? `transform:rotate(${f.rotation}deg);` : '';
+            const rot = Number.isFinite(Number(f.rotation)) && f.rotation ? `transform:rotate(${Number(f.rotation)}deg);` : '';
             if (s.type === 'image' && s.imageUrl) {
-              return `<img src="${s.imageUrl}" style="position:absolute;left:${s.x}px;top:${s.y}px;width:${s.width}px;height:${s.height}px;object-fit:contain;${rot}" />`;
+              const src = safeImgSrc(s.imageUrl);
+              if (!src) return '';
+              return `<img src="${src}" style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;object-fit:contain;${rot}" />`;
             }
             if (s.type === 'table' && Array.isArray(s.tableData)) {
               const rowsHtml = s.tableData.map(row =>
-                `<tr>${row.map(c => `<td style="border:1px solid ${f.borderColor || '#cbd5e1'};padding:4px;text-align:center;">${escHtml(String(c ?? ''))}</td>`).join('')}</tr>`
+                `<tr>${row.map(c => `<td style="border:1px solid ${safeCss(f.borderColor, '#cbd5e1')};padding:4px;text-align:center;">${escHtml(String(c ?? ''))}</td>`).join('')}</tr>`
               ).join('');
-              return `<table style="position:absolute;left:${s.x}px;top:${s.y}px;width:${s.width}px;height:${s.height}px;border-collapse:collapse;font-size:12px;background:${f.fillColor || '#fff'};${rot}"><tbody>${rowsHtml}</tbody></table>`;
+              return `<table style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;border-collapse:collapse;font-size:12px;background:${safeCss(f.fillColor, '#fff')};${rot}"><tbody>${rowsHtml}</tbody></table>`;
             }
             const radius = s.type === 'circle' || s.type === 'ellipse' ? 'border-radius:9999px;' : s.type === 'rounded-rect' ? 'border-radius:12px;' : '';
             const textHtml = Array.isArray(f.textRuns) && f.textRuns.length > 0
-              ? f.textRuns.map((r, ri) => `${r.isParagraphStart && ri > 0 ? '<br/>' : ''}<span style="font-family:${r.fontFamily || f.fontFamily || 'Inter'};font-size:${r.fontSize || f.fontSize || 18}px;font-weight:${r.bold ? 'bold' : 'normal'};font-style:${r.italic ? 'italic' : 'normal'};color:${r.color || f.color || '#0f172a'}">${escHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`).join('')
+              ? f.textRuns.map((r, ri) => `${r.isParagraphStart && ri > 0 ? '<br/>' : ''}<span style="font-family:${safeCss(r.fontFamily || f.fontFamily, 'Inter')};font-size:${Number(r.fontSize || f.fontSize || 18)}px;font-weight:${r.bold ? 'bold' : 'normal'};font-style:${r.italic ? 'italic' : 'normal'};color:${safeCss(r.color || f.color, '#0f172a')}">${escHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`).join('')
               : escHtml(s.content || '');
-            return `<div style="position:absolute;left:${s.x}px;top:${s.y}px;width:${s.width}px;height:${s.height}px;background:${f.fillGradient || f.fillColor || 'transparent'};border:${f.borderWidth || 0}px solid ${f.borderColor || 'transparent'};color:${f.color || '#0f172a'};font-family:${f.fontFamily || 'Inter'},sans-serif;font-size:${f.fontSize || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-align:${f.textAlign || 'left'};white-space:pre-wrap;padding:8px;box-sizing:border-box;${radius}${rot}">${textHtml}</div>`;
+            return `<div style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;background:${safeCss(f.fillGradient || f.fillColor, 'transparent')};border:${Number(f.borderWidth) || 0}px solid ${safeCss(f.borderColor, 'transparent')};color:${safeCss(f.color, '#0f172a')};font-family:${safeCss(f.fontFamily, 'Inter')},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-align:${safeCss(f.textAlign, 'left')};white-space:pre-wrap;padding:8px;box-sizing:border-box;${radius}${rot}">${textHtml}</div>`;
           }).join('');
-        return `<div class="ox-page-box" style="position:relative;width:${w}px;height:${h}px;background:${slide.background || '#fff'};overflow:hidden;page-break-after:always;">${shapesHtml}</div>`;
+        return `<div class="ox-page-box" style="position:relative;width:${Number(w) || 960}px;height:${Number(h) || 540}px;background:${safeCss(slide.background, '#fff')};overflow:hidden;page-break-after:always;">${shapesHtml}</div>`;
       }).join('');
     };
     const unsubPrintFinish = () => {

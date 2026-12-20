@@ -95,11 +95,21 @@ export class WindowFactory {
 
     // Intercept external window popups and open in user's default browser (Chrome/Edge)
     win.webContents.setWindowOpenHandler(({ url }) => {
-      if ((url.startsWith('http://') || url.startsWith('https://')) && !url.includes('localhost') && !url.includes('127.0.0.1')) {
-        require('electron').shell.openExternal(url);
-        return { action: 'deny' };
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          const host = parsed.hostname.toLowerCase();
+          const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+          if (!isLoopback) {
+            require('electron').shell.openExternal(parsed.toString());
+            return { action: 'deny' };
+          }
+          return { action: 'allow' };
+        }
+      } catch {
+        // Deny malformed or non-HTTP(S) schemes (javascript:, file:, etc.)
       }
-      return { action: 'allow' };
+      return { action: 'deny' };
     });
 
     // Intercept window close on document windows: let renderer ask to save if modified

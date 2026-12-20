@@ -2,8 +2,10 @@ import JSZip from 'jszip';
 import type { ExcelSheetData, SlideItem } from '../types';
 import { colIndexToLetter, evaluateCellValue } from './formula';
 
+// Strip XML 1.0 illegal control characters before escaping
 function xmlEsc(s: string): string {
-  return s
+  return String(s ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -21,16 +23,21 @@ function uint8ToBase64(bytes: Uint8Array): string {
 }
 
 function hexColor(raw: string | undefined, fallback: string): string {
-  const m = String(raw || '').match(/#?([0-9a-f]{6})/i);
-  return m ? m[1].toUpperCase() : fallback;
+  const s = String(raw || '').trim();
+  const m6 = s.match(/#?([0-9a-f]{6})$/i);
+  if (m6) return m6[1].toUpperCase();
+  const m3 = s.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+  if (m3) return `${m3[1]}${m3[1]}${m3[2]}${m3[2]}${m3[3]}${m3[3]}`.toUpperCase();
+  return fallback;
 }
 
 function sanitizeSheetName(name: string, index: number, used: Set<string>): string {
   let base = (name || `Sheet${index + 1}`)
     .replace(/[\\/?*[\]:]/g, ' ')
+    .replace(/^'+|'+$/g, '')
     .trim()
     .slice(0, 28);
-  if (!base) base = `Sheet${index + 1}`;
+  if (!base || base.toLowerCase() === 'history') base = `Sheet${index + 1}`;
   let candidate = base;
   let suffix = 2;
   while (used.has(candidate.toLowerCase())) {
@@ -40,12 +47,19 @@ function sanitizeSheetName(name: string, index: number, used: Set<string>): stri
   return candidate;
 }
 
-// ── DOCX Import / Export (preserves tables, headings, runs, lists, align) ──
+function checkXmlParseError(doc: Document, label: string) {
+  if (doc.getElementsByTagName('parsererror').length > 0) {
+    throw new Error(`Tệp ${label} bị lỗi cấu trúc XML.`);
+  }
+}
+
+// ── DOCX Import / Export (preserves nested tables, colspan, fontSize, lists) ─
 interface RunFmt {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
   color?: string;
+  halfPtSize?: number;
 }
 
 function buildRunXml(text: string, fmt: RunFmt): string {
@@ -55,6 +69,9 @@ function buildRunXml(text: string, fmt: RunFmt): string {
   if (fmt.italic) props.push('<w:i/>');
   if (fmt.underline) props.push('<w:u w:val="single"/>');
   if (fmt.color) props.push(`<w:color w:val="${fmt.color}"/>`);
+  if (fmt.halfPtSize && Number.isFinite(fmt.halfPtSize)) {
+    props.push(`<w:sz w:val="${Math.max(12, Math.min(144, Math.round(fmt.halfPtSize)))}"/>`);
+  }
   const rPr = props.length ? `<w:rPr>${props.join('')}</w:rPr>` : '';
   return `<w:r>${rPr}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>`;
 }
@@ -90,8 +107,14 @@ function collectInlineRuns(node: Node, inherited: RunFmt): string[] {
         .map((x) => parseInt(x, 10).toString(16).padStart(2, '0'))
         .join('')
         .toUpperCase();
-    } else if (/^#[0-9a-f]{6}$/i.test(el.style.color)) {
-      nextFmt.color = el.style.color.slice(1).toUpperCase();
+    } else if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(el.style.color.trim())) {
+      nextFmt.color = hexColor(el.style.color, '0F172A');
+    }
+  }
+  if (el.style?.fontSize) {
+    const px = parseFloat(el.style.fontSize);
+    if (Number.isFinite(px) && px > 0) {
+      nextFmt.halfPtSize = px * 1.5; // px -> half-points
     }
   }
   el.childNodes.forEach((child) => runs.push(...collectInlineRuns(child, nextFmt)));
@@ -106,6 +129,21 @@ function alignXml(el: HTMLElement): string {
   return '';
 }
 
+function getDirectTableRows(tableEl: HTMLElement): HTMLTableRowElement[] {
+  const rows: HTMLTableRowElement[] = [];
+  Array.from(tableEl.children).forEach((child) => {
+    const tag = child.tagName.toLowerCase();
+    if (tag === 'tr') {
+      rows.push(child as HTMLTableRowElement);
+    } else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+      Array.from(child.children).forEach((gc) => {
+        if (gc.tagName.toLowerCase() === 'tr') rows.push(gc as HTMLTableRowElement);
+      });
+    }
+  });
+  return rows;
+}
+
 function nodeToOoxmlBlocks(node: Node): string[] {
   if (node.nodeType === Node.TEXT_NODE) {
     const t = (node.textContent || '').trim();
@@ -116,16 +154,43 @@ function nodeToOoxmlBlocks(node: Node): string[] {
   const tag = el.tagName.toLowerCase();
 
   if (tag === 'table') {
-    const trs = Array.from(el.querySelectorAll('tr')).map((tr) => {
-      const cells = Array.from(tr.querySelectorAll('th, td')).map((cell) => {
+    const trElements = getDirectTableRows(el);
+    let maxCols = 1;
+    const trs: string[] = [];
+
+    for (const tr of trElements) {
+      const cellEls = Array.from(tr.children).filter((c) => {
+        const ct = c.tagName.toLowerCase();
+        return ct === 'td' || ct === 'th';
+      }) as HTMLTableCellElement[];
+      if (cellEls.length === 0) continue;
+
+      let rowCols = 0;
+      const cells = cellEls.map((cell) => {
         const isHeader = cell.tagName.toLowerCase() === 'th';
-        const runs = collectInlineRuns(cell, isHeader ? { bold: true } : {}).join('');
-        const shading = isHeader ? '<w:shd w:val="clear" w:fill="F1F5F9"/>' : '';
-        return `<w:tc><w:tcPr>${shading}</w:tcPr><w:p>${runs}</w:p></w:tc>`;
+        const colSpan = Math.max(1, parseInt(cell.getAttribute('colspan') || '1', 10) || 1);
+        rowCols += colSpan;
+        const tcPrParts: string[] = [];
+        if (colSpan > 1) tcPrParts.push(`<w:gridSpan w:val="${colSpan}"/>`);
+        if (isHeader) tcPrParts.push('<w:shd w:val="clear" w:fill="F1F5F9"/>');
+
+        const hasBlockChild = Array.from(cell.children).some((c) =>
+          ['p', 'div', 'h1', 'h2', 'h3', 'ul', 'ol', 'table'].includes(c.tagName.toLowerCase()),
+        );
+        const cellBlocks = hasBlockChild
+          ? Array.from(cell.childNodes).flatMap((ch) => nodeToOoxmlBlocks(ch))
+          : [`<w:p>${collectInlineRuns(cell, isHeader ? { bold: true } : {}).join('')}</w:p>`];
+        const content = cellBlocks.length > 0 ? cellBlocks.join('') : '<w:p/>';
+        return `<w:tc><w:tcPr>${tcPrParts.join('')}</w:tcPr>${content}</w:tc>`;
       });
-      return `<w:tr>${cells.join('')}</w:tr>`;
-    });
+
+      if (rowCols > maxCols) maxCols = rowCols;
+      trs.push(`<w:tr>${cells.join('')}</w:tr>`);
+    }
+
     if (trs.length === 0) return [];
+    const colWidth = Math.max(1200, Math.floor(9000 / maxCols));
+    const gridCols = Array.from({ length: maxCols }, () => `<w:gridCol w:w="${colWidth}"/>`).join('');
     return [
       `<w:tbl><w:tblPr><w:tblBorders>` +
         `<w:top w:val="single" w:sz="4" w:color="CBD5E1"/>` +
@@ -134,16 +199,22 @@ function nodeToOoxmlBlocks(node: Node): string[] {
         `<w:right w:val="single" w:sz="4" w:color="CBD5E1"/>` +
         `<w:insideH w:val="single" w:sz="4" w:color="CBD5E1"/>` +
         `<w:insideV w:val="single" w:sz="4" w:color="CBD5E1"/>` +
-        `</w:tblBorders></w:tblPr>${trs.join('')}</w:tbl>`,
+        `</w:tblBorders></w:tblPr><w:tblGrid>${gridCols}</w:tblGrid>${trs.join('')}</w:tbl>`,
     ];
   }
 
   if (tag === 'ul' || tag === 'ol') {
     const items = Array.from(el.children).filter((c) => c.tagName.toLowerCase() === 'li');
-    return items.map((li, i) => {
+    return items.flatMap((li, i) => {
       const bullet = tag === 'ol' ? `${i + 1}. ` : '• ';
-      const runs = [buildRunXml(bullet, {}), ...collectInlineRuns(li, {})].join('');
-      return `<w:p><w:pPr><w:ind w:left="360"/></w:pPr>${runs}</w:p>`;
+      const nestedLists = Array.from(li.children).filter((c) => ['ul', 'ol'].includes(c.tagName.toLowerCase()));
+      const inlineClone = li.cloneNode(true) as HTMLElement;
+      inlineClone.querySelectorAll('ul, ol').forEach((n) => n.remove());
+      const runs = [buildRunXml(bullet, {}), ...collectInlineRuns(inlineClone, {})].join('');
+      return [
+        `<w:p><w:pPr><w:ind w:left="360"/></w:pPr>${runs}</w:p>`,
+        ...nestedLists.flatMap((nl) => nodeToOoxmlBlocks(nl)),
+      ];
     });
   }
 
@@ -233,6 +304,32 @@ function isToggleOn(el: Element, localName: string): boolean {
   return val !== '0' && val !== 'false';
 }
 
+function renderDocxParagraphHtml(p: Element): string {
+  const styleEl = p.getElementsByTagNameNS('*', 'pStyle')[0];
+  const pStyle = styleEl?.getAttribute('w:val') || styleEl?.getAttribute('val') || '';
+  const runs = Array.from(p.getElementsByTagNameNS('*', 'r'));
+  const inner = runs
+    .map((r) => {
+      const parts: string[] = [];
+      Array.from(r.childNodes).forEach((ch) => {
+        const ln = (ch as Element).localName;
+        if (ln === 't') parts.push(xmlEsc(ch.textContent || ''));
+        else if (ln === 'br') parts.push('<br/>');
+      });
+      if (parts.length === 0) return '';
+      let out = parts.join('');
+      if (isToggleOn(r, 'b')) out = `<strong>${out}</strong>`;
+      if (isToggleOn(r, 'i')) out = `<em>${out}</em>`;
+      if (isToggleOn(r, 'u')) out = `<u>${out}</u>`;
+      return out;
+    })
+    .join('');
+  if (!inner.trim()) return '';
+  if (/Heading1|Title/i.test(pStyle)) return `<h1>${inner}</h1>`;
+  if (/Heading2/i.test(pStyle)) return `<h2>${inner}</h2>`;
+  return `<p>${inner}</p>`;
+}
+
 export async function importDocxToHtml(buffer: ArrayBuffer): Promise<string> {
   const zip = await JSZip.loadAsync(buffer);
   const docFile = zip.file('word/document.xml');
@@ -240,35 +337,44 @@ export async function importDocxToHtml(buffer: ArrayBuffer): Promise<string> {
   const xmlText = await docFile.async('text');
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlText, 'application/xml');
-  const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
-  const htmlBlocks: string[] = [];
+  checkXmlParseError(doc, 'DOCX');
 
-  for (const p of paragraphs) {
-    const pStyle = p.getElementsByTagNameNS('*', 'pStyle')[0]?.getAttribute('w:val') || '';
-    const runs = Array.from(p.getElementsByTagNameNS('*', 'r'));
-    const inner = runs
-      .map((r) => {
-        const ts = Array.from(r.getElementsByTagNameNS('*', 't'))
-          .map((t) => xmlEsc(t.textContent || ''))
-          .join('');
-        if (!ts) return '';
-        let out = ts;
-        if (isToggleOn(r, 'b')) out = `<strong>${out}</strong>`;
-        if (isToggleOn(r, 'i')) out = `<em>${out}</em>`;
-        if (isToggleOn(r, 'u')) out = `<u>${out}</u>`;
-        return out;
-      })
-      .join('');
-    if (!inner.trim()) continue;
-    if (/Heading1|Title/i.test(pStyle)) htmlBlocks.push(`<h1>${inner}</h1>`);
-    else if (/Heading2/i.test(pStyle)) htmlBlocks.push(`<h2>${inner}</h2>`);
-    else htmlBlocks.push(`<p>${inner}</p>`);
-  }
+  const body = doc.getElementsByTagNameNS('*', 'body')[0];
+  if (!body) return '<p></p>';
+
+  const htmlBlocks: string[] = [];
+  Array.from(body.childNodes).forEach((node) => {
+    const ln = (node as Element).localName;
+    if (ln === 'p') {
+      const h = renderDocxParagraphHtml(node as Element);
+      if (h) htmlBlocks.push(h);
+    } else if (ln === 'tbl') {
+      const rowsHtml = Array.from((node as Element).childNodes)
+        .filter((r) => (r as Element).localName === 'tr')
+        .map((tr) => {
+          const cellsHtml = Array.from((tr as Element).childNodes)
+            .filter((c) => (c as Element).localName === 'tc')
+            .map((tc) => {
+              const pHtml = Array.from((tc as Element).childNodes)
+                .filter((p) => (p as Element).localName === 'p')
+                .map((p) => renderDocxParagraphHtml(p as Element))
+                .join('');
+              return `<td>${pHtml || ''}</td>`;
+            })
+            .join('');
+          return `<tr>${cellsHtml}</tr>`;
+        })
+        .join('');
+      if (rowsHtml) htmlBlocks.push(`<table><tbody>${rowsHtml}</tbody></table>`);
+    }
+  });
 
   return htmlBlocks.join('\n') || '<p></p>';
 }
 
-// ── XLSX / CSV Import / Export (Multi-sheet + RFC 4180 CSV) ────────────────
+// ── XLSX / CSV Import / Export (Multi-sheet + leading zeros + rels order) ──
+const XLSX_NUM_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+
 export async function exportExcelToXlsxBase64(sheetsInput: ExcelSheetData | ExcelSheetData[]): Promise<string> {
   const sheets = Array.isArray(sheetsInput) ? sheetsInput : [sheetsInput];
   const safeSheets = sheets.length > 0 ? sheets : [{ name: 'Sheet1', rows: [['']] }];
@@ -298,10 +404,11 @@ export async function exportExcelToXlsxBase64(sheetsInput: ExcelSheetData | Exce
             const ref = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
             if (raw.startsWith('=')) {
               const val = evaluateCellValue(sheet.rows, rIdx, cIdx);
-              const isNum = /^-?\d+(?:\.\d+)?$/.test(val);
-              return `<c r="${ref}"><f>${xmlEsc(raw.slice(1))}</f>${isNum ? `<v>${val}</v>` : ''}</c>`;
+              const isNum = XLSX_NUM_RE.test(val.trim());
+              return `<c r="${ref}"><f>${xmlEsc(raw.slice(1))}</f>${isNum ? `<v>${val.trim()}</v>` : ''}</c>`;
             }
-            if (/^-?\d+(?:\.\d+)?$/.test(raw.trim())) {
+            // Preserve leading zeros (phone numbers, bank accounts like 0869041596, tax IDs) as strings
+            if (XLSX_NUM_RE.test(raw.trim())) {
               return `<c r="${ref}"><v>${raw.trim()}</v></c>`;
             }
             return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(raw)}</t></is></c>`;
@@ -367,6 +474,7 @@ export async function importXlsxToSheets(buffer: ArrayBuffer): Promise<ExcelShee
   const ssFile = zip.file('xl/sharedStrings.xml');
   if (ssFile) {
     const ssDoc = parser.parseFromString(await ssFile.async('text'), 'application/xml');
+    checkXmlParseError(ssDoc, 'XLSX sharedStrings');
     Array.from(ssDoc.getElementsByTagNameNS('*', 'si')).forEach((si) => {
       const txt = Array.from(si.getElementsByTagNameNS('*', 't'))
         .map((t) => t.textContent || '')
@@ -375,29 +483,53 @@ export async function importXlsxToSheets(buffer: ArrayBuffer): Promise<ExcelShee
     });
   }
 
-  // Real sheet names from workbook.xml
-  const sheetNames: string[] = [];
-  const wbFile = zip.file('xl/workbook.xml');
-  if (wbFile) {
-    const wbDoc = parser.parseFromString(await wbFile.async('text'), 'application/xml');
-    Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet')).forEach((sh) => {
-      sheetNames.push(sh.getAttribute('name') || '');
+  // Resolve exact sheet names & targets via workbook.xml + workbook.xml.rels
+  const relTargets = new Map<string, string>();
+  const wbRelsFile = zip.file('xl/_rels/workbook.xml.rels');
+  if (wbRelsFile) {
+    const relDoc = parser.parseFromString(await wbRelsFile.async('text'), 'application/xml');
+    Array.from(relDoc.getElementsByTagNameNS('*', 'Relationship')).forEach((rel) => {
+      const id = rel.getAttribute('Id') || '';
+      const target = (rel.getAttribute('Target') || '').replace(/^\/+/, '');
+      if (id && target) {
+        relTargets.set(id, target.startsWith('xl/') ? target : `xl/${target.replace(/^\.\//, '')}`);
+      }
     });
   }
 
-  const sheetFiles = Object.keys(zip.files)
-    .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
-    .sort((a, b) => {
-      const na = parseInt(a.match(/sheet(\d+)/i)?.[1] || '0', 10);
-      const nb = parseInt(b.match(/sheet(\d+)/i)?.[1] || '0', 10);
-      return na - nb;
+  let sheetEntries: Array<{ name: string; path: string }> = [];
+  const wbFile = zip.file('xl/workbook.xml');
+  if (wbFile) {
+    const wbDoc = parser.parseFromString(await wbFile.async('text'), 'application/xml');
+    checkXmlParseError(wbDoc, 'XLSX workbook');
+    Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet')).forEach((sh, idx) => {
+      const name = sh.getAttribute('name') || `Sheet${idx + 1}`;
+      const rId = sh.getAttribute('r:id') || sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || '';
+      const targetPath = relTargets.get(rId);
+      if (targetPath && zip.file(targetPath)) {
+        sheetEntries.push({ name, path: targetPath });
+      }
     });
-  if (sheetFiles.length === 0) throw new Error('Tệp XLSX không chứa sheet nào.');
+  }
+
+  if (sheetEntries.length === 0) {
+    const fallbackFiles = Object.keys(zip.files)
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+      .sort((a, b) => {
+        const na = parseInt(a.match(/sheet(\d+)/i)?.[1] || '0', 10);
+        const nb = parseInt(b.match(/sheet(\d+)/i)?.[1] || '0', 10);
+        return na - nb;
+      });
+    sheetEntries = fallbackFiles.map((path, i) => ({ name: `Sheet${i + 1}`, path }));
+  }
+
+  if (sheetEntries.length === 0) throw new Error('Tệp XLSX không chứa sheet nào.');
 
   const result: ExcelSheetData[] = [];
-  for (let i = 0; i < sheetFiles.length; i++) {
-    const sXml = await zip.file(sheetFiles[i])!.async('text');
+  for (const entry of sheetEntries) {
+    const sXml = await zip.file(entry.path)!.async('text');
     const sDoc = parser.parseFromString(sXml, 'application/xml');
+    checkXmlParseError(sDoc, `XLSX ${entry.name}`);
     const cells: Array<{ r: number; c: number; val: string }> = [];
     let maxRow = 20;
     let maxCol = 8;
@@ -440,21 +572,27 @@ export async function importXlsxToSheets(buffer: ArrayBuffer): Promise<ExcelShee
     for (const cell of cells) {
       grid[cell.r][cell.c] = cell.val;
     }
-    result.push({ name: sheetNames[i] || `Sheet${i + 1}`, rows: grid });
+    result.push({ name: entry.name, rows: grid });
   }
   return result;
 }
 
-// RFC 4180 CSV parser (handles quoted commas, escaped "", multiline values)
+// RFC 4180 CSV parser (strips UTF-8 BOM, auto-detects ',' vs ';', handles quotes & multiline)
 export function importCsvToSheets(csvText: string, fileName: string): ExcelSheetData[] {
+  const cleanText = csvText.replace(/^\uFEFF/, '');
+  const firstLine = cleanText.split(/\r?\n/)[0] || '';
+  const commaCount = (firstLine.match(/,/g) || []).length;
+  const semiCount = (firstLine.match(/;/g) || []).length;
+  const delimiter = semiCount > commaCount ? ';' : ',';
+
   const parsed: string[][] = [];
   let row: string[] = [];
   let field = '';
   let inQuotes = false;
 
-  for (let i = 0; i < csvText.length; i++) {
-    const ch = csvText[i];
-    const next = csvText[i + 1];
+  for (let i = 0; i < cleanText.length; i++) {
+    const ch = cleanText[i];
+    const next = cleanText[i + 1];
     if (inQuotes) {
       if (ch === '"' && next === '"') {
         field += '"';
@@ -466,7 +604,7 @@ export function importCsvToSheets(csvText: string, fileName: string): ExcelSheet
       }
     } else if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === delimiter) {
       row.push(field.trim());
       field = '';
     } else if (ch === '\r' && next === '\n') {
@@ -489,16 +627,19 @@ export function importCsvToSheets(csvText: string, fileName: string): ExcelSheet
     parsed.push(row);
   }
 
-  const nonEmpty = parsed.filter((r) => r.some((c) => c.length > 0));
-  const rowCount = Math.max(20, nonEmpty.length + 3);
-  const colCount = Math.max(8, ...nonEmpty.map((r) => r.length));
+  // Only trim trailing empty rows so interior row indices stay accurate
+  while (parsed.length > 0 && parsed[parsed.length - 1].every((c) => c.length === 0)) {
+    parsed.pop();
+  }
+  const rowCount = Math.max(20, parsed.length + 3);
+  const colCount = Math.max(8, ...parsed.map((r) => r.length));
   const rows: string[][] = Array.from({ length: rowCount }, (_, r) =>
-    Array.from({ length: colCount }, (_, c) => nonEmpty[r]?.[c] ?? ''),
+    Array.from({ length: colCount }, (_, c) => parsed[r]?.[c] ?? ''),
   );
   return [{ name: fileName.replace(/\.csv$/i, '').slice(0, 20) || 'CSV', rows }];
 }
 
-// ── PPTX Import / Export (Complete valid OOXML skeleton) ───────────────────
+// ── PPTX Import / Export (MS PowerPoint-compliant OOXML skeleton) ──────────
 const MINIMAL_THEME_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Talos">
   <a:themeElements>
@@ -599,6 +740,11 @@ export async function exportPptToPptxBase64(slidesInput: SlideItem[]): Promise<s
   <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>
   <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
   <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>
+  <p:txStyles>
+    <p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="3200" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:defRPr></a:lvl1pPr></p:titleStyle>
+    <p:bodyStyle><a:lvl1pPr algn="l"><a:defRPr sz="2000"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:defRPr></a:lvl1pPr></p:bodyStyle>
+    <p:otherStyle><a:lvl1pPr algn="l"><a:defRPr sz="1800"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:defRPr></a:lvl1pPr></p:otherStyle>
+  </p:txStyles>
 </p:sldMaster>`,
   );
   zip.file(
@@ -651,19 +797,27 @@ export async function exportPptToPptxBase64(slidesInput: SlideItem[]): Promise<s
           <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
           <a:solidFill><a:srgbClr val="${accentHex}"/></a:solidFill>
         </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody>
       </p:sp>
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="3" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="685800" y="750000"/><a:ext cx="10820400" cy="1143000"/></a:xfrm></p:spPr>
+        <p:nvSpPr><p:cNvPr id="3" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="750000"/><a:ext cx="10820400" cy="1143000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
         <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="vi-VN" sz="3200" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>${xmlEsc(sl.title)}</a:t></a:r></a:p></p:txBody>
       </p:sp>
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="4" name="Content"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="685800" y="2100000"/><a:ext cx="10820400" cy="4000000"/></a:xfrm></p:spPr>
+        <p:nvSpPr><p:cNvPr id="4" name="Content"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="2100000"/><a:ext cx="10820400" cy="4000000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
         <p:txBody><a:bodyPr/><a:lstStyle/>${bodyParas}</p:txBody>
       </p:sp>
     </p:spTree>
   </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>`,
     );
   });
@@ -674,20 +828,46 @@ export async function exportPptToPptxBase64(slidesInput: SlideItem[]): Promise<s
 
 export async function importPptxToSlides(buffer: ArrayBuffer): Promise<SlideItem[]> {
   const zip = await JSZip.loadAsync(buffer);
-  const slideFiles = Object.keys(zip.files)
-    .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
-    .sort((a, b) => {
-      const na = parseInt(a.match(/\d+/)?.[0] || '0', 10);
-      const nb = parseInt(b.match(/\d+/)?.[0] || '0', 10);
-      return na - nb;
+  const parser = new DOMParser();
+
+  // Follow presentation.xml sldIdLst ordering when available
+  let slideFiles: string[] = [];
+  const presFile = zip.file('ppt/presentation.xml');
+  const presRelsFile = zip.file('ppt/_rels/presentation.xml.rels');
+  if (presFile && presRelsFile) {
+    const presDoc = parser.parseFromString(await presFile.async('text'), 'application/xml');
+    const relDoc = parser.parseFromString(await presRelsFile.async('text'), 'application/xml');
+    const relMap = new Map<string, string>();
+    Array.from(relDoc.getElementsByTagNameNS('*', 'Relationship')).forEach((rel) => {
+      const id = rel.getAttribute('Id') || '';
+      const target = (rel.getAttribute('Target') || '').replace(/^\/+/, '');
+      if (id && target) {
+        relMap.set(id, target.startsWith('ppt/') ? target : `ppt/${target.replace(/^\.\//, '')}`);
+      }
     });
+    Array.from(presDoc.getElementsByTagNameNS('*', 'sldId')).forEach((sid) => {
+      const rId = sid.getAttribute('r:id') || sid.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || '';
+      const target = relMap.get(rId);
+      if (target && zip.file(target)) slideFiles.push(target);
+    });
+  }
+
+  if (slideFiles.length === 0) {
+    slideFiles = Object.keys(zip.files)
+      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
+      .sort((a, b) => {
+        const na = parseInt(a.match(/\d+/)?.[0] || '0', 10);
+        const nb = parseInt(b.match(/\d+/)?.[0] || '0', 10);
+        return na - nb;
+      });
+  }
   if (slideFiles.length === 0) throw new Error('Tệp PPTX không chứa slide nào.');
 
-  const parser = new DOMParser();
   const slides: SlideItem[] = [];
   for (let i = 0; i < slideFiles.length; i++) {
     const xml = await zip.file(slideFiles[i])!.async('text');
     const doc = parser.parseFromString(xml, 'application/xml');
+    checkXmlParseError(doc, `PPTX slide ${i + 1}`);
     const spList = Array.from(doc.getElementsByTagNameNS('*', 'sp'));
     const texts = spList
       .map((sp) => {

@@ -10,7 +10,8 @@ interface ExcelEditorMobileProps {
   fileName: string;
   initialSheets: ExcelSheetData[];
   onBack: () => void;
-  onSaveDraft: (title: string, sheets: ExcelSheetData[]) => void;
+  onSaveDraft: (title: string, sheets: ExcelSheetData[]) => Promise<void> | void;
+  onRegisterBackHandler?: (fn: (() => void) | null) => void;
   onOpenAi: (contextText: string) => void;
   onToast: (msg: string) => void;
 }
@@ -21,6 +22,7 @@ export default function ExcelEditorMobile({
   initialSheets,
   onBack,
   onSaveDraft,
+  onRegisterBackHandler,
   onOpenAi,
   onToast,
 }: ExcelEditorMobileProps) {
@@ -83,28 +85,34 @@ export default function ExcelEditorMobile({
     );
   };
 
-  const handleSave = () => {
-    onSaveDraft(title, sheets);
+  const handleSave = async () => {
+    await onSaveDraft(title, sheets);
     setDirty(false);
     onToast('Đã lưu bảng tính vào máy.');
   };
 
-  const handleBack = () => {
+  const handleBack = async () => {
     if (dirty) {
-      onSaveDraft(title, sheets);
+      await onSaveDraft(title, sheets);
       onToast('Đã tự động lưu bản nháp bảng tính.');
     }
     onBack();
   };
 
+  React.useEffect(() => {
+    onRegisterBackHandler?.(() => { void handleBack(); });
+    return () => onRegisterBackHandler?.(null);
+  });
+
   const handleExport = async () => {
     try {
       setBusy(true);
-      onSaveDraft(title, sheets);
+      await onSaveDraft(title, sheets);
       setDirty(false);
       // Export ALL sheets, not just activeSheet
       const b64 = await exportExcelToXlsxBase64(sheets);
-      const outName = fileName.toLowerCase().endsWith('.xlsx') ? fileName : `${title || 'TalosSheet'}.xlsx`;
+      const base = (title || fileName.replace(/\.xlsx$/i, '') || 'TalosSheet').trim();
+      const outName = base.toLowerCase().endsWith('.xlsx') ? base : `${base}.xlsx`;
       await PlatformBridge.files.saveBinaryAndShare(
         outName,
         b64,
@@ -113,6 +121,7 @@ export default function ExcelEditorMobile({
       );
       onToast(`Đã xuất ${outName} (${sheets.length} sheet)`);
     } catch (err: any) {
+      if (/cancel/i.test(String(err?.message || err))) return;
       onToast(`Lỗi xuất XLSX: ${err?.message || err}`);
     } finally {
       setBusy(false);

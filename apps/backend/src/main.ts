@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
@@ -13,9 +14,11 @@ async function bootstrap() {
     throw new Error('JWT_SECRET must be set (>= 32 characters) in production.');
   }
 
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: isProd ? ['log', 'error', 'warn'] : ['log', 'error', 'warn', 'debug', 'verbose'],
   });
+  // Trust loopback proxy (Cloudflare Tunnel on 127.0.0.1) so req.ip & throttler reflect real client IPs
+  app.set('trust proxy', 'loopback');
 
   const configService = app.get(ConfigService);
   const port = configService.get<number>('port') || 3000;
