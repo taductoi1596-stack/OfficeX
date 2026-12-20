@@ -20,8 +20,8 @@ export class ApiGatewayService {
         this.logger.info('Tokens refreshed successfully');
       },
       onUnauthorized: () => {
+        this.clearTokens();
         this.logger.warn('User is unauthorized. Need to login again.');
-        // Notify renderers to show login screen
       },
     });
   }

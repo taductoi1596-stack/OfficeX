@@ -155,5 +155,8 @@ export interface IEditorAPI {
   // Full Document Model (Persistence / Save / Load)
   getDocModel?(): any;
   setDocModel?(doc: any): void;
+  commitDocModel?(doc: any, nextCaret?: any, nextSel?: any): void;
+  insertDocModel?(doc: any): void;
+  appendParas?(paras: any[]): void;
   scrollToPara?(paraIdx: number): void;
 }

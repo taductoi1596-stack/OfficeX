@@ -46,7 +46,7 @@ class FileEngineImpl {
   private _docId = `doc_${Date.now()}`;
   private _dataProvider?: (targetPath?: string) => string;
   private _binaryExporter?: (targetPath?: string) => Promise<any>;
-  private _onLoad?: (content: any) => void;
+  private _onLoad?: (content: any) => void | Promise<void>;
 
   setDataProvider(provider: (targetPath?: string) => string) {
     this._dataProvider = provider;
@@ -56,7 +56,7 @@ class FileEngineImpl {
     this._binaryExporter = exporter;
   }
 
-  setOnLoad(callback: (content: any) => void) {
+  setOnLoad(callback: (content: any) => void | Promise<void>) {
     this._onLoad = callback;
   }
 
@@ -219,7 +219,7 @@ class FileEngineImpl {
     // Set text in legacy API / editor canvas
     const contentToSet = result.data !== undefined ? result.data : '';
     if (this._onLoad) {
-      this._onLoad(contentToSet);
+      await this._onLoad(contentToSet);
     } else {
       const legacy = EditorAPI.getLegacy();
       if (legacy?.setContent) {

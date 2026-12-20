@@ -456,6 +456,14 @@ export const App = () => {
   const [cloudDocs, setCloudDocs] = useState<any[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudNeedsAuth, setCloudNeedsAuth] = useState(false);
+  const [showCloudSignIn, setShowCloudSignIn] = useState(false);
+  const [cloudEmail, setCloudEmail] = useState('');
+  const [cloudPassword, setCloudPassword] = useState('');
+  const [cloudAuthLoading, setCloudAuthLoading] = useState(false);
+  const [cloudAuthError, setCloudAuthError] = useState<string | null>(null);
+  const [openingCloudDocId, setOpeningCloudDocId] = useState<string | null>(null);
+  const [launcherTheme, setLauncherTheme] = useState<string>('dark');
 
   const fetchAdminUsers = async () => {
     const ipc = getIPC();
@@ -777,13 +785,19 @@ export const App = () => {
     if (typeof prefApi?.get === 'function') {
       prefApi.get()
         .then((prefs: any) => {
-          if (active && prefs) applyLauncherPreferences(prefs);
+          if (active && prefs) {
+            setLauncherTheme(prefs.theme || 'dark');
+            applyLauncherPreferences(prefs);
+          }
         })
         .catch(() => {});
     }
     const unsubPrefs = typeof prefApi?.onChange === 'function'
       ? prefApi.onChange((prefs: any) => {
-          if (active && prefs) applyLauncherPreferences(prefs);
+          if (active && prefs) {
+            setLauncherTheme(prefs.theme || 'dark');
+            applyLauncherPreferences(prefs);
+          }
         })
       : undefined;
     return () => {
@@ -792,11 +806,24 @@ export const App = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (launcherTheme !== 'system' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = () => applyLauncherPreferences({ theme: 'system' });
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener?.(handleChange);
+    return () => mq.removeListener?.(handleChange);
+  }, [launcherTheme]);
+
   const fetchCloudDocs = async () => {
     const api = (window as any).electronAPI?.api?.documents;
     const ipc = getIPC();
     setCloudLoading(true);
     setCloudError(null);
+    setCloudNeedsAuth(false);
     try {
       const res = typeof api?.list === 'function'
         ? await api.list()
@@ -809,17 +836,132 @@ export const App = () => {
         return;
       }
       if (res.success === false) {
+        const msg = String(res.message || '');
+        const isUnauth =
+          res.statusCode === 401 ||
+          /401|unauthorized|jwt|token|unauth|đăng nhập/i.test(msg);
         setCloudDocs([]);
-        setCloudError(res.message || 'Cần đăng nhập Cloud API để xem tài liệu đám mây.');
+        if (isUnauth) {
+          setCloudNeedsAuth(true);
+          setCloudError('Đồng bộ đám mây yêu cầu đăng nhập vào Cloud API.');
+        } else {
+          setCloudError(msg || 'Không thể tải danh sách tài liệu đám mây.');
+        }
         return;
       }
-      const list = Array.isArray(res.data) ? res.data : Array.isArray(res.data?.items) ? res.data.items : Array.isArray(res) ? res : [];
+      const list = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.items)
+        ? res.data.items
+        : Array.isArray(res.data?.data)
+        ? res.data.data
+        : Array.isArray(res)
+        ? res
+        : [];
       setCloudDocs(list);
+      setShowCloudSignIn(false);
+      setCloudAuthError(null);
     } catch (err: any) {
       setCloudDocs([]);
       setCloudError(err?.message || 'Không thể tải danh sách tài liệu đám mây.');
     } finally {
       setCloudLoading(false);
+    }
+  };
+
+  const handleCloudSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = cloudEmail.trim();
+    if (!email || !cloudPassword) {
+      setCloudAuthError('Vui lòng nhập đầy đủ email và mật khẩu Cloud API.');
+      return;
+    }
+    const authApi = (window as any).electronAPI?.api?.auth;
+    const ipc = getIPC();
+    setCloudAuthLoading(true);
+    setCloudAuthError(null);
+    try {
+      const res = typeof authApi?.login === 'function'
+        ? await authApi.login(email, cloudPassword)
+        : ipc?.invoke
+        ? await ipc.invoke('api:auth:login', { email, password: cloudPassword })
+        : null;
+      if (!res?.success) {
+        setCloudAuthError(res?.message || 'Đăng nhập Cloud API thất bại.');
+        return;
+      }
+      setCloudPassword('');
+      setShowCloudSignIn(false);
+      setCloudNeedsAuth(false);
+      showToast('Đã kết nối Cloud API', 'Đang đồng bộ danh sách tài liệu đám mây...', 'success');
+      await fetchCloudDocs();
+    } catch (err: any) {
+      setCloudAuthError(err?.message || 'Không thể kết nối Cloud API.');
+    } finally {
+      setCloudAuthLoading(false);
+    }
+  };
+
+  const handleOpenCloudDoc = async (doc: any) => {
+    const docId = String(doc?.id || doc?._id || '');
+    if (!docId) {
+      showToast('Không thể mở tài liệu', 'Thiếu mã tài liệu Cloud.', 'error');
+      return;
+    }
+    const docsApi = (window as any).electronAPI?.api?.documents;
+    const ipc = getIPC();
+    setOpeningCloudDocId(docId);
+    try {
+      const res = typeof docsApi?.get === 'function'
+        ? await docsApi.get(docId)
+        : ipc?.invoke
+        ? await ipc.invoke('api:documents:get', docId)
+        : null;
+      if (!res || res.success === false) {
+        const msg = String(res?.message || 'Không thể tải nội dung tài liệu từ Cloud.');
+        if (res?.statusCode === 401 || /401|unauthorized|token|jwt/i.test(msg)) {
+          setCloudNeedsAuth(true);
+          setShowCloudSignIn(true);
+        }
+        showToast('Mở tài liệu thất bại', msg, 'error');
+        return;
+      }
+      const detail = res.data && typeof res.data === 'object' ? res.data : doc;
+      const typeRaw = String(detail.type || detail.app || doc.type || doc.app || 'word').toLowerCase();
+      const appId = typeRaw.includes('sheet') || typeRaw.includes('excel')
+        ? 'excel'
+        : typeRaw.includes('slide') || typeRaw.includes('ppt') || typeRaw.includes('powerpoint')
+        ? 'powerpoint'
+        : 'word';
+      const titleRaw = String(detail.title || detail.name || doc.title || 'cloud-document');
+      const safeBase = titleRaw.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\.[^.]+$/, '').slice(0, 60) || 'cloud-document';
+      const ext = typeof detail.content === 'string' && appId === 'word'
+        ? '.txt'
+        : appId === 'excel' && typeof detail.content === 'string'
+        ? '.csv'
+        : '.json';
+      const fileContent = typeof detail.content === 'string'
+        ? detail.content
+        : JSON.stringify(detail.content ?? detail, null, 2);
+
+      const folders = ipc?.invoke ? await ipc.invoke('app:getUserFolders').catch(() => null) : null;
+      const baseDir = folders?.temp || folders?.officex || folders?.downloads;
+      if (!baseDir || !ipc?.invoke) {
+        showToast('Không thể lưu tệp tạm', 'Không truy cập được thư mục tạm của hệ thống.', 'error');
+        return;
+      }
+      const sep = String(baseDir).includes('\\') ? '\\' : '/';
+      const tmpPath = `${String(baseDir).replace(/[\\/]+$/, '')}${sep}officex-cloud${sep}${safeBase}-${docId.slice(0, 8)}${ext}`;
+      const ok = await ipc.invoke('fs:writeFile', { path: tmpPath, content: fileContent });
+      if (!ok) {
+        showToast('Lưu tệp tạm thất bại', 'Không thể ghi nội dung tài liệu đám mây vào ổ đĩa.', 'error');
+        return;
+      }
+      handleLaunchApp(appId, tmpPath);
+    } catch (err: any) {
+      showToast('Lỗi mở tài liệu Cloud', err?.message || String(err), 'error');
+    } finally {
+      setOpeningCloudDocId(null);
     }
   };
 
@@ -874,7 +1016,9 @@ export const App = () => {
     if (!files || files.length === 0) return;
 
     const droppedFile = files[0];
-    const filePath = typeof (droppedFile as any).path === 'string' ? (droppedFile as any).path : '';
+    const filePath = (window as any).electronAPI?.getPathForFile?.(droppedFile)
+      || (typeof (droppedFile as any).path === 'string' ? (droppedFile as any).path : '')
+      || '';
     const displayName = droppedFile.name || filePath;
     const ext = (displayName.split('.').pop() || '').toLowerCase();
 
@@ -1240,7 +1384,7 @@ export const App = () => {
         if (res.pendingApproval) {
           showToast('Đăng ký thành công - Chờ Admin duyệt', res.message, 'info');
           setAuthTab('login');
-          setAuthError(res.message);
+          setAuthSuccess(res.message);
         } else {
           showToast('Đăng ký thành công!', res.message, 'success');
           await fetchLicense();
@@ -2700,9 +2844,52 @@ export const App = () => {
                   <span>Đang tải tài liệu đám mây...</span>
                 </div>
               ) : cloudError ? (
-                <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 text-xs text-slate-400 flex items-center gap-2">
-                  <AlertTriangle size={14} className="text-amber-400 shrink-0" />
-                  <span>{cloudError}</span>
+                <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 space-y-3">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="text-xs text-slate-300 flex items-center gap-2">
+                      <AlertTriangle size={14} className="text-amber-400 shrink-0" />
+                      <span>{cloudError}</span>
+                    </div>
+                    {cloudNeedsAuth && (
+                      <button
+                        type="button"
+                        onClick={() => { setShowCloudSignIn((v) => !v); setCloudAuthError(null); }}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-all"
+                      >
+                        {showCloudSignIn ? 'Ẩn đăng nhập' : 'Đăng nhập Cloud API'}
+                      </button>
+                    )}
+                  </div>
+                  {cloudNeedsAuth && showCloudSignIn && (
+                    <form onSubmit={handleCloudSignIn} className="pt-2 border-t border-slate-800 space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="email"
+                          value={cloudEmail}
+                          onChange={(e) => setCloudEmail(e.target.value)}
+                          placeholder="Email Cloud API"
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                        />
+                        <input
+                          type="password"
+                          value={cloudPassword}
+                          onChange={(e) => setCloudPassword(e.target.value)}
+                          placeholder="Mật khẩu"
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                        />
+                      </div>
+                      {cloudAuthError && (
+                        <div className="text-[11px] text-red-400">{cloudAuthError}</div>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={cloudAuthLoading}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold disabled:opacity-60 transition-all"
+                      >
+                        {cloudAuthLoading ? 'Đang kết nối...' : 'Kết nối & Đồng bộ'}
+                      </button>
+                    </form>
+                  )}
                 </div>
               ) : cloudDocs.length === 0 ? (
                 <div className="p-6 rounded-xl bg-slate-900/40 border border-dashed border-slate-700/60 text-center text-xs text-slate-400">
@@ -2739,10 +2926,11 @@ export const App = () => {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => handleLaunchApp(appId, doc.filePath || undefined)}
-                            className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition-all"
+                            disabled={openingCloudDocId === docId}
+                            onClick={() => void handleOpenCloudDoc(doc)}
+                            className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition-all disabled:opacity-60"
                           >
-                            Mở
+                            {openingCloudDocId === docId ? 'Đang tải...' : 'Mở'}
                           </button>
                           <button
                             type="button"

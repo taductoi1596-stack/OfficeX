@@ -176,7 +176,8 @@ class FileStorageEngineImpl {
               const bin = atob(content.base64);
               const bytes = new Uint8Array(bin.length);
               for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-              blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+              const mime = this.getMimeType(fileName);
+              blob = new Blob([bytes], { type: mime });
             } else {
               blob = new Blob([typeof content === 'string' ? content : JSON.stringify(content)], { type: 'text/plain;charset=utf-8' });
             }
@@ -395,15 +396,24 @@ class FileStorageEngineImpl {
     const ext = name.split('.').pop()?.toLowerCase() ?? '';
     const mimes: Record<string, string> = {
       docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      dotx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
       doc: 'application/msword',
       odt: 'application/vnd.oasis.opendocument.text',
+      epub: 'application/epub+zip',
       pdf: 'application/pdf',
       txt: 'text/plain',
       html: 'text/html',
+      htm: 'text/html',
       md: 'text/markdown',
       rtf: 'application/rtf',
       xml: 'application/xml',
       json: 'application/json',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      gif: 'image/gif',
+      svg: 'image/svg+xml',
     };
     return mimes[ext] ?? 'application/octet-stream';
   }

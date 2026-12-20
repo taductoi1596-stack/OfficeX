@@ -283,10 +283,11 @@ function InfoPanel({ info, onUpdate }: { info: FileInfo; onUpdate: () => void })
       ) : (
         <div
           onClick={() => !readonly && startEdit(field, value)}
+          className={readonly ? undefined : 'hover:bg-slate-100'}
           style={{
             flex: 1, fontSize: 13, color: value ? '#1A1A1A' : '#BBB',
             cursor: readonly ? 'default' : 'pointer', padding: '2px 8px', borderRadius: 6,
-            background: readonly ? 'transparent' : 'hover:bg-slate-100',
+            background: 'transparent',
           }}
           title={readonly ? undefined : 'Click to edit'}
         >{value || (readonly ? '—' : 'Click to add...')}</div>
@@ -676,8 +677,10 @@ function NewPanel({ onClose }: { onClose: () => void }) {
       const tmpl = templateContents[label];
       if (tmpl) {
         FileEngine.updateProperties({ title: tmpl.title });
-        const legacy = (window as any).EditorAPI?.getLegacy?.();
-        if (legacy?.insertTextAtSelection) {
+        const legacy = EditorAPI.getLegacy();
+        if (legacy?.setContent) {
+          legacy.setContent(tmpl.content);
+        } else if (legacy?.insertTextAtSelection) {
           legacy.insertTextAtSelection(tmpl.content);
         }
       }
@@ -930,15 +933,12 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
     if (ok) onClose();
   };
 
-  const handleRestoreRecovery = (content: string, name: string) => {
-    FileEngine.newDocument('blank');
-    FileEngine.updateProperties({ title: `Recovered - ${name}` });
-    const legacy = (window as any).EditorAPI?.getLegacy?.();
-    if (legacy?.insertTextAtSelection) {
-      legacy.insertTextAtSelection(content);
+  const handleRestoreRecovery = async (id: string) => {
+    const ok = await FileEngine.restoreRecoveryPoint(id);
+    if (ok) {
+      setShowRecoveryModal(false);
+      onClose();
     }
-    setShowRecoveryModal(false);
-    onClose();
   };
 
   const places = [
@@ -1029,7 +1029,7 @@ function OpenPanel({ onClose }: { onClose: () => void }) {
                       <div style={{ fontSize: 10, color: '#B45309' }}>Snapshot: {new Date(p.timestamp).toLocaleString()} ({p.type})</div>
                     </div>
                     <button
-                      onClick={() => handleRestoreRecovery(p.content, p.documentName)}
+                      onClick={() => handleRestoreRecovery(p.id)}
                       style={{ padding: '5px 12px', background: '#D97706', color: '#fff', border: 'none', borderRadius: 6, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
                     >Restore Draft</button>
                   </div>
@@ -1923,40 +1923,67 @@ function ClosePanel({ onClose }: { onClose: () => void }) {
 }
 
 // ─── 13. ACCOUNT PANEL ───────────────────────────────────────────────────────
+const SIGNED_OUT_ACCOUNT = {
+  name: 'Khách (Chưa đăng nhập)',
+  email: 'Đăng nhập để đồng bộ bản quyền',
+  plan: 'Free / Trial',
+  status: 'Chưa kích hoạt',
+  expiresAtFormatted: undefined as string | undefined,
+  signedIn: false,
+};
+
+function formatSafeExpiry(user: any, res: any): string | undefined {
+  if (typeof user?.expiresAtFormatted === 'string' && user.expiresAtFormatted.trim()) {
+    return user.expiresAtFormatted.trim();
+  }
+  const raw = user?.expiresAt ?? res?.expiresAt ?? res?.expiry;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw === 'number' && (!Number.isFinite(raw) || raw >= Number.MAX_SAFE_INTEGER / 2)) {
+    return 'Vĩnh viễn';
+  }
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return undefined;
+  if (d.getFullYear() >= 3000) return 'Vĩnh viễn';
+  return d.toLocaleDateString('vi-VN');
+}
+
 function AccountPanel() {
   const [account, setAccount] = useState<{
     name: string;
     email: string;
     plan: string;
     status: string;
-    expiresAt?: string;
+    expiresAtFormatted?: string;
     signedIn: boolean;
-  }>({
-    name: 'Khách (Chưa đăng nhập)',
-    email: 'Đăng nhập để đồng bộ bản quyền',
-    plan: 'Free / Trial',
-    status: 'Chưa kích hoạt',
-    signedIn: false,
-  });
+  }>(SIGNED_OUT_ACCOUNT);
 
   useEffect(() => {
     let mounted = true;
     const loadStatus = async () => {
       try {
         const res = await (window as any).electronAPI?.license?.getStatus?.();
-        if (!mounted || !res) return;
-        const user = res.user || res.account || null;
-        if (user || res.email || res.loggedIn || res.authenticated) {
-          setAccount({
-            name: user?.name || user?.fullName || res.name || (res.email ? res.email.split('@')[0] : 'Talos User'),
-            email: user?.email || res.email || '—',
-            plan: res.planName || res.plan?.name || res.plan || user?.plan || 'Standard',
-            status: res.status || (res.active ? 'Đang hoạt động' : 'Trial'),
-            expiresAt: res.expiresAt || res.expiry || user?.expiresAt,
-            signedIn: true,
-          });
+        if (!mounted) return;
+        if (!res) {
+          setAccount(SIGNED_OUT_ACCOUNT);
+          return;
         }
-      } catch {}
+        const user = res.user || res.account || null;
+        const isSignedIn = Boolean(res.isLoggedIn || res.loggedIn || res.authenticated || user);
+        if (!isSignedIn) {
+          setAccount(SIGNED_OUT_ACCOUNT);
+          return;
+        }
+        setAccount({
+          name: user?.name || user?.fullName || res.name || ((user?.email || res.email) ? String(user?.email || res.email).split('@')[0] : 'Talos User'),
+          email: user?.email || res.email || '—',
+          plan: user?.planName || user?.planId || res.planName || res.plan?.name || res.plan || 'Standard',
+          status: res.timeRemaining?.formatted || (res.canAccessApps ? 'Đang hoạt động' : user?.status || res.status || 'Trial'),
+          expiresAtFormatted: formatSafeExpiry(user, res),
+          signedIn: true,
+        });
+      } catch {
+        if (mounted) setAccount(SIGNED_OUT_ACCOUNT);
+      }
     };
     loadStatus();
     const unsub = (window as any).electronAPI?.license?.onChanged?.(() => loadStatus());
@@ -1969,15 +1996,10 @@ function AccountPanel() {
   const handleSignOut = async () => {
     try {
       await (window as any).electronAPI?.license?.logout?.();
-      setAccount({
-        name: 'Khách (Chưa đăng nhập)',
-        email: 'Đăng nhập để đồng bộ bản quyền',
-        plan: 'Free / Trial',
-        status: 'Đã đăng xuất',
-        signedIn: false,
-      });
+      setAccount({ ...SIGNED_OUT_ACCOUNT, status: 'Đã đăng xuất' });
     } catch {
       CommandDispatcher.dispatch('WORD.FILE.SIGNOUT');
+      setAccount({ ...SIGNED_OUT_ACCOUNT, status: 'Đã đăng xuất' });
     }
   };
 
@@ -2027,7 +2049,7 @@ function AccountPanel() {
           <div style={{ fontSize: 22, marginBottom: 8 }}>⭐</div>
           <div style={{ fontSize: 16, fontWeight: 700, color: '#2B579A' }}>{account.plan}</div>
           <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
-            {account.status}{account.expiresAt ? ` · Hết hạn ${new Date(account.expiresAt).toLocaleDateString('vi-VN')}` : ''}
+            {account.status}{account.expiresAtFormatted ? (account.expiresAtFormatted === 'Vĩnh viễn' ? ' · Vĩnh viễn' : ` · Hết hạn ${account.expiresAtFormatted}`) : ''}
           </div>
           <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
             {['✅ All editing features', '✅ Offline AI ready', '✅ Export DOCX / PDF / ODT / RTF', '✅ Priority support'].map(f => (

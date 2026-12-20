@@ -319,17 +319,41 @@ export class PptxExporter {
   }
 
   public static exportToHtml(pres: Presentation, title = 'Presentation'): string {
-    const w = pres.slideWidth || 960;
-    const h = pres.slideHeight || 540;
+    const w = Number(pres.slideWidth) || 960;
+    const h = Number(pres.slideHeight) || 540;
+    const safeCss = (val: unknown, fallback: string): string => {
+      const cleaned = String(val ?? '').replace(/[;"'<>\\]/g, '').trim();
+      if (!cleaned || /url\s*\(|expression\s*\(|javascript:/i.test(cleaned)) return fallback;
+      return cleaned;
+    };
+    const safeImgSrc = (url: unknown): string | null => {
+      const u = String(url ?? '').trim();
+      if (!/^(https?:\/\/|data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,)/i.test(u)) return null;
+      return esc(u);
+    };
     const slidesHtml = (pres.slides || []).map((slide: Slide) => {
       const shapesHtml = slide.shapes.map(s => {
+        const x = Number(s.x) || 0;
+        const y = Number(s.y) || 0;
+        const sw = Number(s.width) || 0;
+        const sh = Number(s.height) || 0;
         if (s.type === 'image' && s.imageUrl) {
-          return `<img src="${s.imageUrl}" style="position:absolute;left:${s.x}px;top:${s.y}px;width:${s.width}px;height:${s.height}px;object-fit:contain" />`;
+          const safeSrc = safeImgSrc(s.imageUrl);
+          if (!safeSrc) return '';
+          return `<img src="${safeSrc}" style="position:absolute;left:${x}px;top:${y}px;width:${sw}px;height:${sh}px;object-fit:contain" />`;
         }
         const f = s.format || {};
-        return `<div style="position:absolute;left:${s.x}px;top:${s.y}px;width:${s.width}px;height:${s.height}px;background:${f.fillColor || 'transparent'};border:${f.borderWidth || 0}px solid ${f.borderColor || 'transparent'};color:${f.color || '#0f172a'};font-family:${f.fontFamily || 'Inter'},sans-serif;font-size:${f.fontSize || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};text-align:${f.textAlign || 'left'};white-space:pre-wrap;padding:8px;box-sizing:border-box">${esc(s.content || '')}</div>`;
+        const bg = safeCss(f.fillGradient || f.fillColor, 'transparent');
+        const borderW = Number(f.borderWidth) || 0;
+        const borderColor = safeCss(f.borderColor, 'transparent');
+        const color = safeCss(f.color, '#0f172a');
+        const fontFamily = safeCss(f.fontFamily, 'Inter');
+        const fontSize = Number(f.fontSize) || 18;
+        const textAlign = safeCss(f.textAlign, 'left');
+        return `<div style="position:absolute;left:${x}px;top:${y}px;width:${sw}px;height:${sh}px;background:${bg};border:${borderW}px solid ${borderColor};color:${color};font-family:${fontFamily},sans-serif;font-size:${fontSize}px;font-weight:${f.bold ? 'bold' : 'normal'};text-align:${textAlign};white-space:pre-wrap;padding:8px;box-sizing:border-box">${esc(s.content || '')}</div>`;
       }).join('');
-      return `<div class="slide" style="position:relative;width:${w}px;height:${h}px;background:${slide.background || '#fff'};margin:0 auto 16px;overflow:hidden;page-break-after:always;border:1px solid #e2e8f0">${shapesHtml}</div>`;
+      const slideBg = safeCss(slide.background, '#fff');
+      return `<div class="slide" style="position:relative;width:${w}px;height:${h}px;background:${slideBg};margin:0 auto 16px;overflow:hidden;page-break-after:always;border:1px solid #e2e8f0">${shapesHtml}</div>`;
     }).join('');
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>@page{size:landscape;margin:0}body{margin:0;padding:12px;background:#fff}</style></head><body>${slidesHtml}</body></html>`;
   }

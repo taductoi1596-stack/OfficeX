@@ -5,15 +5,28 @@ def keystorePropsFile = rootProject.file('keystore.properties')
 if (!keystorePropsFile.exists()) {
     keystorePropsFile = file('keystore.properties')
 }
+def keystorePropsLoadedFromFile = false
 if (keystorePropsFile.exists()) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    keystorePropsLoadedFromFile = true
 }
 
-def releaseStorePath = keystoreProps.getProperty('storeFile') ?: System.getenv('TALOS_KEYSTORE_PATH')
+def propStorePath = keystoreProps.getProperty('storeFile')
+def releaseStorePath = propStorePath ?: System.getenv('TALOS_KEYSTORE_PATH')
 def releaseStorePassword = keystoreProps.getProperty('storePassword') ?: System.getenv('TALOS_KEYSTORE_PASSWORD')
 def releaseKeyAlias = keystoreProps.getProperty('keyAlias') ?: System.getenv('TALOS_KEY_ALIAS')
 def releaseKeyPassword = keystoreProps.getProperty('keyPassword') ?: System.getenv('TALOS_KEY_PASSWORD')
-def releaseStoreFile = releaseStorePath ? file(releaseStorePath) : null
+def releaseStoreFile = null
+if (releaseStorePath) {
+    def candidate = new File(releaseStorePath)
+    if (candidate.isAbsolute()) {
+        releaseStoreFile = candidate
+    } else if (propStorePath && keystorePropsLoadedFromFile) {
+        releaseStoreFile = new File(keystorePropsFile.parentFile, releaseStorePath)
+    } else {
+        releaseStoreFile = file(releaseStorePath)
+    }
+}
 def hasReleaseSigning = releaseStoreFile != null && releaseStoreFile.exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
 android {

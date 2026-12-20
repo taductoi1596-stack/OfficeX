@@ -628,6 +628,71 @@ export class MongoLicenseService {
     return { success: true, message: 'Đặt lại mật khẩu thành công! Bạn có thể đăng nhập bằng mật khẩu mới.' };
   }
 
+  public async updateProfile(
+    displayName: string,
+  ): Promise<{ success: boolean; message: string; user?: Omit<UserAccount, 'passwordHash'> }> {
+    const current = await this.getCurrentUser();
+    if (!current) {
+      return { success: false, message: 'Vui lòng đăng nhập để cập nhật hồ sơ.' };
+    }
+    const trimmed = String(displayName || '').trim();
+    if (trimmed.length < 2) {
+      return { success: false, message: 'Tên hiển thị phải có ít nhất 2 ký tự.' };
+    }
+    if (trimmed.length > 100) {
+      return { success: false, message: 'Tên hiển thị tối đa 100 ký tự.' };
+    }
+    const users = await getUserCollection();
+    const updated = await users.findOneAndUpdate(
+      { _id: current.id },
+      { $set: { displayName: trimmed, updatedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
+    if (!updated) {
+      return { success: false, message: 'Không tìm thấy tài khoản người dùng.' };
+    }
+    const account = this.toAccount(updated);
+    this.writeCachedUser(account);
+    return {
+      success: true,
+      message: 'Đã cập nhật tên hiển thị thành công!',
+      user: publicUser(account),
+    };
+  }
+
+  public async changePassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ success: boolean; message: string }> {
+    const current = await this.getCurrentUser();
+    if (!current) {
+      return { success: false, message: 'Vui lòng đăng nhập để đổi mật khẩu.' };
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return { success: false, message: 'Mật khẩu mới phải có ít nhất 6 ký tự.' };
+    }
+    const users = await getUserCollection();
+    const document = await users.findOne({ _id: current.id });
+    if (!document) {
+      return { success: false, message: 'Không tìm thấy tài khoản người dùng.' };
+    }
+    if (!document.passwordHash) {
+      return {
+        success: false,
+        message: 'Tài khoản Google chưa thiết lập mật khẩu. Vui lòng dùng nút "Gửi mã xác nhận qua Email" để tạo mật khẩu mới.',
+      };
+    }
+    if (!currentPassword || !(await bcrypt.compare(currentPassword, document.passwordHash))) {
+      return { success: false, message: 'Mật khẩu hiện tại không chính xác.' };
+    }
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await users.updateOne(
+      { _id: document._id },
+      { $set: { passwordHash, updatedAt: new Date() } },
+    );
+    return { success: true, message: 'Đã đổi mật khẩu thành công!' };
+  }
+
   public async logout(): Promise<{ success: boolean; message: string }> {
     this.writeCurrentUserId(null);
     return { success: true, message: 'Đã đăng xuất tài khoản.' };

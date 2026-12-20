@@ -102,7 +102,11 @@ class InsertTextEngineImpl {
             };
           }),
         };
-        legacy?.setDocModel?.(newDoc);
+        if (legacy?.commitDocModel) {
+          legacy.commitDocModel(newDoc, { paraIdx: 0, charOffset: 2 }, null);
+        } else {
+          legacy?.setDocModel?.(newDoc);
+        }
         this.emit('DropCapInserted', { style });
         return;
       }

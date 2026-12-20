@@ -1483,7 +1483,10 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
       if (attempts++ > 15) clearInterval(interval); // give up after 1.5s
     }, 100);
     
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      document.dispatchEvent(new CustomEvent('officex:finish-print'));
+    };
   }, []);
 
   const docName = FileEngine.getCurrentFile()?.name || 'Presentation 1.pptx';
@@ -1858,6 +1861,35 @@ function ClosePanel({ onClose }: { onClose: () => void }) {
 }
 
 // ─── 13. ACCOUNT PANEL ───────────────────────────────────────────────────────
+const DEFAULT_USER_INFO = {
+  name: 'Chưa đăng nhập',
+  email: '—',
+  plan: 'Free',
+  status: 'Offline / Local',
+  expiresAt: undefined as string | undefined,
+  isLoggedIn: false,
+};
+
+function formatSafeExpiry(rawFormatted?: unknown, rawTimestamp?: unknown): string | undefined {
+  if (typeof rawFormatted === 'string' && rawFormatted.trim()) {
+    const trimmed = rawFormatted.trim();
+    if (!/invalid date/i.test(trimmed)) return trimmed;
+  }
+  if (rawTimestamp !== undefined && rawTimestamp !== null && rawTimestamp !== '') {
+    const num = Number(rawTimestamp);
+    if (Number.isFinite(num)) {
+      // Guard Admin / lifetime sentinel values (e.g., Number.MAX_SAFE_INTEGER)
+      if (num >= 8.64e15 || num >= 4102444800000) return 'Vĩnh viễn';
+      const d = new Date(num);
+      if (!Number.isNaN(d.getTime())) return d.toLocaleDateString('vi-VN');
+    } else if (typeof rawTimestamp === 'string') {
+      const d = new Date(rawTimestamp);
+      if (!Number.isNaN(d.getTime())) return d.toLocaleDateString('vi-VN');
+    }
+  }
+  return undefined;
+}
+
 function AccountPanel() {
   const [userInfo, setUserInfo] = useState<{
     name: string;
@@ -1866,13 +1898,7 @@ function AccountPanel() {
     status: string;
     expiresAt?: string;
     isLoggedIn: boolean;
-  }>({
-    name: 'Chưa đăng nhập',
-    email: '—',
-    plan: 'Free',
-    status: 'Offline / Local',
-    isLoggedIn: false,
-  });
+  }>(DEFAULT_USER_INFO);
 
   useEffect(() => {
     let mounted = true;
@@ -1880,16 +1906,33 @@ function AccountPanel() {
       try {
         const api = (window as any).electronAPI;
         const res = await api?.license?.getStatus?.();
-        if (!mounted || !res) return;
-        const u = res.user || res.account || res;
-        const loggedIn = Boolean(res.isAuthenticated || res.loggedIn || u?.email);
+        if (!mounted) return;
+        if (!res) {
+          setUserInfo(DEFAULT_USER_INFO);
+          return;
+        }
+        const loggedIn = Boolean(res.isLoggedIn);
+        if (!loggedIn) {
+          setUserInfo(DEFAULT_USER_INFO);
+          return;
+        }
+        const u = res.user || {};
+        const isExpired = Boolean(res.isExpired);
+        const canAccessApps = Boolean(res.canAccessApps);
+        const plan = u?.planName || res.planName || (u?.isAdmin ? 'Admin' : 'Free');
+        const status = isExpired
+          ? 'Đã hết hạn'
+          : canAccessApps
+          ? 'Active'
+          : 'Đã đăng nhập';
+        const expiresAt = formatSafeExpiry(u?.expiresAtFormatted, u?.expiresAt ?? res.expiresAt);
         setUserInfo({
-          name: u?.fullName || u?.displayName || u?.name || (loggedIn ? u?.email?.split('@')[0] : 'Khách (Local)'),
+          name: u?.fullName || u?.displayName || u?.name || (u?.email ? String(u.email).split('@')[0] : 'Người dùng OfficeX'),
           email: u?.email || 'Chưa liên kết tài khoản',
-          plan: res.planName || res.plan?.name || res.tier || (res.isPro ? 'OfficeX Pro' : 'Free'),
-          status: res.active || res.isValid ? 'Active' : loggedIn ? 'Đã đăng nhập' : 'Local mode',
-          expiresAt: res.expiresAt ? new Date(res.expiresAt).toLocaleDateString('vi-VN') : undefined,
-          isLoggedIn: loggedIn,
+          plan: String(plan),
+          status,
+          expiresAt,
+          isLoggedIn: true,
         });
       } catch {}
     };
@@ -1924,6 +1967,7 @@ function AccountPanel() {
             <button
               onClick={async () => {
                 try { await (window as any).electronAPI?.license?.logout?.(); } catch {}
+                setUserInfo(DEFAULT_USER_INFO);
                 CommandDispatcher.dispatch('PPT.FILE.SIGNOUT');
               }}
               style={{ padding: '8px 16px', background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}

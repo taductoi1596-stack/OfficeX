@@ -175,6 +175,11 @@ export default function WordEditorMobile({
   const [title, setTitle] = useState(initialTitle);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const editSeqRef = useRef(0);
+  const markDirty = () => {
+    editSeqRef.current += 1;
+    setDirty(true);
+  };
   const [stats, setStats] = useState({ words: 0, chars: 0 });
   const [fontSize, setFontSize] = useState('16px');
   const [activePopover, setActivePopover] = useState<'none' | 'textColor' | 'highlight' | 'table' | 'link'>('none');
@@ -216,9 +221,12 @@ export default function WordEditorMobile({
     if (!autoSaveEnabled || !dirty) return;
     const ms = Math.max(5, autoSaveIntervalSec) * 1000;
     const timer = window.setTimeout(async () => {
+      const capturedSeq = editSeqRef.current;
       const html = sanitizeHtml(editorRef.current?.innerHTML || '');
       await onSaveDraft(title, html);
-      setDirty(false);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
     }, ms);
     return () => window.clearTimeout(timer);
   }, [autoSaveEnabled, autoSaveIntervalSec, dirty, title, onSaveDraft]);
@@ -226,7 +234,7 @@ export default function WordEditorMobile({
   const exec = (cmd: string, val?: string) => {
     editorRef.current?.focus();
     document.execCommand(cmd, false, val);
-    setDirty(true);
+    markDirty();
     recalcStats();
   };
 
@@ -242,7 +250,7 @@ export default function WordEditorMobile({
         span.innerHTML = el.innerHTML;
         el.replaceWith(span);
       });
-      setDirty(true);
+      markDirty();
     } else if (editorRef.current) {
       editorRef.current.style.fontSize = px;
     }
@@ -338,7 +346,7 @@ export default function WordEditorMobile({
     }
 
     if (replaced > 0) {
-      setDirty(true);
+      markDirty();
       recalcStats();
       const remaining = (editorRef.current.innerText || '').match(new RegExp(escapeRegExp(findQuery), 'gi'));
       setFindCount(remaining ? remaining.length : 0);
@@ -349,11 +357,18 @@ export default function WordEditorMobile({
   };
 
   const handleSave = async (share = false) => {
-    const html = sanitizeHtml(editorRef.current?.innerHTML || '');
-    await onSaveDraft(title, html);
-    setDirty(false);
-    if (!share) {
-      onToast('Đã lưu bản nháp vào máy.');
+    try {
+      const capturedSeq = editSeqRef.current;
+      const html = sanitizeHtml(editorRef.current?.innerHTML || '');
+      await onSaveDraft(title, html);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
+      if (!share) {
+        onToast('Đã lưu bản nháp vào máy.');
+      }
+    } catch (err: any) {
+      onToast(`Lỗi lưu bản nháp: ${err?.message || err}`);
     }
   };
 
@@ -383,9 +398,12 @@ export default function WordEditorMobile({
   const handleExport = async () => {
     try {
       setBusy(true);
+      const capturedSeq = editSeqRef.current;
       const html = sanitizeHtml(editorRef.current?.innerHTML || '');
       await onSaveDraft(title, html);
-      setDirty(false);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
       const b64 = await exportWordToDocxBase64(title, html);
       const base = (title || fileName.replace(/\.docx$/i, '') || 'TalosDocument').trim();
       const outName = base.toLowerCase().endsWith('.docx') ? base : `${base}.docx`;
@@ -422,7 +440,7 @@ export default function WordEditorMobile({
         <input
           value={title}
           onChange={(e) => {
-            setDirty(true);
+            markDirty();
             setTitle(e.target.value);
           }}
           className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-white outline-none truncate"
@@ -680,7 +698,7 @@ export default function WordEditorMobile({
             contentEditable
             suppressContentEditableWarning
             onInput={() => {
-              setDirty(true);
+              markDirty();
               recalcStats();
             }}
             className="talos-doc-editor min-h-[60vh] outline-none text-[15px] leading-relaxed"

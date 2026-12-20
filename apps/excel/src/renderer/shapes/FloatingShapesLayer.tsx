@@ -6,20 +6,30 @@ export interface FloatingShapesLayerProps {
   zoom: number;
   onUpdateShape: (id: string, updates: Partial<ShapeData>) => void;
   onDeleteShape: (id: string) => void;
+  onCommit?: () => void;
 }
 
-export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape }: FloatingShapesLayerProps) {
+export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape, onCommit }: FloatingShapesLayerProps) {
   const [activeShapeId, setActiveShapeId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState<string | null>(null);
   const [dragStart, setDragStart] = useState<{ x: number, y: number, initialX: number, initialY: number, initialW: number, initialH: number } | null>(null);
   const [editingShapeId, setEditingShapeId] = useState<string | null>(null);
+  const didMutateRef = useRef(false);
+
+  const blurActiveCellInput = () => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl?.id?.startsWith('cell-input-')) {
+      activeEl.blur();
+    }
+  };
 
   // Delete key handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.key === 'Delete' || e.key === 'Backspace') && activeShapeId && !editingShapeId) {
         e.preventDefault();
+        e.stopPropagation();
         onDeleteShape(activeShapeId);
         setActiveShapeId(null);
       }
@@ -30,6 +40,10 @@ export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape
 
   useEffect(() => {
     const handleMouseUp = () => {
+      if (didMutateRef.current) {
+        didMutateRef.current = false;
+        onCommit?.();
+      }
       setIsDragging(false);
       setIsResizing(null);
       setDragStart(null);
@@ -37,10 +51,11 @@ export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape
     const handleMouseMove = (e: MouseEvent) => {
       if (!activeShapeId || !dragStart) return;
       
-      const dx = (e.clientX - dragStart.x) / zoom;
-      const dy = (e.clientY - dragStart.y) / zoom;
+      const dx = (e.clientX - dragStart.x) / (zoom || 1);
+      const dy = (e.clientY - dragStart.y) / (zoom || 1);
 
       if (isDragging) {
+        didMutateRef.current = true;
         onUpdateShape(activeShapeId, {
           x: Math.max(0, dragStart.initialX + dx),
           y: Math.max(0, dragStart.initialY + dy)
@@ -57,16 +72,17 @@ export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape
           const proposedW = dragStart.initialW - dx;
           if (proposedW >= 10) {
             newW = proposedW;
-            newX = dragStart.initialX + dx;
+            newX = Math.max(0, dragStart.initialX + dx);
           }
         }
         if (isResizing.includes('n')) {
           const proposedH = dragStart.initialH - dy;
           if (proposedH >= 10) {
             newH = proposedH;
-            newY = dragStart.initialY + dy;
+            newY = Math.max(0, dragStart.initialY + dy);
           }
         }
+        didMutateRef.current = true;
         onUpdateShape(activeShapeId, { x: newX, y: newY, width: newW, height: newH });
       }
     };
@@ -79,7 +95,7 @@ export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [activeShapeId, isDragging, isResizing, dragStart, zoom, onUpdateShape]);
+  }, [activeShapeId, isDragging, isResizing, dragStart, zoom, onUpdateShape, onCommit]);
 
   // Click outside to deselect
   useEffect(() => {
@@ -96,6 +112,7 @@ export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape
   const handleShapeMouseDown = (e: React.MouseEvent, shape: ShapeData) => {
     if (editingShapeId === shape.id) return; // Don't drag while editing text
     e.stopPropagation();
+    blurActiveCellInput();
     setActiveShapeId(shape.id);
     setEditingShapeId(null);
     setIsDragging(true);
@@ -109,6 +126,7 @@ export function FloatingShapesLayer({ shapes, zoom, onUpdateShape, onDeleteShape
 
   const handleResizeMouseDown = (e: React.MouseEvent, shape: ShapeData, handle: string) => {
     e.stopPropagation();
+    blurActiveCellInput();
     setActiveShapeId(shape.id);
     setIsResizing(handle);
     setDragStart({ x: e.clientX, y: e.clientY, initialX: shape.x, initialY: shape.y, initialW: shape.width, initialH: shape.height });

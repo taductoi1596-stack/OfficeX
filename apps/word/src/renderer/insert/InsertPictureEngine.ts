@@ -5,6 +5,7 @@
  * drag-drop, and clipboard paste.
  */
 import { EditorAPI } from '../editorApi';
+import { sanitizeImageUrl } from '../utils/sanitize';
 
 class InsertPictureEngineImpl {
   private events: Record<string, Function[]> = {};
@@ -41,13 +42,18 @@ class InsertPictureEngineImpl {
   }
 
   insertFromUrl(url: string, width = 420, height = 280) {
-    const clean = url.trim();
-    if (!clean) return;
+    const clean = sanitizeImageUrl(url);
+    if (!clean) {
+      this.emit('ImageError', { message: 'URL ảnh không hợp lệ hoặc không được hỗ trợ.' });
+      return;
+    }
+    const clampedW = Math.min(700, Math.max(40, Number.isFinite(width) && width > 0 ? Math.round(width) : 420));
+    const clampedH = Math.min(900, Math.max(40, Number.isFinite(height) && height > 0 ? Math.round(height) : 280));
     const api = EditorAPI.getLegacy() as any;
     if (api?.insertImage) {
-      api.insertImage(clean, width, height);
+      api.insertImage(clean, clampedW, clampedH);
     }
-    this.emit('ImageInserted', { url: clean, width, height });
+    this.emit('ImageInserted', { url: clean, width: clampedW, height: clampedH });
   }
 
   private openFilePicker() {

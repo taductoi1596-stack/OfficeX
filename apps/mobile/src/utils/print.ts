@@ -2,6 +2,37 @@ import type { ExcelSheetData, SlideItem } from '../types';
 import { colIndexToLetter, formatCellDisplay } from './formula';
 
 const SAFE_IMG_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_ALIGN_SET = new Set(['left', 'center', 'right']);
+const SAFE_COLOR_RE = /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{6})|rgb\(\s*(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*,\s*(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*,\s*(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*\))$/i;
+
+function sanitizeAlign(raw?: string): 'left' | 'center' | 'right' | null {
+  const val = String(raw ?? '').trim().toLowerCase();
+  return SAFE_ALIGN_SET.has(val) ? (val as 'left' | 'center' | 'right') : null;
+}
+
+function sanitizeColor(raw?: string): string | null {
+  const val = String(raw ?? '').trim();
+  return SAFE_COLOR_RE.test(val) ? val : null;
+}
+
+function sanitizeGradient(raw?: string): string | null {
+  const val = String(raw ?? '').trim();
+  if (!val) return null;
+  if (/["'<>\\;]/.test(val)) return null;
+  if (/url\s*\(|expression\s*\(|javascript:|data:|vbscript:/i.test(val)) return null;
+  if (!/^linear-gradient\((?:[a-z0-9#%,.\s()-]+)\)$/i.test(val)) return null;
+  let depth = 0;
+  for (let i = 0; i < val.length; i++) {
+    const ch = val[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth < 0) return null;
+      if (depth === 0 && i !== val.length - 1) return null;
+    }
+  }
+  return depth === 0 ? val : null;
+}
 
 function escapeHtml(raw: string): string {
   return String(raw ?? '')
@@ -109,10 +140,13 @@ export function buildExcelPrintableHtml(
       const st = sheet.cellStyles?.[styleKey];
       const css: string[] = [];
       if (st?.bold || (r === 0 && val)) css.push('font-weight:700');
-      if (st?.align) css.push(`text-align:${st.align}`);
-      if (st?.bgColor) css.push(`background:${st.bgColor}`);
-      if (st?.textColor) css.push(`color:${st.textColor}`);
-      return `<td style="${css.join(';')}">${escapeHtml(formatCellDisplay(val))}</td>`;
+      const safeAlign = sanitizeAlign(st?.align);
+      if (safeAlign) css.push(`text-align:${safeAlign}`);
+      const safeBg = sanitizeColor(st?.bgColor);
+      if (safeBg) css.push(`background:${safeBg}`);
+      const safeColor = sanitizeColor(st?.textColor);
+      if (safeColor) css.push(`color:${safeColor}`);
+      return `<td style="${escapeHtml(css.join(';'))}">${escapeHtml(formatCellDisplay(val, st?.format))}</td>`;
     }).join('');
     return `<tr><th>${r + 1}</th>${tds}</tr>`;
   }).join('');
@@ -124,23 +158,25 @@ export function buildExcelPrintableHtml(
 export function buildSlidesPrintableHtml(title: string, slides: SlideItem[]): string {
   const pages = slides
     .map((sl, idx) => {
-      const bg = sl.bgGradient || `linear-gradient(135deg, ${sl.bgColor || '#0f172a'}, #020617)`;
+      const safeBgColor = sanitizeColor(sl.bgColor) || '#0f172a';
+      const safeAccent = sanitizeColor(sl.accentColor) || '#f97316';
+      const bg = sanitizeGradient(sl.bgGradient) || `linear-gradient(135deg, ${safeBgColor}, #020617)`;
       const layout = sl.layout || 'bullets';
       const safeImg = sl.imageDataUrl && SAFE_IMG_DATA_URL_RE.test(sl.imageDataUrl)
-        ? `<img class="slide-img" src="${sl.imageDataUrl}" alt="" />`
+        ? `<img class="slide-img" src="${escapeHtml(sl.imageDataUrl)}" alt="" />`
         : '';
 
       let content = '';
       if (layout === 'two-column') {
         content = `<div class="slide-two-col"><div class="slide-body">${escapeHtml(sl.body)}</div><div class="slide-body">${escapeHtml(sl.bodyRight || '')}</div></div>${safeImg}`;
       } else if (layout === 'quote') {
-        content = `<div class="slide-body" style="font-size:17pt;font-style:italic;border-left:4px solid ${escapeHtml(sl.accentColor)};padding-left:14pt">&ldquo;${escapeHtml(sl.body)}&rdquo;</div>${safeImg}`;
+        content = `<div class="slide-body" style="${escapeHtml(`font-size:17pt;font-style:italic;border-left:4px solid ${safeAccent};padding-left:14pt`)}">&ldquo;${escapeHtml(sl.body)}&rdquo;</div>${safeImg}`;
       } else {
         content = `<div class="slide-body">${escapeHtml(sl.body)}</div>${safeImg}`;
       }
 
-      return `<section class="slide-print-page" style="background:${bg}">
-        <div class="slide-accent" style="background:${escapeHtml(sl.accentColor)}"></div>
+      return `<section class="slide-print-page" style="${escapeHtml(`background:${bg}`)}">
+        <div class="slide-accent" style="${escapeHtml(`background:${safeAccent}`)}"></div>
         <h2 class="slide-title">${escapeHtml(sl.title || `Slide ${idx + 1}`)}</h2>
         ${content}
         <span class="slide-num">${idx + 1} / ${slides.length}</span>
@@ -159,6 +195,7 @@ export function printHtmlDocument(title: string, fullHtml: string): 'native' | '
 
   // Web / desktop preview fallback using an isolated hidden iframe
   const iframe = document.createElement('iframe');
+  iframe.setAttribute('sandbox', 'allow-modals');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
   iframe.style.bottom = '0';

@@ -61,23 +61,38 @@ export function applySharedPreferences(
 }
 
 export async function loadAndSubscribePreferences(
-  onUpdate: (prefs: SharedPreferences) => void
+  onUpdate: (prefs: SharedPreferences) => void,
+  options?: { isDisposed?: () => boolean }
 ): Promise<() => void> {
   const prefApi = (window as any)?.electronAPI?.preferences;
   if (!prefApi) return () => {};
 
+  let localDisposed = false;
+  const checkDisposed = () => localDisposed || Boolean(options?.isDisposed?.());
+
   try {
     const initial = await prefApi.get?.();
-    if (initial && typeof initial === 'object') {
+    if (!checkDisposed() && initial && typeof initial === 'object') {
       onUpdate(initial);
     }
   } catch {}
 
+  if (checkDisposed()) return () => {};
+
+  const handler = (next: SharedPreferences) => {
+    if (!checkDisposed()) onUpdate(next);
+  };
   const unsub =
-    prefApi.onChange?.((next: SharedPreferences) => onUpdate(next)) ||
-    prefApi.onChanged?.((next: SharedPreferences) => onUpdate(next));
+    prefApi.onChange?.(handler) ||
+    prefApi.onChanged?.(handler);
+
+  if (checkDisposed()) {
+    if (typeof unsub === 'function') unsub();
+    return () => {};
+  }
 
   return () => {
+    localDisposed = true;
     if (typeof unsub === 'function') unsub();
   };
 }

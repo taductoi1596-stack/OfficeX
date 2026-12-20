@@ -765,32 +765,53 @@ export class MobileService {
     const plan = MOBILE_PLANS[planId];
     if (!plan) throw new BadRequestException('Gói bản quyền không hợp lệ.');
 
-    const id = `TL${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const nowIso = new Date().toISOString();
-    const qrUrl = buildVietQrUrl(plan.amountVnd, id);
-    const doc = {
-      _id: id,
-      userId: user.id,
-      email: user.email,
-      fullName: user.displayName || user.email,
-      planId: plan.id,
-      planName: plan.name,
-      amountVnd: plan.amountVnd,
-      transferContent: id,
-      bankCode: VIETQR_BANK.bankCode,
-      bankName: VIETQR_BANK.bankName,
-      accountNumber: VIETQR_BANK.accountNumber,
-      accountName: VIETQR_BANK.accountName,
-      qrUrl,
-      status: 'pending',
-      createdAt: { $date: nowIso },
-      updatedAt: { $date: nowIso },
-    };
+    let doc: any = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const id = `TL${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      const qrUrl = buildVietQrUrl(plan.amountVnd, id);
+      const candidate = {
+        _id: id,
+        userId: user.id,
+        email: user.email,
+        fullName: user.displayName || user.email,
+        planId: plan.id,
+        planName: plan.name,
+        amountVnd: plan.amountVnd,
+        transferContent: id,
+        bankCode: VIETQR_BANK.bankCode,
+        bankName: VIETQR_BANK.bankName,
+        accountNumber: VIETQR_BANK.accountNumber,
+        accountName: VIETQR_BANK.accountName,
+        qrUrl,
+        status: 'pending',
+        createdAt: { $date: nowIso },
+        updatedAt: { $date: nowIso },
+      };
 
-    await (this.prisma as any).$runCommandRaw({
-      insert: 'PaymentRequests',
-      documents: [doc],
-    });
+      try {
+        const insertRes: any = await (this.prisma as any).$runCommandRaw({
+          insert: 'PaymentRequests',
+          documents: [candidate],
+        });
+        const dupWriteErr = Array.isArray(insertRes?.writeErrors)
+          && insertRes.writeErrors.some((e: any) => Number(e?.code) === 11000);
+        if (dupWriteErr) {
+          continue;
+        }
+        doc = candidate;
+        break;
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (err?.code === 11000 || /E11000/i.test(msg)) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!doc) {
+      throw new ConflictException('Không thể tạo mã đơn thanh toán duy nhất, vui lòng thử lại.');
+    }
 
     return {
       success: true,
@@ -1016,7 +1037,10 @@ export class MobileService {
     }
 
     const content = String(body?.content ?? body?.description ?? '').trim();
-    const amount = Number(body?.transferAmount ?? body?.amount ?? NaN);
+    const rawAmount = body?.transferAmount ?? body?.amount;
+    const amount = rawAmount === null || rawAmount === undefined || String(rawAmount).trim() === ''
+      ? NaN
+      : Number(rawAmount);
     const referenceCode = String(body?.referenceCode ?? body?.id ?? '').trim();
 
     const upperContent = content.toUpperCase();
@@ -1042,8 +1066,26 @@ export class MobileService {
       return { success: true, matched: true, ignored: true, orderCode, reason: 'order rejected' };
     }
 
+    if (referenceCode) {
+      const refRes: any = await (this.prisma as any).$runCommandRaw({
+        find: 'PaymentRequests',
+        filter: { paymentRef: referenceCode, status: 'approved' },
+        limit: 1,
+      });
+      const existingRefDoc = refRes?.cursor?.firstBatch?.[0];
+      if (existingRefDoc && existingRefDoc.status === 'approved') {
+        return {
+          success: true,
+          matched: true,
+          alreadyApproved: true,
+          orderCode: String(existingRefDoc._id || orderCode),
+          referenceCode,
+        };
+      }
+    }
+
     const expectedAmount = Math.round(Number(doc.amountVnd || 0));
-    if (!Number.isFinite(amount) || expectedAmount <= 0 || Math.round(amount) !== expectedAmount) {
+    if (!Number.isFinite(amount) || !Number.isInteger(amount) || expectedAmount <= 0 || amount !== expectedAmount) {
       throw new BadRequestException(`Payment amount mismatch for order ${orderCode}`);
     }
 
@@ -1108,6 +1150,21 @@ export class MobileService {
       throw new BadRequestException('messages must be a non-empty array');
     }
 
+    const MAX_AI_TOTAL_CHARS = 60000;
+    let totalChars = 0;
+    for (const msg of body.messages) {
+      if (typeof msg?.content !== 'string') {
+        throw new BadRequestException('Each message content must be a string');
+      }
+      totalChars += msg.content.length;
+      if (totalChars > MAX_AI_TOTAL_CHARS) {
+        throw new BadRequestException(`Total prompt length exceeds ${MAX_AI_TOTAL_CHARS} characters`);
+      }
+    }
+
+    const AI_TOTAL_DEADLINE_MS = 30000;
+    const deadlineAt = Date.now() + AI_TOTAL_DEADLINE_MS;
+
     const aiCfg = await this.getSystemConfigDoc('ai_config');
     const appKey = body.appId && ['word', 'excel', 'ai', 'powerpoint'].includes(body.appId) ? body.appId : 'ai';
     const availableModels: string[] = Array.isArray(aiCfg?.availableModels) ? aiCfg.availableModels : [];
@@ -1132,6 +1189,10 @@ export class MobileService {
 
     let lastErr: any = null;
     for (const candidate of candidates) {
+      if (Date.now() >= deadlineAt) {
+        lastErr = new Error('AI request deadline exceeded');
+        break;
+      }
       const base = candidate.url;
       const isOpenAiCompat = /\/v1(?:beta\/openai)?$/i.test(base);
       const primaryEndpoint = isOpenAiCompat ? `${base}/chat/completions` : `${base}/api/chat`;
@@ -1143,13 +1204,18 @@ export class MobileService {
           ];
 
       for (const att of attempts) {
+        const remainingMs = deadlineAt - Date.now();
+        if (remainingMs <= 0) {
+          lastErr = new Error('AI request deadline exceeded');
+          break;
+        }
         try {
           const payload = att.openAi
             ? { model, messages: body.messages, temperature, stream: false }
             : { model, messages: body.messages, stream: false, options: { temperature } };
           const res = await this.httpJson(att.endpoint, {
             method: 'POST',
-            timeoutMs: 25000,
+            timeoutMs: Math.min(25000, remainingMs),
             headers: {
               'Content-Type': 'application/json',
               ...(candidate.token ? { Authorization: `Bearer ${candidate.token}` } : {}),
@@ -1192,8 +1258,17 @@ export class MobileService {
       if (!target.startsWith(base + path.sep)) {
         continue;
       }
-      if (fs.existsSync(target) && fs.statSync(target).isFile()) {
-        return target;
+      try {
+        const realBase = fs.realpathSync(base);
+        const realTarget = fs.realpathSync(target);
+        if (!realTarget.startsWith(realBase + path.sep)) {
+          continue;
+        }
+        if (fs.statSync(realTarget).isFile()) {
+          return realTarget;
+        }
+      } catch {
+        continue;
       }
     }
 
@@ -1213,7 +1288,12 @@ export class MobileService {
 
   getOtaBundleFile() {
     const filePath = this.resolveOtaFile('talos-office-ota.zip');
-    const stat = fs.statSync(filePath);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      throw new NotFoundException('OTA file talos-office-ota.zip not found');
+    }
     return {
       filePath,
       filename: 'talos-office-ota.zip',

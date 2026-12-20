@@ -85,6 +85,11 @@ export default function PowerPointEditorMobile({
   const [presenting, setPresenting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const editSeqRef = useRef(0);
+  const markDirty = () => {
+    editSeqRef.current += 1;
+    setDirty(true);
+  };
 
   const safeIdx = Math.min(Math.max(0, activeIdx), Math.max(0, slides.length - 1));
   const activeSlide = slides[safeIdx] || DEFAULT_SLIDE;
@@ -97,19 +102,22 @@ export default function PowerPointEditorMobile({
     if (!autoSaveEnabled || !dirty) return;
     const ms = Math.max(5, autoSaveIntervalSec) * 1000;
     const timer = window.setTimeout(async () => {
+      const capturedSeq = editSeqRef.current;
       await onSaveDraft(title, slides);
-      setDirty(false);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
     }, ms);
     return () => window.clearTimeout(timer);
   }, [autoSaveEnabled, autoSaveIntervalSec, dirty, title, slides, onSaveDraft]);
 
   const updateSlide = (patch: Partial<SlideItem>) => {
-    setDirty(true);
+    markDirty();
     setSlides((prev) => prev.map((s, i) => (i === safeIdx ? { ...s, ...patch } : s)));
   };
 
   const addSlide = () => {
-    setDirty(true);
+    markDirty();
     const accent = ACCENTS[slides.length % ACCENTS.length];
     const preset = GRADIENT_PRESETS[slides.length % GRADIENT_PRESETS.length];
     const next: SlideItem = {
@@ -126,7 +134,7 @@ export default function PowerPointEditorMobile({
   };
 
   const duplicateSlide = () => {
-    setDirty(true);
+    markDirty();
     const copy: SlideItem = {
       ...activeSlide,
       id: `sl_${Date.now()}_dup`,
@@ -144,7 +152,7 @@ export default function PowerPointEditorMobile({
   const moveSlide = (delta: -1 | 1) => {
     const target = safeIdx + delta;
     if (target < 0 || target >= slides.length) return;
-    setDirty(true);
+    markDirty();
     setSlides((prev) => {
       const next = [...prev];
       const [moved] = next.splice(safeIdx, 1);
@@ -159,7 +167,7 @@ export default function PowerPointEditorMobile({
       onToast('Cần ít nhất 1 slide.');
       return;
     }
-    setDirty(true);
+    markDirty();
     setSlides((prev) => prev.filter((_, i) => i !== safeIdx));
     setActiveIdx((i) => Math.max(0, i - 1));
   };
@@ -206,11 +214,27 @@ export default function PowerPointEditorMobile({
     return () => onRegisterBackHandler?.(null);
   });
 
+  const handleSave = async () => {
+    try {
+      const capturedSeq = editSeqRef.current;
+      await onSaveDraft(title, slides);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
+      onToast('Đã lưu bài thuyết trình.');
+    } catch (err: any) {
+      onToast(`Lỗi lưu bài thuyết trình: ${err?.message || err}`);
+    }
+  };
+
   const handleExport = async () => {
     try {
       setBusy(true);
+      const capturedSeq = editSeqRef.current;
       await onSaveDraft(title, slides);
-      setDirty(false);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
       const b64 = await exportPptToPptxBase64(slides);
       const base = (title || fileName.replace(/\.pptx$/i, '') || 'TalosSlides').trim();
       const outName = base.toLowerCase().endsWith('.pptx') ? base : `${base}.pptx`;
@@ -384,7 +408,7 @@ export default function PowerPointEditorMobile({
         <input
           value={title}
           onChange={(e) => {
-            setDirty(true);
+            markDirty();
             setTitle(e.target.value);
           }}
           className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-white outline-none truncate"
@@ -411,11 +435,7 @@ export default function PowerPointEditorMobile({
           <Printer className="w-4 h-4" />
         </button>
         <button
-          onClick={() => {
-            onSaveDraft(title, slides);
-            setDirty(false);
-            onToast('Đã lưu bài thuyết trình.');
-          }}
+          onClick={handleSave}
           className="p-2 rounded-xl bg-orange-600/20 text-orange-300 border border-orange-500/30"
           title="Lưu nháp"
         >

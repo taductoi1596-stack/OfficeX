@@ -77,7 +77,9 @@ import { LayoutCommandRegistry } from './layout/layoutCommands';
 import { LayoutEngine } from './layout/LayoutEngine';
 import { LayoutRibbon } from './layout/LayoutRibbon';
 import { ReferenceCommandRegistry } from './references/referenceCommands';
-import { ReferenceEngine } from './references/ReferenceEngine';
+import { ReferenceEngine, type CitationSource } from './references/ReferenceEngine';
+import { insertText as insertDocText } from './document/DocumentEngine';
+import { sanitizeHexColor } from './utils/sanitize';
 import { ReferencesRibbon } from './references/ReferencesRibbon';
 import { ReviewCommandRegistry } from './review/reviewCommands';
 import { ReviewEngine, ReviewState } from './review/ReviewEngine';
@@ -161,7 +163,6 @@ const closeWindow = async () => {
   try {
     window.close();
   } catch {}
-  FileEngine.close();
 };
 const minimizeWindow = () => (window as any).electronAPI?.minimizeWindow?.() ?? ipc?.invoke('window-minimize');
 const maximizeWindow = () => (window as any).electronAPI?.maximizeWindow?.() ?? ipc?.invoke('window-maximize');
@@ -205,6 +206,9 @@ function WordEditor() {
   const [isInHeaderFooter, setIsInHeaderFooter] = useState(false);
   const [showEquationPanel, setShowEquationPanel] = useState(false);
   const [showOnlineImageModal, setShowOnlineImageModal] = useState(false);
+  const [showSourcesModal, setShowSourcesModal] = useState(false);
+  const [sourcesList, setSourcesList] = useState<CitationSource[]>(() => ReferenceEngine.getSources());
+  const [newSourceDraft, setNewSourceDraft] = useState({ author: '', title: '', year: String(new Date().getFullYear()), publisher: '' });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [accentColor, setAccentColor] = useState<string>('#2b579a');
   const [viewState, setViewState] = useState<ViewState>(() => ViewEngine.getState());
@@ -212,6 +216,7 @@ function WordEditor() {
   const [reviewState, setReviewState] = useState<ReviewState>(() => ReviewEngine.getState());
   const [docVersion, setDocVersion] = useState(0);
   const lastTrackedTextRef = useRef<string>('');
+  const wasTrackingRef = useRef<boolean>(false);
   const toastTimerRef = useRef<any>(null);
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -220,7 +225,9 @@ function WordEditor() {
   }, []);
   // Dialog xác nhận lưu khi đóng
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
+  const showUnsavedDialogRef = useRef(false);
   const pendingCloseRef = useRef<(() => void) | null>(null);
+  const pendingIsExitRef = useRef(false);
   const discardChangesOnCloseRef = useRef(false);
 
   // ── Ribbon reactive state from RibbonController ────────────────────
@@ -361,10 +368,18 @@ function WordEditor() {
 
     RibbonController.refresh();
 
-    FileEngine.on('file:saved', () => setIsDirty(false));
-    FileEngine.on('file:new', () => setIsDirty(false));
-    FileEngine.on('file:modified', () => setIsDirty(true));
-    FileEngine.on('file:opened', () => setIsDirty(false));
+    const unsubFileSaved = FileEngine.on('file:saved', () => setIsDirty(false));
+    const unsubFileNew = FileEngine.on('file:new', () => {
+      setIsDirty(false);
+      lastTrackedTextRef.current = '';
+      ReviewEngine.resetChangesForCurrentDoc();
+    });
+    const unsubFileModified = FileEngine.on('file:modified', () => setIsDirty(true));
+    const unsubFileOpened = FileEngine.on('file:opened', () => {
+      setIsDirty(false);
+      lastTrackedTextRef.current = FileEngine.getFullDocumentText();
+      ReviewEngine.resetChangesForCurrentDoc();
+    });
 
     AIProviderManager.initialize().then(() => {
       AIPanelManager.initialize();
@@ -427,6 +442,10 @@ function WordEditor() {
 
     return () => {
       uninstallShortcuts();
+      unsubFileSaved();
+      unsubFileNew();
+      unsubFileModified();
+      unsubFileOpened();
       FileEngine.dispose();
       AIPanelManager.dispose();
       document.removeEventListener('officex:open-style-pane', onStylePane);
@@ -445,9 +464,18 @@ function WordEditor() {
   // Document dirty tracking
   useEffect(() => {
     if (activeDocumentId) {
-      documentManager.events(activeDocumentId).on('document:dirty-changed', (e) => {
+      const emitter = documentManager.events(activeDocumentId);
+      const handler = (e: { payload?: unknown }) => {
         setIsDirty(e.payload as boolean);
-      });
+      };
+      const maybeUnsub: unknown = emitter.on('document:dirty-changed', handler);
+      return () => {
+        if (typeof maybeUnsub === 'function') {
+          (maybeUnsub as () => void)();
+        } else if (typeof (emitter as any).off === 'function') {
+          (emitter as any).off('document:dirty-changed', handler);
+        }
+      };
     }
   }, [activeDocumentId, documentManager]);
 
@@ -526,15 +554,35 @@ function WordEditor() {
     exec('WORD.FILE.SAVE');
   };
 
-  // Xử lý đóng cửa sổ — hỏi lưu nếu có thay đổi chưa lưu (chỉ khi mở file hoặc đã gõ nội dung)
+  // Xử lý đóng tài liệu (Ctrl+W / WORD.FILE.CLOSE) — hỏi lưu rồi reset về trang trắng, KHÔNG đóng cửa sổ
+  const handleCloseDocument = useCallback(() => {
+    if (showUnsavedDialogRef.current) return;
+    const resetDoc = () => {
+      FileEngine.closeWithoutSave();
+      FileEngine.newDocument('blank');
+      setIsDirty(false);
+    };
+    if (!FileEngine.needsSavePrompt()) {
+      resetDoc();
+      return;
+    }
+    showUnsavedDialogRef.current = true;
+    pendingIsExitRef.current = false;
+    pendingCloseRef.current = resetDoc;
+    setShowUnsavedDialog(true);
+  }, []);
+
+  // Xử lý đóng cửa sổ / thoát ứng dụng (Alt+F4 / nút X / WORD.FILE.EXIT)
   const handleClose = useCallback(async () => {
+    if (showUnsavedDialogRef.current) return;
     if (!FileEngine.needsSavePrompt()) {
       closeWindow();
       return;
     }
-    // Hiện dialog hỏi lưu
-    setShowUnsavedDialog(true);
+    showUnsavedDialogRef.current = true;
+    pendingIsExitRef.current = true;
     pendingCloseRef.current = closeWindow;
+    setShowUnsavedDialog(true);
   }, []);
 
   // Lắng nghe yêu cầu đóng cửa sổ từ Electron (khi bấm X trên thanh tiêu đề Windows hoặc Alt+F4)
@@ -621,17 +669,15 @@ function WordEditor() {
     };
   }, [promptFolderSave]);
 
-  // Hook commands đóng tài liệu
+  // Hook commands đóng tài liệu & thoát ứng dụng (tránh double-invocation)
   useEffect(() => {
+    FileEngine.setCloseHandler(handleCloseDocument);
     FileEngine.setExitHandler(handleClose);
-    const u1 = CommandDispatcher.subscribe('WORD.FILE.CLOSE', () => handleClose());
-    const u2 = CommandDispatcher.subscribe('WORD.FILE.EXIT', () => handleClose());
     return () => {
+      FileEngine.setCloseHandler(null);
       FileEngine.setExitHandler(null);
-      u1();
-      u2();
     };
-  }, [handleClose]);
+  }, [handleClose, handleCloseDocument]);
 
   useEffect(() => {
     const updateInfo = (file: any) => {
@@ -683,11 +729,16 @@ function WordEditor() {
       setReviewState(rsNext);
       document.documentElement.dataset.spellcheck = String(rsNext.spellCheck);
       document.documentElement.lang = rsNext.language;
-      if (rsNext.trackChanges) {
-        if (!lastTrackedTextRef.current) {
-          lastTrackedTextRef.current = FileEngine.getFullDocumentText();
-        }
+      if (rsNext.trackChanges && !wasTrackingRef.current) {
+        lastTrackedTextRef.current = FileEngine.getFullDocumentText();
       }
+      wasTrackingRef.current = rsNext.trackChanges;
+    });
+    const unsubTranslateReq = ReviewEngine.on('TranslateRequested', () => {
+      AIPanelManager.openPanel('translate');
+    });
+    const unsubAiView = ViewEngine.on('AIViewOpened', () => {
+      AIPanelManager.openPanel('chat');
     });
     const unsubImgModal = InsertPictureEngine.on('OnlineImageModalRequested', () => setShowOnlineImageModal(true));
     const unsubImgErr = InsertPictureEngine.on('ImageError', (e: any) => e?.message && showToast(e.message));
@@ -721,45 +772,47 @@ function WordEditor() {
     });
     const unsubFootnote = ReferenceEngine.on('FootnoteAction', (p: any) => {
       if (p?.action !== 'insert') return;
+      const legacy = EditorAPI.getLegacy();
+      const doc = legacy?.getDocModel?.();
+      if (!legacy || !doc?.paras?.length) return;
       const note = ReferenceEngine.addNote('footnote', 'Nội dung chú thích chân trang...');
-      insertRefText(`[${note.number}]`);
-      const doc = EditorAPI.getLegacy()?.getDocModel?.();
-      if (doc?.paras) {
-        const newDoc = {
-          ...doc,
-          paras: [
-            ...doc.paras,
-            {
-              id: `fn_${Date.now()}`,
-              runs: [{ id: `fnr_${Date.now()}`, text: `[${note.number}] Chú thích chân trang: ${note.text}`, fmt: { fontSize: 10, italic: true, color: '#475569' } }],
-              fmt: { spaceBefore: 6 },
-            },
-          ],
-        };
-        EditorAPI.getLegacy()?.setDocModel?.(newDoc);
+      const marker = `[${note.number}]`;
+      const lastParaIdx = doc.paras.length - 1;
+      const notePara = {
+        id: `fn_${Date.now()}`,
+        runs: [{ id: `fnr_${Date.now()}`, text: `${marker} Chú thích chân trang: ${note.text}`, fmt: { fontSize: 10, italic: true, color: '#475569' } }],
+        fmt: { spaceBefore: 6 },
+      };
+      if (legacy.commitDocModel) {
+        const res = insertDocText(doc, { paraIdx: lastParaIdx, charOffset: (doc.paras[lastParaIdx].runs || []).map((r: any) => r.text || '').join('').length }, marker);
+        const merged = { ...res.doc, paras: [...res.doc.paras, notePara] };
+        legacy.commitDocModel(merged, res.caret, null);
+      } else {
+        insertRefText(marker);
       }
-      showToast(`Đã chèn Footnote [${note.number}].`);
+      showToast(`Đã chèn Footnote ${marker}.`);
     });
     const unsubEndnote = ReferenceEngine.on('EndnoteAction', (p: any) => {
       if (p?.action !== 'insert') return;
+      const legacy = EditorAPI.getLegacy();
+      const doc = legacy?.getDocModel?.();
+      if (!legacy || !doc?.paras?.length) return;
       const note = ReferenceEngine.addNote('endnote', 'Nội dung chú thích cuối bài...');
-      insertRefText(`(i${note.number})`);
-      const doc = EditorAPI.getLegacy()?.getDocModel?.();
-      if (doc?.paras) {
-        const newDoc = {
-          ...doc,
-          paras: [
-            ...doc.paras,
-            {
-              id: `en_${Date.now()}`,
-              runs: [{ id: `enr_${Date.now()}`, text: `(i${note.number}) Chú thích cuối bài: ${note.text}`, fmt: { fontSize: 10, italic: true, color: '#475569' } }],
-              fmt: { spaceBefore: 6 },
-            },
-          ],
-        };
-        EditorAPI.getLegacy()?.setDocModel?.(newDoc);
+      const marker = `(i${note.number})`;
+      const lastParaIdx = doc.paras.length - 1;
+      const notePara = {
+        id: `en_${Date.now()}`,
+        runs: [{ id: `enr_${Date.now()}`, text: `${marker} Chú thích cuối bài: ${note.text}`, fmt: { fontSize: 10, italic: true, color: '#475569' } }],
+        fmt: { spaceBefore: 6 },
+      };
+      if (legacy.commitDocModel) {
+        const res = insertDocText(doc, { paraIdx: lastParaIdx, charOffset: (doc.paras[lastParaIdx].runs || []).map((r: any) => r.text || '').join('').length }, marker);
+        const merged = { ...res.doc, paras: [...res.doc.paras, notePara] };
+        legacy.commitDocModel(merged, res.caret, null);
+      } else {
+        insertRefText(marker);
       }
-      showToast(`Đã chèn Endnote (i${note.number}).`);
+      showToast(`Đã chèn Endnote ${marker}.`);
     });
     const unsubCaption = ReferenceEngine.on('CaptionInserted', (p: any) => {
       const kind = p?.action === 'table' ? 'table' : p?.action === 'equation' ? 'equation' : 'figure';
@@ -767,13 +820,25 @@ function WordEditor() {
       insertRefText(`\n${label}: Mô tả nội dung\n`);
       showToast(`Đã chèn chú thích ${label}.`);
     });
-    const unsubCitation = ReferenceEngine.on('CitationAction', () => {
+    const unsubCitation = ReferenceEngine.on('CitationAction', (p: any) => {
+      if (p?.action === 'manage') {
+        setSourcesList(ReferenceEngine.getSources());
+        setShowSourcesModal(true);
+        return;
+      }
       const sources = ReferenceEngine.getSources();
       const src = sources[0];
-      if (!src) return;
+      if (!src) {
+        setSourcesList([]);
+        setShowSourcesModal(true);
+        return;
+      }
       const cite = ReferenceEngine.formatInlineCitation(src);
       insertRefText(` ${cite} `);
       showToast(`Đã chèn trích dẫn ${cite} (${ReferenceEngine.getStyle()}).`);
+    });
+    const unsubSources = ReferenceEngine.on('SourcesUpdated', (list: CitationSource[]) => {
+      if (Array.isArray(list)) setSourcesList(list);
     });
     const unsubBib = ReferenceEngine.on('BibliographyUpdated', () => {
       const sources = ReferenceEngine.getSources();
@@ -816,11 +881,21 @@ function WordEditor() {
     });
 
     // Shared Preferences subscription
+    let prefsDisposed = false;
     let unsubPrefs: (() => void) | undefined;
+    let prevPrefs: { theme?: string; accent?: string } | null = null;
     loadAndSubscribePreferences((prefs) => {
+      if (prefsDisposed) return;
+      const isInitial = prevPrefs === null;
+      const themeChanged = isInitial || (prefs.theme !== undefined && prefs.theme !== prevPrefs?.theme);
+      const accentChanged = isInitial || (prefs.accent !== undefined && prefs.accent !== prevPrefs?.accent);
+      prevPrefs = {
+        theme: prefs.theme ?? prevPrefs?.theme,
+        accent: prefs.accent ?? prevPrefs?.accent,
+      };
       applySharedPreferences(prefs, {
-        onTheme: (isDark) => ViewEngine.DarkMode(isDark ? 'dark' : 'light'),
-        onAccent: (color) => setAccentColor(color),
+        onTheme: themeChanged ? (isDark) => ViewEngine.DarkMode(isDark ? 'dark' : 'light') : undefined,
+        onAccent: accentChanged ? (color) => setAccentColor(color) : undefined,
         onAutoSave: (enabled, intervalMs) => {
           if (enabled) FileEngine.enableAutoSave();
           else FileEngine.disableAutoSave();
@@ -828,9 +903,12 @@ function WordEditor() {
         },
         onSpellCheck: (enabled) => ReviewEngine.setSpellCheck(enabled),
       });
-    }).then((fn) => { unsubPrefs = fn; });
+    }, { isDisposed: () => prefsDisposed }).then((fn) => {
+      if (prefsDisposed) fn();
+      else unsubPrefs = fn;
+    });
 
-    // Track doc changes for NavigationPane, ReviewPanel, and Track Changes diffing
+    // Track doc changes for NavigationPane, ReviewPanel, and Track Changes exact prefix/suffix diffing
     const unsubEditor = EditorAPI.subscribe((st) => {
       if (typeof st.zoom === 'number') {
         ViewEngine.SyncZoomFromEditor(st.zoom);
@@ -840,24 +918,32 @@ function WordEditor() {
         const nowText = FileEngine.getFullDocumentText();
         const prevText = lastTrackedTextRef.current;
         if (nowText !== prevText) {
-          if (nowText.length > prevText.length && nowText.startsWith(prevText)) {
-            ReviewEngine.recordChange('insert', nowText.slice(prevText.length));
-          } else if (prevText.length > nowText.length && prevText.startsWith(nowText)) {
-            ReviewEngine.recordChange('delete', prevText.slice(nowText.length));
-          } else if (nowText.length !== prevText.length) {
-            ReviewEngine.recordChange(nowText.length > prevText.length ? 'insert' : 'delete', (nowText.length > prevText.length ? nowText : prevText).slice(-60));
+          let start = 0;
+          const minLen = Math.min(prevText.length, nowText.length);
+          while (start < minLen && prevText[start] === nowText[start]) start++;
+          let prevEnd = prevText.length;
+          let nowEnd = nowText.length;
+          while (prevEnd > start && nowEnd > start && prevText[prevEnd - 1] === nowText[nowEnd - 1]) {
+            prevEnd--;
+            nowEnd--;
           }
+          const deleted = prevText.slice(start, prevEnd);
+          const inserted = nowText.slice(start, nowEnd);
+          if (deleted.trim()) ReviewEngine.recordChange('delete', deleted);
+          if (inserted.trim()) ReviewEngine.recordChange('insert', inserted);
           lastTrackedTextRef.current = nowText;
         }
       }
     });
 
     return () => {
+      prefsDisposed = true;
       unsubView(); unsubZoom(); unsubDesign(); unsubReview();
+      unsubTranslateReq(); unsubAiView();
       unsubImgModal(); unsubImgErr();
       window.removeEventListener('officex:open-online-image-modal', onImgModalEvt);
       unsubToc(); unsubTocUpd(); unsubFootnote(); unsubEndnote();
-      unsubCaption(); unsubCitation(); unsubBib(); unsubCross();
+      unsubCaption(); unsubCitation(); unsubSources(); unsubBib(); unsubCross();
       unsubFigTbl(); unsubBookmark(); unsubIndex(); unsubRefStyle(); unsubRefAi();
       unsubPrefs?.();
       unsubEditor();
@@ -932,7 +1018,11 @@ function WordEditor() {
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
               <button
-                onClick={() => { setShowUnsavedDialog(false); pendingCloseRef.current = null; }}
+                onClick={() => {
+                  showUnsavedDialogRef.current = false;
+                  setShowUnsavedDialog(false);
+                  pendingCloseRef.current = null;
+                }}
                 style={{
                   padding: '8px 18px', borderRadius: 6, border: '1px solid #ccc',
                   background: '#f5f5f5', cursor: 'pointer', fontSize: 13, fontWeight: 500,
@@ -940,7 +1030,10 @@ function WordEditor() {
               >Hủy</button>
               <button
                 onClick={async () => {
-                  discardChangesOnCloseRef.current = true;
+                  if (pendingIsExitRef.current) {
+                    discardChangesOnCloseRef.current = true;
+                  }
+                  showUnsavedDialogRef.current = false;
                   setShowUnsavedDialog(false);
                   const close = pendingCloseRef.current;
                   pendingCloseRef.current = null;
@@ -953,12 +1046,13 @@ function WordEditor() {
               >Không lưu</button>
               <button
                 onClick={async () => {
+                  showUnsavedDialogRef.current = false;
                   setShowUnsavedDialog(false);
                   const saved = await FileEngine.save();
                   if (saved) {
                     pendingCloseRef.current?.();
-                    pendingCloseRef.current = null;
                   }
+                  pendingCloseRef.current = null;
                 }}
                 style={{
                   padding: '8px 20px', borderRadius: 6, border: 'none',
@@ -1135,50 +1229,22 @@ function WordEditor() {
           #canvas-editor { background: #020617 !important; }
           .ox-page-box { filter: invert(0.9) hue-rotate(180deg); }
         ` : ''}
-        ${(designState.pageBackgroundImage || (designState.pageColor && designState.pageColor !== '#ffffff')) ? `
+        ${designState.pageBorder.style !== 'none' ? (() => {
+          const safeBorderColor = sanitizeHexColor(designState.pageBorder.color, '#2b579a');
+          const safeBorderWidth = Math.max(1, Math.min(20, Math.round(Number(designState.pageBorder.width) || 2)));
+          const safeBorderStyle =
+            designState.pageBorder.style === 'dashed' ? 'dashed' :
+            designState.pageBorder.style === 'double' ? 'double' :
+            designState.pageBorder.style === 'dotted' ? 'dotted' :
+            designState.pageBorder.style === '3d' ? 'ridge' : 'solid';
+          return `
           .ox-page-box {
-            background: ${designState.pageBackgroundImage || designState.pageColor} !important;
-          }
-        ` : ''}
-        ${designState.pageBorder.style !== 'none' ? `
-          .ox-page-box {
-            outline: ${designState.pageBorder.width}px ${
-              designState.pageBorder.style === 'dashed' ? 'dashed' :
-              designState.pageBorder.style === 'double' ? 'double' :
-              designState.pageBorder.style === 'dotted' ? 'dotted' :
-              designState.pageBorder.style === '3d' ? 'ridge' : 'solid'
-            } ${designState.pageBorder.color} !important;
+            outline: ${safeBorderWidth}px ${safeBorderStyle} ${safeBorderColor} !important;
             outline-offset: -14px !important;
             ${designState.pageBorder.style === 'shadow' ? 'box-shadow: 8px 8px 20px rgba(0,0,0,0.28) !important;' : ''}
-            ${designState.pageBorder.style === 'art' ? `box-shadow: inset 0 0 0 6px ${designState.pageBorder.color}, inset 0 0 0 10px #fff, inset 0 0 0 12px ${designState.pageBorder.color} !important;` : ''}
-          }
-        ` : ''}
-        ${designState.watermark.enabled ? `
-          .ox-page-box::before {
-            content: "${designState.watermark.imageUrl ? '' : (designState.watermark.text || '').replace(/"/g, '\\"')}";
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%) rotate(${designState.watermark.angle}deg);
-            font-size: ${designState.watermark.fontSize}px;
-            font-weight: 800;
-            letter-spacing: 0.12em;
-            color: ${designState.watermark.color};
-            opacity: ${designState.watermark.opacity};
-            pointer-events: none;
-            z-index: 25;
-            white-space: nowrap;
-            user-select: none;
-            ${designState.watermark.imageUrl ? `
-              width: 320px;
-              height: 320px;
-              background: url("${designState.watermark.imageUrl}") center/contain no-repeat;
-            ` : ''}
-          }
-        ` : ''}
-        ${designState.fontSetId !== 'default' || designState.customBodyFont ? `
-          .ox-page-box { font-family: ${DesignEngine.getActiveFontSet().bodyFont} !important; }
-        ` : ''}
+            ${designState.pageBorder.style === 'art' ? `box-shadow: inset 0 0 0 6px ${safeBorderColor}, inset 0 0 0 10px #fff, inset 0 0 0 12px ${safeBorderColor} !important;` : ''}
+          }`;
+        })() : ''}
       `}</style>
 
       <div className="flex-1 bg-gray-100 dark:bg-slate-900 relative flex overflow-hidden">
@@ -1285,6 +1351,89 @@ function WordEditor() {
 
       {/* Online Image URL Modal */}
       <OnlineImageModal isOpen={showOnlineImageModal} onClose={() => setShowOnlineImageModal(false)} />
+
+      {/* Sources Manager Modal */}
+      {showSourcesModal && (
+        <div className="fixed inset-0 z-[9999] bg-black/50 flex items-center justify-center p-4 no-print">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden font-sans text-xs text-slate-800">
+            <div className="flex items-center justify-between px-4 py-3 bg-[#2b579a] text-white">
+              <span className="font-semibold text-sm">Quản lý nguồn trích dẫn ({ReferenceEngine.getStyle()})</span>
+              <button onClick={() => setShowSourcesModal(false)} className="hover:bg-white/20 rounded px-2 py-0.5 text-sm">✕</button>
+            </div>
+            <div className="p-4 flex flex-col gap-3 max-h-[65vh] overflow-y-auto">
+              <div className="flex flex-col gap-2">
+                {sourcesList.length === 0 ? (
+                  <div className="text-slate-400 text-center py-4">Chưa có nguồn trích dẫn nào.</div>
+                ) : (
+                  sourcesList.map((src, idx) => (
+                    <div key={src.id} className="p-2.5 rounded border border-slate-200 bg-slate-50 flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        <div className="font-semibold text-slate-900">{src.title}</div>
+                        <div className="text-[11px] text-slate-600">{src.author} ({src.year}){src.publisher ? ` — ${src.publisher}` : ''}</div>
+                        <div className="text-[10px] text-blue-700 mt-1 font-mono">{ReferenceEngine.formatBibliographyEntry(src, idx, ReferenceEngine.getStyle())}</div>
+                      </div>
+                      <button
+                        onClick={() => ReferenceEngine.deleteSource(src.id)}
+                        className="text-red-600 hover:underline text-[11px] shrink-0"
+                      >Xóa</button>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="border-t border-slate-200 pt-3 flex flex-col gap-2">
+                <div className="font-semibold text-slate-700">Thêm nguồn mới</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={newSourceDraft.author}
+                    onChange={(e) => setNewSourceDraft(d => ({ ...d, author: e.target.value }))}
+                    placeholder="Tác giả (vd: Nguyen, V. A.)"
+                    className="px-2 py-1.5 border border-slate-300 rounded outline-none focus:border-blue-500"
+                  />
+                  <input
+                    value={newSourceDraft.year}
+                    onChange={(e) => setNewSourceDraft(d => ({ ...d, year: e.target.value }))}
+                    placeholder="Năm"
+                    className="px-2 py-1.5 border border-slate-300 rounded outline-none focus:border-blue-500"
+                  />
+                </div>
+                <input
+                  value={newSourceDraft.title}
+                  onChange={(e) => setNewSourceDraft(d => ({ ...d, title: e.target.value }))}
+                  placeholder="Tên tài liệu / sách / bài báo"
+                  className="px-2 py-1.5 border border-slate-300 rounded outline-none focus:border-blue-500"
+                />
+                <input
+                  value={newSourceDraft.publisher}
+                  onChange={(e) => setNewSourceDraft(d => ({ ...d, publisher: e.target.value }))}
+                  placeholder="Nhà xuất bản (tùy chọn)"
+                  className="px-2 py-1.5 border border-slate-300 rounded outline-none focus:border-blue-500"
+                />
+                <button
+                  onClick={() => {
+                    if (!newSourceDraft.author.trim() || !newSourceDraft.title.trim()) {
+                      showToast('Vui lòng nhập Tác giả và Tên tài liệu.');
+                      return;
+                    }
+                    ReferenceEngine.addSource({
+                      author: newSourceDraft.author.trim(),
+                      title: newSourceDraft.title.trim(),
+                      year: newSourceDraft.year.trim() || String(new Date().getFullYear()),
+                      publisher: newSourceDraft.publisher.trim() || undefined,
+                      type: 'book',
+                    });
+                    setNewSourceDraft({ author: '', title: '', year: String(new Date().getFullYear()), publisher: '' });
+                    showToast('Đã thêm nguồn trích dẫn.');
+                  }}
+                  className="self-end px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700"
+                >+ Thêm nguồn</button>
+              </div>
+            </div>
+            <div className="flex justify-end px-4 py-2.5 border-t border-slate-200 bg-slate-50">
+              <button onClick={() => setShowSourcesModal(false)} className="px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-100">Đóng</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Status Bar ─────────────────────────────────────────────── */}
       {viewState.showStatusBar && (

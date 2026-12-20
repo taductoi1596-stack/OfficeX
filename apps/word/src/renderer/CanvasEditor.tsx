@@ -41,6 +41,8 @@ import { detectTableFromClipboard, parseHtmlMixedContent, ParsedTableData, Mixed
 import { TableEngine } from './table/TableEngine';
 import { ContextEngine } from './context/ContextEngine';
 import { HeaderFooterEngine } from './headerfooter/HeaderFooterEngine';
+import { DesignEngine, type DesignState } from './design/DesignEngine';
+import { sanitizeFontFamily } from './utils/sanitize';
 
 // ╔══════════════════════════════════════════════════════════════╗
 // ║  A. DOCUMENT MODEL                                           ║
@@ -64,6 +66,14 @@ export function CanvasEditor() {
   const [doc,   setDoc]   = useState<DocModel>(defaultDoc);
   const [caret, setCaret] = useState<Caret>({ paraIdx: 0, charOffset: 0 });
   const [sel,   setSel]   = useState<SelRange | null>(null);
+  const docRef   = useRef<DocModel>(doc);
+  const caretRef = useRef<Caret>(caret);
+  const selRef   = useRef<SelRange | null>(sel);
+  docRef.current = doc;
+  caretRef.current = caret;
+  selRef.current = sel;
+  const [designState, setDesignState] = useState<DesignState>(() => DesignEngine.getState());
+  useEffect(() => DesignEngine.subscribe(setDesignState), []);
   const [composing, setComposing] = useState(false);
   const [showFind, setShowFind]   = useState(false);
   const [isEditingHeaderFooter, setIsEditingHeaderFooter] = useState(false);
@@ -239,6 +249,9 @@ export function CanvasEditor() {
 
   // ── Commit to history before mutation ─────────────────────────────
   const commit = useCallback((newDoc: DocModel, newCaret: Caret, newSel: SelRange | null = null) => {
+    docRef.current = newDoc;
+    caretRef.current = newCaret;
+    selRef.current = newSel;
     hist.push({ doc: newDoc, caret: newCaret, sel: newSel });
     setDoc(newDoc); setCaret(newCaret); setSel(newSel);
     try { FileEngine.markModified(); } catch {}
@@ -625,8 +638,8 @@ export function CanvasEditor() {
         case 'b': e.preventDefault(); toggleRunFmt('bold');      return;
         case 'i': e.preventDefault(); toggleRunFmt('italic');    return;
         case 'u': e.preventDefault(); toggleRunFmt('underline'); return;
-        case 'z': e.preventDefault(); if (!shiftKey) { const f = hist.undo(); if (f) { setDoc(f.doc); setCaret(f.caret); setSel(f.sel); } } return;
-        case 'y': e.preventDefault(); const f2 = hist.redo(); if (f2) { setDoc(f2.doc); setCaret(f2.caret); setSel(f2.sel); } return;
+        case 'z': e.preventDefault(); if (!shiftKey) { const f = hist.undo(); if (f) { docRef.current = f.doc; caretRef.current = f.caret; selRef.current = f.sel; setDoc(f.doc); setCaret(f.caret); setSel(f.sel); } } return;
+        case 'y': e.preventDefault(); const f2 = hist.redo(); if (f2) { docRef.current = f2.doc; caretRef.current = f2.caret; selRef.current = f2.sel; setDoc(f2.doc); setCaret(f2.caret); setSel(f2.sel); } return;
         case 'a': e.preventDefault(); {
           const last = doc.paras[doc.paras.length - 1];
           setSel({ anchor: { paraIdx: 0, charOffset: 0 }, focus: { paraIdx: doc.paras.length - 1, charOffset: paraLen(last) } });
@@ -1622,8 +1635,8 @@ export function CanvasEditor() {
       toggleAllCaps: () => { const k = 'allCaps'; const nd = applyRunFmt(doc, sel, caret, { [k]: !isFmtActive(doc, sel, caret, k) }); commit(nd, caret, sel); },
       toggleHidden: () => { const k = 'hiddenText'; const nd = applyRunFmt(doc, sel, caret, { [k]: !isFmtActive(doc, sel, caret, k) }); commit(nd, caret, sel); },
 
-      undo: () => { const f = hist.undo(); if (f) { setDoc(f.doc); setCaret(f.caret); setSel(f.sel); } },
-      redo: () => { const f = hist.redo(); if (f) { setDoc(f.doc); setCaret(f.caret); setSel(f.sel); } },
+      undo: () => { const f = hist.undo(); if (f) { docRef.current = f.doc; caretRef.current = f.caret; selRef.current = f.sel; setDoc(f.doc); setCaret(f.caret); setSel(f.sel); } },
+      redo: () => { const f = hist.redo(); if (f) { docRef.current = f.doc; caretRef.current = f.caret; selRef.current = f.sel; setDoc(f.doc); setCaret(f.caret); setSel(f.sel); } },
       selectAll: () => {
         const last = doc.paras[doc.paras.length - 1];
         setSel({ anchor: { paraIdx: 0, charOffset: 0 }, focus: { paraIdx: doc.paras.length - 1, charOffset: paraLen(last) } });
@@ -1719,6 +1732,7 @@ export function CanvasEditor() {
         };
       },
       setContent: (textOrJson: string) => {
+        const curDoc = docRef.current;
         let newDoc: DocModel | null = null;
         if (typeof textOrJson === 'string' && textOrJson.trim().startsWith('{')) {
           try {
@@ -1729,7 +1743,7 @@ export function CanvasEditor() {
                 sections:
                   Array.isArray(parsed.sections) && parsed.sections.length > 0
                     ? parsed.sections
-                    : doc.sections,
+                    : curDoc.sections,
               };
             }
           } catch {}
@@ -1742,12 +1756,16 @@ export function CanvasEditor() {
             fmt: {}
           }));
           newDoc = {
-            sections: doc.sections,
+            sections: curDoc.sections,
             paras: paras.length > 0 ? paras : [{ id: `para_${Date.now()}`, runs: [{ id: `run_${Date.now()}`, text: '', fmt: {} }], fmt: {} }]
           };
         }
+        const nextCaret = { paraIdx: 0, charOffset: 0 };
+        docRef.current = newDoc;
+        caretRef.current = nextCaret;
+        selRef.current = null;
         setDoc(newDoc);
-        setCaret({ paraIdx: 0, charOffset: 0 });
+        setCaret(nextCaret);
         setSel(null);
         hist.reset(newDoc);
         try { FileEngine.resetModified(); } catch {}
@@ -1755,12 +1773,64 @@ export function CanvasEditor() {
 
       setDocModel: (newDoc: DocModel) => {
         if (newDoc && Array.isArray(newDoc.paras)) {
+          const nextCaret = { paraIdx: 0, charOffset: 0 };
+          docRef.current = newDoc;
+          caretRef.current = nextCaret;
+          selRef.current = null;
           setDoc(newDoc);
-          setCaret({ paraIdx: 0, charOffset: 0 });
+          setCaret(nextCaret);
           setSel(null);
           hist.reset(newDoc);
           try { FileEngine.resetModified(); } catch {}
         }
+      },
+
+      commitDocModel: (newDoc: DocModel, nextCaret?: Caret, nextSel: SelRange | null = null) => {
+        if (!newDoc || !Array.isArray(newDoc.paras) || newDoc.paras.length === 0) return;
+        const c = nextCaret ?? caretRef.current ?? { paraIdx: 0, charOffset: 0 };
+        const clampedP = Math.max(0, Math.min(newDoc.paras.length - 1, c.paraIdx));
+        const clampedO = Math.max(0, Math.min(paraLen(newDoc.paras[clampedP]), c.charOffset));
+        commit(newDoc, { paraIdx: clampedP, charOffset: clampedO }, nextSel);
+      },
+
+      appendParas: (paras: DocPara[]) => {
+        if (!Array.isArray(paras) || paras.length === 0) return;
+        const curDoc = docRef.current;
+        const newDoc: DocModel = {
+          ...curDoc,
+          paras: [...curDoc.paras, ...paras],
+        };
+        commit(newDoc, caretRef.current, selRef.current);
+      },
+
+      insertDocModel: (frag: DocModel) => {
+        if (!frag || !Array.isArray(frag.paras) || frag.paras.length === 0) return;
+        const curDoc = docRef.current;
+        const curCaret = caretRef.current || { paraIdx: 0, charOffset: 0 };
+        const insertAt = Math.max(0, Math.min(curDoc.paras.length - 1, curCaret.paraIdx));
+        const curPara = curDoc.paras[insertAt];
+        const isCurrentEmpty = curPara && !curPara.fmt?.tableId && paraLen(curPara) === 0;
+        const mergedParas = isCurrentEmpty
+          ? [
+              ...curDoc.paras.slice(0, insertAt),
+              ...frag.paras,
+              ...curDoc.paras.slice(insertAt + 1),
+            ]
+          : [
+              ...curDoc.paras.slice(0, insertAt + 1),
+              ...frag.paras,
+              ...curDoc.paras.slice(insertAt + 1),
+            ];
+        const newDoc: DocModel = {
+          ...curDoc,
+          paras: mergedParas,
+          smartArts: { ...(curDoc.smartArts || {}), ...(frag.smartArts || {}) },
+        };
+        const endIdx = isCurrentEmpty
+          ? insertAt + frag.paras.length - 1
+          : insertAt + frag.paras.length;
+        const safeEnd = Math.max(0, Math.min(mergedParas.length - 1, endIdx));
+        commit(newDoc, { paraIdx: safeEnd, charOffset: paraLen(mergedParas[safeEnd]) }, null);
       },
 
       clearDocument: () => {
@@ -1773,8 +1843,12 @@ export function CanvasEditor() {
             fmt: {}
           }]
         };
+        const nextCaret = { paraIdx: 0, charOffset: 0 };
+        docRef.current = newDoc;
+        caretRef.current = nextCaret;
+        selRef.current = null;
         setDoc(newDoc);
-        setCaret({ paraIdx: 0, charOffset: 0 });
+        setCaret(nextCaret);
         setSel(null);
         setSelectedTableId(null);
         hist.reset(newDoc);
@@ -1782,15 +1856,18 @@ export function CanvasEditor() {
       },
 
       insertTextAtSelection: (text: string) => {
-        let validSel = sel;
+        const curDoc = docRef.current;
+        const curCaret = caretRef.current || { paraIdx: 0, charOffset: 0 };
+        let validSel = selRef.current;
         if (validSel) {
           const sPara = Math.min(validSel.anchor.paraIdx, validSel.focus.paraIdx);
           const ePara = Math.max(validSel.anchor.paraIdx, validSel.focus.paraIdx);
-          if (sPara < 0 || ePara >= doc.paras.length) validSel = null;
+          if (sPara < 0 || ePara >= curDoc.paras.length) validSel = null;
         }
         const hasSel = validSel && !(validSel.anchor.paraIdx === validSel.focus.paraIdx && validSel.anchor.charOffset === validSel.focus.charOffset);
-        const baseCaret = caret || { paraIdx: 0, charOffset: 0 };
-        const base = hasSel ? (() => { const r = deleteSelection(doc, validSel!); return { doc: r.doc, caret: r.caret }; })() : { doc, caret: baseCaret };
+        const safeP = Math.max(0, Math.min(curDoc.paras.length - 1, curCaret.paraIdx));
+        const baseCaret = { paraIdx: safeP, charOffset: Math.max(0, Math.min(paraLen(curDoc.paras[safeP]), curCaret.charOffset)) };
+        const base = hasSel ? (() => { const r = deleteSelection(curDoc, validSel!); return { doc: r.doc, caret: r.caret }; })() : { doc: curDoc, caret: baseCaret };
         const lines = text.split('\n');
         let cur = base;
         for (let li = 0; li < lines.length; li++) {
@@ -2335,7 +2412,7 @@ export function CanvasEditor() {
       },
 
       // Full document model — used by FileEngine to serialize the doc (with images)
-      getDocModel: () => doc,
+      getDocModel: () => docRef.current,
       scrollToPara: (paraIdx: number) => {
         const container = scrollRef.current;
         if (!container || !pages.length) return;
@@ -2363,6 +2440,7 @@ export function CanvasEditor() {
       <div key={`page_wrapper_${page.pageIdx}`} className="page-wrapper" style={{ position: 'relative' }}>
         {RenderEngine.RenderPage({
           page, pages, doc, layout, sel, caret, sc, zoom, formatMarks,
+      designState,
       onMouseDown: onPageMouseDown as any,
       onMouseMove: onPageMouseMove as any,
       forceUpdate: () => setTick(t => t + 1),
@@ -2701,7 +2779,19 @@ export function CanvasEditor() {
                   setZoom(Math.min(4, Math.max(0.25, +(zoom + delta).toFixed(2))));
                 }
               }}
-              style={{ flex: 1, overflowY: 'auto', overflowX: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 24, paddingBottom: 48 }}
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                overflowX: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                paddingTop: 24,
+                paddingBottom: 48,
+                ...(designState.fontSetId !== 'default' || designState.customBodyFont
+                  ? { '--ox-design-body-font': sanitizeFontFamily(DesignEngine.getActiveFontSet().bodyFont) || undefined }
+                  : {}),
+              } as React.CSSProperties}
             >
           {/* Virtual spacer top */}
           <div className="no-print" style={{ width: PW, height: pages.slice(0, vis.start).reduce((acc, p) => acc + (p.section.pageSetup.height + PAGE_GAP) * zoom, 0), flexShrink: 0 }} />

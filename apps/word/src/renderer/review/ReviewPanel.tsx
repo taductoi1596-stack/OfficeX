@@ -233,12 +233,12 @@ export function ReviewPanel({ state, docVersion }: { state: ReviewState; docVers
               state.changes.map(ch => (
                 <div
                   key={ch.id}
-                  onClick={() => ReviewEngine.selectComment(null)}
-                  className={`p-2 rounded border text-[11px] ${
+                  onClick={() => ReviewEngine.selectChange(ch.id)}
+                  className={`p-2 rounded border text-[11px] cursor-pointer ${
                     ch.type === 'insert'
                       ? 'border-emerald-200 bg-emerald-50/60 dark:bg-emerald-950/30'
                       : 'border-red-200 bg-red-50/60 dark:bg-red-950/30'
-                  } ${ch.status !== 'pending' ? 'opacity-60' : ''}`}
+                  } ${state.selectedChangeId === ch.id ? 'ring-2 ring-blue-400' : ''} ${ch.status !== 'pending' ? 'opacity-60' : ''}`}
                 >
                   <div className="flex justify-between font-semibold text-[10px] mb-0.5">
                     <span className={ch.type === 'insert' ? 'text-emerald-700' : 'text-red-700'}>
@@ -313,14 +313,16 @@ export function ReviewPanel({ state, docVersion }: { state: ReviewState; docVers
           </div>
         )}
 
-        {state.panelTab === 'accessibility' && (
+        {state.panelTab === 'accessibility' && (() => {
+          const openCommentsCount = state.comments.filter(c => !c.resolved).length;
+          return (
           <div className="flex flex-col gap-2">
             {[
               { ok: stats.imagesMissingAlt === 0, label: `Ảnh thiếu Alt text: ${stats.imagesMissingAlt}/${stats.imagesTotal}` },
               { ok: stats.emptyHeadings === 0, label: `Tiêu đề trống: ${stats.emptyHeadings}` },
               { ok: stats.tables >= 0, label: `Bảng trong tài liệu: ${stats.tables}` },
               { ok: stats.words > 0, label: stats.words > 0 ? 'Có nội dung văn bản' : 'Tài liệu đang trống' },
-              { ok: stats.commentsCount === 0, label: `Bình luận đang mở: ${state.comments.filter(c => !c.resolved).length}` },
+              { ok: openCommentsCount === 0, label: `Bình luận đang mở: ${openCommentsCount}` },
             ].map(item => (
               <div
                 key={item.label}
@@ -335,7 +337,8 @@ export function ReviewPanel({ state, docVersion }: { state: ReviewState; docVers
               </div>
             ))}
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

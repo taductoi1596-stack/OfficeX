@@ -9,6 +9,7 @@ import type { DocModel } from '../document/DocumentTypes';
 
 function escXml(s: string): string {
   return String(s || '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -16,12 +17,19 @@ function escXml(s: string): string {
     .replace(/'/g, '&apos;');
 }
 
+function cleanRunText(r: { text?: string; fmt?: { inlineImage?: string } }): string {
+  if (r.fmt?.inlineImage) return '';
+  return String(r.text || '').replace(/\uFFFC/g, '');
+}
+
 function escRtf(text: string): string {
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
     const ch = text[i];
-    if (ch === '\\' || ch === '{' || ch === '}') {
+    if (ch === '\r') {
+      continue;
+    } else if (ch === '\\' || ch === '{' || ch === '}') {
       out += '\\' + ch;
     } else if (ch === '\n') {
       out += '\\line ';
@@ -48,7 +56,8 @@ function bytesToBase64(bytes: Uint8Array): string {
 export function exportToRtf(doc: DocModel | null, fallbackText = ''): string {
   const header = '{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0 Calibri;}{\\f1 Times New Roman;}}\\viewkind4\\uc1\\pard\\f0\\fs24 ';
   if (!doc?.paras?.length) {
-    return `${header}${escRtf(fallbackText).replace(/\r?\n/g, '\\par\n')}\\par}`;
+    const escapedLines = fallbackText.split(/\r?\n/).map(line => escRtf(line)).join('\\par\n');
+    return `${header}${escapedLines}\\par}`;
   }
   const parts: string[] = [];
   for (const p of doc.paras) {
@@ -57,6 +66,8 @@ export function exportToRtf(doc: DocModel | null, fallbackText = ''): string {
       : p.fmt?.align === 'justify' ? '\\qj'
       : '\\ql';
     const runsRtf = (p.runs || []).map(r => {
+      const txt = cleanRunText(r);
+      if (!txt) return '';
       const f = r.fmt || {};
       const prefix = [
         f.bold ? '\\b' : '',
@@ -66,12 +77,13 @@ export function exportToRtf(doc: DocModel | null, fallbackText = ''): string {
         f.fontSize ? `\\fs${Math.round(f.fontSize * 2)}` : '',
       ].join('');
       const suffix = [
+        f.fontSize ? '\\fs24' : '',
         f.strike ? '\\strike0' : '',
         f.underline ? '\\ulnone' : '',
         f.italic ? '\\i0' : '',
         f.bold ? '\\b0' : '',
       ].join('');
-      return `${prefix}${prefix ? ' ' : ''}${escRtf(r.text || '')}${suffix}`;
+      return `${prefix}${prefix ? ' ' : ''}${escRtf(txt)}${suffix}`;
     }).join('');
     parts.push(`\\pard${align} ${runsRtf}\\par`);
   }
@@ -119,7 +131,7 @@ export function exportToXml(
         if (r.fmt?.fontSize) rf.push(`size="${r.fmt.fontSize}"`);
         if (r.fmt?.color) rf.push(`color="${escXml(r.fmt.color)}"`);
         const rfStr = rf.length ? ' ' + rf.join(' ') : '';
-        return `<run${rfStr}>${escXml(r.text || '')}</run>`;
+        return `<run${rfStr}>${escXml(cleanRunText(r))}</run>`;
       }).join('');
       lines.push(`    <paragraph${attrStr}>${runs}</paragraph>`);
     }
@@ -167,7 +179,7 @@ export async function exportToOdtBase64(doc: DocModel | null, title = 'Document'
     }
   } else {
     for (const p of doc.paras) {
-      const text = (p.runs || []).map(r => escXml(r.text || '')).join('');
+      const text = (p.runs || []).map(r => escXml(cleanRunText(r))).join('');
       const st = (p.fmt?.styleId || '').toLowerCase();
       if (st.includes('heading1') || st === 'h1') {
         parasXml.push(`<text:h text:style-name="Heading_20_1" text:outline-level="1">${text}</text:h>`);
@@ -175,8 +187,9 @@ export async function exportToOdtBase64(doc: DocModel | null, title = 'Document'
         parasXml.push(`<text:h text:style-name="Heading_20_2" text:outline-level="2">${text}</text:h>`);
       } else {
         const inner = (p.runs || []).map(r => {
-          const t = escXml(r.text || '');
+          const t = escXml(cleanRunText(r));
           if (!t) return '';
+          if (r.fmt?.bold && r.fmt?.italic) return `<text:span text:style-name="BoldItalic">${t}</text:span>`;
           if (r.fmt?.bold) return `<text:span text:style-name="Bold">${t}</text:span>`;
           if (r.fmt?.italic) return `<text:span text:style-name="Italic">${t}</text:span>`;
           return t;
@@ -191,6 +204,7 @@ export async function exportToOdtBase64(doc: DocModel | null, title = 'Document'
   <office:automatic-styles>
     <style:style style:name="Bold" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>
     <style:style style:name="Italic" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>
+    <style:style style:name="BoldItalic" style:family="text"><style:text-properties fo:font-weight="bold" fo:font-style="italic"/></style:style>
   </office:automatic-styles>
   <office:body><office:text>${parasXml.join('\n')}</office:text></office:body>
 </office:document-content>`);
@@ -218,7 +232,7 @@ export async function exportToEpubBase64(doc: DocModel | null, title = 'Document
   } else {
     for (const p of doc.paras) {
       const inner = (p.runs || []).map(r => {
-        let t = escXml(r.text || '');
+        let t = escXml(cleanRunText(r));
         if (!t) return '';
         if (r.fmt?.bold) t = `<strong>${t}</strong>`;
         if (r.fmt?.italic) t = `<em>${t}</em>`;

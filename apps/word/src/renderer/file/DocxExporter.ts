@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import type { DocModel, DocPara, DocRun } from '../document/DocumentTypes';
+import { sanitizeCssColor, sanitizeFontFamily, sanitizeImageUrl } from '../utils/sanitize';
 
 function esc(s: string): string {
   return s
@@ -455,40 +456,60 @@ export class DocxExporter {
             .filter(cp => !cp.fmt?.isCovered)
             .map(cp => {
               const runsHtml = (cp.runs || []).map(r => {
-                if (r.fmt?.inlineImage) return `<img src="${r.fmt.inlineImage}" style="max-width:100%;width:${r.fmt.imageWidth || 160}px" />`;
+                if (r.fmt?.inlineImage) {
+                  const safeSrc = sanitizeImageUrl(r.fmt.inlineImage);
+                  if (!safeSrc) return '';
+                  const imgW = Math.max(1, Math.min(2000, Math.round(Number(r.fmt.imageWidth) || 160)));
+                  return `<img src="${esc(safeSrc)}" style="max-width:100%;width:${imgW}px" />`;
+                }
                 const rf = r.fmt || {};
+                const safeColor = sanitizeCssColor(rf.color);
+                const safeFont = sanitizeFontFamily(rf.fontFamily);
                 const rst = [
                   rf.bold ? 'font-weight:bold' : '',
                   rf.italic ? 'font-style:italic' : '',
                   rf.underline ? 'text-decoration:underline' : '',
-                  rf.color ? `color:${rf.color}` : '',
+                  safeColor ? `color:${esc(safeColor)}` : '',
+                  safeFont ? `font-family:${esc(safeFont)}` : '',
                 ].filter(Boolean).join(';');
                 return `<span style="${rst}">${esc(r.text || '')}</span>`;
               }).join('') || '&nbsp;';
-              const cs = cp.fmt?.tableColSpan && cp.fmt.tableColSpan > 1 ? ` colspan="${cp.fmt.tableColSpan}"` : '';
-              const rs = cp.fmt?.tableRowSpan && cp.fmt.tableRowSpan > 1 ? ` rowspan="${cp.fmt.tableRowSpan}"` : '';
-              const bg = cp.fmt?.shading || cp.fmt?.tableBg || 'transparent';
-              return `<td${cs}${rs} style="border:1px solid #cbd5e1;padding:6px;background:${bg}">${runsHtml}</td>`;
+              const csNum = Number(cp.fmt?.tableColSpan) || 1;
+              const rsNum = Number(cp.fmt?.tableRowSpan) || 1;
+              const cs = csNum > 1 ? ` colspan="${Math.round(csNum)}"` : '';
+              const rs = rsNum > 1 ? ` rowspan="${Math.round(rsNum)}"` : '';
+              const bg = sanitizeCssColor(cp.fmt?.shading || cp.fmt?.tableBg) || 'transparent';
+              return `<td${cs}${rs} style="border:1px solid #cbd5e1;padding:6px;background:${esc(bg)}">${runsHtml}</td>`;
             }).join('');
           return `<tr>${tds}</tr>`;
         }).join('');
         blocks.push(`<table style="border-collapse:collapse;width:100%;margin:8px 0">${trs}</table>`);
       } else {
         const runsHtml = (p.runs || []).map(r => {
-          if (r.fmt?.inlineImage) return `<img src="${r.fmt.inlineImage}" style="max-width:100%;width:${r.fmt.imageWidth || 240}px" />`;
+          if (r.fmt?.inlineImage) {
+            const safeSrc = sanitizeImageUrl(r.fmt.inlineImage);
+            if (!safeSrc) return '';
+            const imgW = Math.max(1, Math.min(2000, Math.round(Number(r.fmt.imageWidth) || 240)));
+            return `<img src="${esc(safeSrc)}" style="max-width:100%;width:${imgW}px" />`;
+          }
           const f = r.fmt || {};
+          const safeColor = sanitizeCssColor(f.color);
+          const safeFont = sanitizeFontFamily(f.fontFamily);
+          const safeSize = Number(f.fontSize);
           const st = [
             f.bold ? 'font-weight:bold' : '',
             f.italic ? 'font-style:italic' : '',
             f.underline ? 'text-decoration:underline' : '',
-            f.color ? `color:${f.color}` : '',
-            f.fontSize ? `font-size:${f.fontSize}pt` : '',
-            f.fontFamily ? `font-family:${f.fontFamily}` : '',
+            safeColor ? `color:${esc(safeColor)}` : '',
+            Number.isFinite(safeSize) && safeSize > 0 ? `font-size:${safeSize}pt` : '',
+            safeFont ? `font-family:${esc(safeFont)}` : '',
           ].filter(Boolean).join(';');
           return `<span style="${st}">${esc(r.text || '')}</span>`;
         }).join('');
         const pb = p.fmt?.pageBreak ? 'page-break-before:always;' : '';
-        const align = p.fmt?.align ? `text-align:${p.fmt.align};` : '';
+        const rawAlign = String(p.fmt?.align || '').toLowerCase();
+        const safeAlign = ['left', 'center', 'right', 'justify'].includes(rawAlign) ? rawAlign : '';
+        const align = safeAlign ? `text-align:${safeAlign};` : '';
         blocks.push(`<p style="margin:0 0 6px 0;${pb}${align}">${runsHtml || '&nbsp;'}</p>`);
         i++;
       }

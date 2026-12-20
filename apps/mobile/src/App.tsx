@@ -241,7 +241,7 @@ export default function App() {
             // Network/offline/server error: fall back to cached license ONLY if still valid & unexpired
             const cached = await PlatformBridge.license.getCachedStatus();
             if (cached) {
-              const evaluated = PlatformBridge.license.evaluateOfflineLicense(cached.status);
+              const evaluated = PlatformBridge.license.evaluateOfflineLicense(cached.status, cached.cachedAt);
               setLicenseStatus(evaluated.status);
               setIsOfflineLicense(evaluated.usable);
             }
@@ -430,7 +430,9 @@ export default function App() {
     const content = extractCloudDraftContent(doc);
     const ext = app === 'word' ? '.docx' : app === 'excel' ? '.xlsx' : '.pptx';
     const fileName = doc.content?.fileName || `${doc.title}${ext}`;
-    const localId = `cloud_${doc.id}`;
+    const existingRecents = await PlatformBridge.files.getRecentDocs();
+    const existingLocal = existingRecents.find((d) => d.cloudDocId === doc.id);
+    const localId = existingLocal?.id || `cloud_${doc.id}`;
     await PlatformBridge.files.saveJsonDoc(localId, content);
     const updated = await PlatformBridge.files.addRecentDoc({
       id: localId,
@@ -597,9 +599,17 @@ export default function App() {
     let downloaded = 0;
 
     try {
-      // 1. Upload local drafts to Cloud (POST new / PATCH existing)
+      // 1. Fetch remote documents FIRST so stale local drafts never overwrite newer Cloud edits
+      const initialRemoteDocs = await PlatformBridge.cloud.listDocuments();
+      const remoteById = new Map<string, CloudDocumentRecord>();
+      initialRemoteDocs.forEach((rd) => remoteById.set(rd.id, rd));
+
+      // 2. Upload local drafts to Cloud (POST new / PATCH existing when not older than remote)
       const currentRecents = await PlatformBridge.files.getRecentDocs();
       const updatedRecents = [...currentRecents];
+      const failedPatchIds = new Set<string>();
+      const justUploadedIds = new Set<string>();
+      const patchErrors: string[] = [];
 
       for (let i = 0; i < updatedRecents.length; i++) {
         const doc = updatedRecents[i];
@@ -620,11 +630,19 @@ export default function App() {
         }
 
         if (doc.cloudDocId) {
+          const remoteMatch = remoteById.get(doc.cloudDocId);
+          const remoteTime = remoteMatch?.updatedAt ? new Date(remoteMatch.updatedAt).getTime() : 0;
+          if (remoteTime && remoteTime > doc.updatedAt) {
+            // Remote copy is newer; skip uploading stale local draft so step 3 pulls it down
+            continue;
+          }
+
           try {
             await PlatformBridge.cloud.updateDocument(doc.cloudDocId, {
               title: doc.title,
               content: payloadContent,
             });
+            justUploadedIds.add(doc.cloudDocId);
             uploaded += 1;
           } catch (err: any) {
             if (err?.status === 404) {
@@ -634,7 +652,12 @@ export default function App() {
                 content: payloadContent,
               });
               updatedRecents[i] = { ...doc, cloudDocId: created.id };
+              await PlatformBridge.files.updateRecentDocMeta(doc.id, { cloudDocId: created.id });
+              justUploadedIds.add(created.id);
               uploaded += 1;
+            } else {
+              failedPatchIds.add(doc.cloudDocId);
+              patchErrors.push(err?.message || `HTTP ${err?.status || 'error'}`);
             }
           }
         } else {
@@ -644,29 +667,25 @@ export default function App() {
             content: payloadContent,
           });
           updatedRecents[i] = { ...doc, cloudDocId: created.id };
+          await PlatformBridge.files.updateRecentDocMeta(doc.id, { cloudDocId: created.id });
+          justUploadedIds.add(created.id);
           uploaded += 1;
         }
       }
 
-      // Persist newly assigned cloudDocIds
-      for (const d of updatedRecents) {
-        if (d.cloudDocId) {
-          await PlatformBridge.files.updateRecentDocMeta(d.id, { cloudDocId: d.cloudDocId });
-        }
-      }
-
-      // 2. Pull Cloud docs down
-      const remoteDocs = await PlatformBridge.cloud.listDocuments();
-      setCloudDocs(remoteDocs);
+      // 3. Pull newer Cloud docs down (skip docs whose PATCH failed or that were just uploaded)
       const localByCloudId = new Map<string, RecentDocument>();
       updatedRecents.forEach((d) => {
         if (d.cloudDocId) localByCloudId.set(d.cloudDocId, d);
       });
 
-      for (const rDoc of remoteDocs) {
+      for (const rDoc of initialRemoteDocs) {
+        if (failedPatchIds.has(rDoc.id) || justUploadedIds.has(rDoc.id)) {
+          continue;
+        }
         const existingLocal = localByCloudId.get(rDoc.id);
         const remoteTime = rDoc.updatedAt ? new Date(rDoc.updatedAt).getTime() : 0;
-        if (!existingLocal || (remoteTime && remoteTime > existingLocal.updatedAt + 5000)) {
+        if (!existingLocal || (remoteTime && remoteTime > existingLocal.updatedAt)) {
           const content = extractCloudDraftContent(rDoc);
           const app = docTypeToAppKind(rDoc.type);
           const ext = app === 'word' ? '.docx' : app === 'excel' ? '.xlsx' : '.pptx';
@@ -685,9 +704,21 @@ export default function App() {
         }
       }
 
+      let finalRemoteDocs = initialRemoteDocs;
+      if (uploaded > 0) {
+        try {
+          finalRemoteDocs = await PlatformBridge.cloud.listDocuments();
+        } catch {
+          // keep initial list
+        }
+      }
+      setCloudDocs(finalRemoteDocs);
       setRecentDocs(await PlatformBridge.files.getRecentDocs());
       setApiOnline(true);
-      const summary = `Đồng bộ xong: tải lên ${uploaded}, tải xuống ${downloaded} tài liệu.`;
+      const summary =
+        patchErrors.length > 0
+          ? `Đồng bộ xong: tải lên ${uploaded}, tải xuống ${downloaded}. Lỗi cập nhật ${patchErrors.length} tệp (${patchErrors[0]}).`
+          : `Đồng bộ xong: tải lên ${uploaded}, tải xuống ${downloaded} tài liệu.`;
       setCloudStatus(summary);
       showToast(summary);
     } catch (err: any) {

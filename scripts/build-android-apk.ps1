@@ -21,6 +21,28 @@ if (-not $Version) {
   $Version = [string]$pkg.version
 }
 
+# Validate version consistency with build.gradle and PlatformBridge.ts
+$gradlePath = Join-Path $androidDir 'app\build.gradle'
+if (Test-Path $gradlePath) {
+  $gradleContent = Get-Content -Path $gradlePath -Raw
+  if ($gradleContent -match 'versionName\s+["'']([^"'']+)["'']') {
+    $gradleVersion = $Matches[1]
+    if ($gradleVersion -ne $Version) {
+      throw "Version mismatch: -Version '$Version' disagrees with build.gradle versionName '$gradleVersion'"
+    }
+  }
+}
+$bridgePath = Join-Path $mobileDir 'src\bridge\PlatformBridge.ts'
+if (Test-Path $bridgePath) {
+  $bridgeContent = Get-Content -Path $bridgePath -Raw
+  if ($bridgeContent -match 'export\s+const\s+APP_VERSION\s*=\s*["'']([^"'']+)["'']') {
+    $bridgeVersion = $Matches[1]
+    if ($bridgeVersion -ne $Version) {
+      throw "Version mismatch: -Version '$Version' disagrees with PlatformBridge.ts APP_VERSION '$bridgeVersion'"
+    }
+  }
+}
+
 # Respect existing JDK 21 JAVA_HOME, otherwise fall back to installed Adoptium / Android Studio JBR
 $selectedJdk = $null
 if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {

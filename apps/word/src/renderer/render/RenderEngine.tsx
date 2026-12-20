@@ -11,6 +11,8 @@ import { Measurer, DEF_FONT, DEF_SIZE, PT_PX, BULLET_INDENT } from '../layout/Me
 import { MiniToolbar } from '../MiniToolbar';
 import { EditorAPI } from '../editorApi';
 import { ContextEngine } from '../context/ContextEngine';
+import { DesignEngine, type DesignState } from '../design/DesignEngine';
+import { sanitizeCssBackground, sanitizeFontFamily, sanitizeHexColor, sanitizeImageUrl } from '../utils/sanitize';
 
 const LIST_BULLETS = ['•', '◦', '▪'];
 
@@ -172,10 +174,11 @@ export interface RenderPageProps {
   onSmartArtClick?: (saId: string, nodeId?: string) => void;
   onSmartArtDoubleClick?: (saId: string, nodeId: string, x: number, y: number, w: number, h: number) => void;
   isEditingHeaderFooter?: boolean;
+  designState?: DesignState;
 }
 
 function renderPageImpl(props: RenderPageProps): React.ReactNode {
-    const { page, pages, doc, layout, sel, sc, formatMarks, onMouseDown, onMouseMove, forceUpdate, vis, showMiniToolbar, setShowMiniToolbar, selectedImage, onImageClick, onImageAction, onImageResize, selectedSmartArtId, selectedSmartArtNodeId, onSmartArtClick, onSmartArtDoubleClick, isEditingHeaderFooter } = props;
+    const { page, pages, doc, layout, sel, sc, formatMarks, onMouseDown, onMouseMove, forceUpdate, vis, showMiniToolbar, setShowMiniToolbar, selectedImage, onImageClick, onImageAction, onImageResize, selectedSmartArtId, selectedSmartArtNodeId, onSmartArtClick, onSmartArtDoubleClick, isEditingHeaderFooter, designState } = props;
     if (!page) return null;
     const pi = page.pageIdx;
     
@@ -220,6 +223,24 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
     
     const selRects = sel && isVisible ? (HitTestEngine.get().getSelectionRects(sel, layout, pageSetup, page.pageIdx, pages) || []) : [];
 
+    const activeDesign = designState ?? DesignEngine.getState();
+    const hasCustomDesignFont = activeDesign.fontSetId !== 'default' || Boolean(activeDesign.customBodyFont);
+    const designBodyFont = hasCustomDesignFont
+      ? (sanitizeFontFamily(DesignEngine.getActiveFontSet().bodyFont) || undefined)
+      : undefined;
+    const safeDesignBg = sanitizeCssBackground(activeDesign.pageBackgroundImage);
+    const safeDesignColor = activeDesign.pageColor && activeDesign.pageColor !== '#ffffff'
+      ? sanitizeHexColor(activeDesign.pageColor, '#ffffff')
+      : undefined;
+    const resolvedPageBg = safeDesignBg || safeDesignColor || pageSetup.pageColor || '#fff';
+
+    const wm = activeDesign.watermark;
+    const safeWmImage = wm?.enabled && wm.imageUrl ? sanitizeImageUrl(wm.imageUrl) : null;
+    const safeWmColor = sanitizeHexColor(wm?.color, '#94a3b8');
+    const safeWmAngle = Number.isFinite(wm?.angle) ? Math.max(-180, Math.min(180, wm.angle)) : -32;
+    const safeWmOpacity = Number.isFinite(wm?.opacity) ? Math.max(0, Math.min(1, wm.opacity)) : 0.22;
+    const safeWmFontSize = Number.isFinite(wm?.fontSize) ? Math.max(12, Math.min(200, wm.fontSize)) : 64;
+
     return (
       <div
         key={pi}
@@ -228,12 +249,49 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
         onMouseMove={e => onMouseMove(e, pi)}
         style={{
           position: 'relative', width: PW, height: PH,
-          background: pageSetup.pageColor || '#fff',
+          background: resolvedPageBg,
+          fontFamily: designBodyFont,
           boxShadow: '0 2px 14px rgba(0,0,0,0.22), 0 0 0 1px rgba(0,0,0,0.07)',
           marginBottom: PAGE_GAP, flexShrink: 0, cursor: 'text',
           overflow: 'hidden', userSelect: 'none',
         }}
       >
+        {/* Safe React Watermark Overlay (no raw CSS interpolation) */}
+        {wm?.enabled && (safeWmImage || wm.text) && (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              top: '50%',
+              left: '50%',
+              transform: `translate(-50%, -50%) rotate(${safeWmAngle}deg)`,
+              opacity: safeWmOpacity,
+              pointerEvents: 'none',
+              zIndex: 25,
+              userSelect: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {safeWmImage ? (
+              <img
+                src={safeWmImage}
+                alt=""
+                style={{ width: 320, height: 320, objectFit: 'contain', display: 'block' }}
+              />
+            ) : (
+              <span
+                style={{
+                  fontSize: `${safeWmFontSize}px`,
+                  fontWeight: 800,
+                  letterSpacing: '0.12em',
+                  color: safeWmColor,
+                }}
+              >
+                {wm.text}
+              </span>
+            )}
+          </div>
+        )}
         {isVisible && (
           <>
             {/* Page Border Overlay */}
@@ -936,7 +994,9 @@ function renderPageImpl(props: RenderPageProps): React.ReactNode {
                           fontSize: `${((f.fontSize ?? DEF_SIZE) * PT_PX).toFixed(2)}px`,
                           fontWeight: f.bold ? 'bold' : 'normal',
                           fontStyle: f.italic ? 'italic' : 'normal',
-                          fontFamily: `${(f.fontFamily || DEF_FONT).replace(/['"]/g, '')}, Arial, sans-serif`,
+                          fontFamily: f.fontFamily
+                            ? `${f.fontFamily.replace(/['"]/g, '')}, Arial, sans-serif`
+                            : `var(--ox-design-body-font, ${DEF_FONT}, Arial, sans-serif)`,
                           fontFeatureSettings: fontFeatures.length > 0 ? fontFeatures.join(', ') : undefined,
                           transform: `scaleX(${(f.fontScale ?? 100) / 100})`,
                           transformOrigin: 'left top',

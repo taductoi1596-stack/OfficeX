@@ -11,7 +11,7 @@ export class AuthApi {
     return this.client.post('/auth/register', { email, password, displayName });
   }
 
-  async logout() {
-    return this.client.post('/auth/logout');
+  async logout(refreshToken: string) {
+    return this.client.post('/auth/logout', { refreshToken });
   }
 }

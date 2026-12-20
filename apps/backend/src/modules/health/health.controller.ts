@@ -8,11 +8,20 @@ export class HealthController {
 
   private async pingDatabase(): Promise<{ db: 'up' | 'down'; latencyMs: number }> {
     const startedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await (this.prisma as any).$runCommandRaw({ ping: 1 });
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Database ping timeout')), 3000);
+      });
+      await Promise.race([
+        (this.prisma as any).$runCommandRaw({ ping: 1 }),
+        timeoutPromise,
+      ]);
       return { db: 'up', latencyMs: Date.now() - startedAt };
     } catch {
       return { db: 'down', latencyMs: Date.now() - startedAt };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
 export interface FloatingImageData {
@@ -16,12 +16,14 @@ export interface FloatingImagesLayerProps {
   zoom: number;
   onUpdateImage: (id: string, updates: Partial<FloatingImageData>) => void;
   onDeleteImage: (id: string) => void;
+  onCommit?: () => void;
 }
 
-export function FloatingImagesLayer({ images, zoom, onUpdateImage, onDeleteImage }: FloatingImagesLayerProps) {
+export function FloatingImagesLayer({ images, zoom, onUpdateImage, onDeleteImage, onCommit }: FloatingImagesLayerProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState<string | null>(null);
+  const didMutateRef = useRef(false);
   const [startState, setStartState] = useState<{
     mx: number;
     my: number;
@@ -31,12 +33,24 @@ export function FloatingImagesLayer({ images, zoom, onUpdateImage, onDeleteImage
     ih: number;
   } | null>(null);
 
+  const blurActiveCellInput = () => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl?.id?.startsWith('cell-input-')) {
+      activeEl.blur();
+    }
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.key === 'Delete' || e.key === 'Backspace') && activeId) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        const target = e.target as HTMLElement | null;
+        const isFloatingEditor = Boolean(
+          target?.closest('.floating-excel-image') &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+        );
+        if (isFloatingEditor) return;
         e.preventDefault();
+        e.stopPropagation();
         onDeleteImage(activeId);
         setActiveId(null);
       }
@@ -53,6 +67,7 @@ export function FloatingImagesLayer({ images, zoom, onUpdateImage, onDeleteImage
       const dy = (e.clientY - startState.my) / scale;
 
       if (isDragging) {
+        didMutateRef.current = true;
         onUpdateImage(activeId, {
           x: Math.max(0, startState.ix + dx),
           y: Math.max(0, startState.iy + dy),
@@ -68,20 +83,25 @@ export function FloatingImagesLayer({ images, zoom, onUpdateImage, onDeleteImage
           const proposed = startState.iw - dx;
           if (proposed >= 32) {
             newW = proposed;
-            newX = startState.ix + dx;
+            newX = Math.max(0, startState.ix + dx);
           }
         }
         if (isResizing.includes('n')) {
           const proposed = startState.ih - dy;
           if (proposed >= 32) {
             newH = proposed;
-            newY = startState.iy + dy;
+            newY = Math.max(0, startState.iy + dy);
           }
         }
+        didMutateRef.current = true;
         onUpdateImage(activeId, { x: newX, y: newY, width: newW, height: newH });
       }
     };
     const handleMouseUp = () => {
+      if (didMutateRef.current) {
+        didMutateRef.current = false;
+        onCommit?.();
+      }
       setIsDragging(false);
       setIsResizing(null);
       setStartState(null);
@@ -94,7 +114,7 @@ export function FloatingImagesLayer({ images, zoom, onUpdateImage, onDeleteImage
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [activeId, isDragging, isResizing, startState, zoom, onUpdateImage]);
+  }, [activeId, isDragging, isResizing, startState, zoom, onUpdateImage, onCommit]);
 
   useEffect(() => {
     const deselect = (e: MouseEvent) => {
@@ -131,6 +151,7 @@ export function FloatingImagesLayer({ images, zoom, onUpdateImage, onDeleteImage
             onMouseDown={(e) => {
               if ((e.target as HTMLElement).closest('.img-handle')) return;
               e.stopPropagation();
+              blurActiveCellInput();
               setActiveId(img.id);
               setIsDragging(true);
               setStartState({
@@ -218,6 +239,7 @@ export function FloatingImagesLayer({ images, zoom, onUpdateImage, onDeleteImage
                       style={s}
                       onMouseDown={(e) => {
                         e.stopPropagation();
+                        blurActiveCellInput();
                         setIsResizing(handle);
                         setActiveId(img.id);
                         setStartState({

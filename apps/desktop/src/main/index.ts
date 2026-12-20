@@ -35,6 +35,157 @@ import {
 } from '@officex/registry';
 import { app, Tray, Menu, nativeImage, BrowserWindow as ElectronBrowserWindow, ipcMain as electronIpcMain } from 'electron';
 import * as path from 'path';
+import * as os from 'os';
+import * as crypto from 'crypto';
+
+// ── Path Authorization & Guard Helpers ───────────────────────────────────────
+const authorizedPaths = new Set<string>();
+
+const ALLOWED_OFFICE_EXTENSIONS = new Set([
+  '.docx', '.doc', '.dotx', '.rtf', '.odt', '.txt', '.md', '.oxdoc', '.pdf',
+  '.xlsx', '.xls', '.xlsm', '.xltx', '.csv', '.tsv', '.ods',
+  '.pptx', '.ppt', '.potx', '.odp', '.json',
+]);
+
+const DENIED_BASENAMES = new Set([
+  'user_session.json',
+  'user_profile_cache.json',
+  'device_trials.json',
+  '.env',
+]);
+
+const DENIED_SEGMENTS = new Set(['.ssh', '.git']);
+
+function normalizeForCompare(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.replace(/\//g, '\\').toLowerCase() : resolved;
+}
+
+function isUnderDirectory(targetNorm: string, dirPath: string): boolean {
+  if (!dirPath) return false;
+  const dirNorm = normalizeForCompare(dirPath);
+  const sep = process.platform === 'win32' ? '\\' : path.sep;
+  const cleanDir = dirNorm.endsWith(sep) ? dirNorm : dirNorm + sep;
+  return targetNorm === dirNorm || targetNorm.startsWith(cleanDir);
+}
+
+function resolveCanonicalPath(rawPath: string): string {
+  const fsSync = require('fs');
+  const resolved = path.resolve(rawPath);
+  try {
+    if (fsSync.existsSync(resolved)) {
+      return fsSync.realpathSync(resolved);
+    }
+    // Walk up to nearest existing parent to defeat symlink escape on write targets
+    let cursor = path.dirname(resolved);
+    const tail: string[] = [path.basename(resolved)];
+    while (cursor && cursor !== path.dirname(cursor)) {
+      if (fsSync.existsSync(cursor)) {
+        const realParent = fsSync.realpathSync(cursor);
+        return path.join(realParent, ...tail.reverse());
+      }
+      tail.push(path.basename(cursor));
+      cursor = path.dirname(cursor);
+    }
+  } catch {}
+  return resolved;
+}
+
+function isDeniedPathCandidate(candidate: string): boolean {
+  const norm = normalizeForCompare(candidate);
+  const base = path.basename(norm);
+  if (DENIED_BASENAMES.has(base) || base.startsWith('.env.')) {
+    return true;
+  }
+  const sep = process.platform === 'win32' ? '\\' : '/';
+  const segments = norm.split(sep).filter(Boolean);
+  for (const seg of segments) {
+    if (DENIED_SEGMENTS.has(seg)) return true;
+  }
+
+  const deniedRoots: string[] = [];
+  try {
+    deniedRoots.push(app.getPath('userData'));
+  } catch {}
+  if (process.resourcesPath) {
+    deniedRoots.push(process.resourcesPath);
+  }
+  if (process.platform === 'win32') {
+    const winDir = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
+    deniedRoots.push(path.join(winDir, 'System32'));
+    deniedRoots.push(path.join(winDir, 'SysWOW64'));
+    if (process.env.APPDATA) {
+      deniedRoots.push(path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup'));
+    }
+    if (process.env.ProgramData) {
+      deniedRoots.push(path.join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'StartUp'));
+    }
+  }
+
+  for (const root of deniedRoots) {
+    if (isUnderDirectory(norm, root)) return true;
+  }
+  return false;
+}
+
+function getStandardAllowedDirs(): string[] {
+  const dirs: string[] = [os.tmpdir()];
+  const keys: Array<'desktop' | 'documents' | 'downloads' | 'pictures' | 'temp'> = [
+    'desktop', 'documents', 'downloads', 'pictures', 'temp',
+  ];
+  for (const key of keys) {
+    try {
+      const p = app.getPath(key);
+      if (p) dirs.push(p);
+    } catch {}
+  }
+  return dirs;
+}
+
+function authorizePath(filePath: string | null | undefined): void {
+  if (!filePath || typeof filePath !== 'string' || filePath.includes('\0')) return;
+  try {
+    const resolved = path.resolve(filePath);
+    const canonical = resolveCanonicalPath(resolved);
+    if (isDeniedPathCandidate(resolved) || isDeniedPathCandidate(canonical)) return;
+    authorizedPaths.add(normalizeForCompare(resolved));
+    authorizedPaths.add(normalizeForCompare(canonical));
+  } catch {}
+}
+
+function isPathAllowed(rawPath: string | null | undefined): boolean {
+  if (!rawPath || typeof rawPath !== 'string' || rawPath.includes('\0')) return false;
+  try {
+    const resolved = path.resolve(rawPath);
+    const canonical = resolveCanonicalPath(resolved);
+    if (isDeniedPathCandidate(resolved) || isDeniedPathCandidate(canonical)) {
+      return false;
+    }
+
+    const normResolved = normalizeForCompare(resolved);
+    const normCanonical = normalizeForCompare(canonical);
+
+    if (authorizedPaths.has(normResolved) || authorizedPaths.has(normCanonical)) {
+      return true;
+    }
+
+    const allowedDirs = getStandardAllowedDirs();
+    for (const dir of allowedDirs) {
+      if (isUnderDirectory(normResolved, dir) && isUnderDirectory(normCanonical, dir)) {
+        return true;
+      }
+    }
+
+    const ext = path.extname(normCanonical).toLowerCase();
+    if (ext && ALLOWED_OFFICE_EXTENSIONS.has(ext)) {
+      return true;
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 // Helper: parse --app= and target file from argv
 function parseTargetApp(args: string[]): { targetApp: string | null; targetFile: string | null } {
@@ -280,25 +431,44 @@ function readSharedPreferences(): SharedPreferences {
   }
 }
 
-function writeSharedPreferencesAtomic(prefs: SharedPreferences): void {
-  const fs = require('fs');
-  const file = getPreferencesFile();
-  const dir = path.dirname(file);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpFile = `${file}.tmp.${process.pid}.${Date.now()}`;
-  const content = JSON.stringify(prefs, null, 2);
-  fs.writeFileSync(tmpFile, content, 'utf-8');
-  try {
-    fs.renameSync(tmpFile, file);
-  } catch {
-    try {
-      if (fs.existsSync(file)) fs.unlinkSync(file);
-      fs.renameSync(tmpFile, file);
-    } catch (err) {
-      try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
-      throw err;
+let preferencesWriteChain: Promise<void> = Promise.resolve();
+
+function writeSharedPreferencesAtomic(prefs: SharedPreferences): Promise<void> {
+  const fsPromises = require('fs').promises;
+  const run = async (): Promise<void> => {
+    const file = getPreferencesFile();
+    const dir = path.dirname(file);
+    await fsPromises.mkdir(dir, { recursive: true });
+    const tmpFile = `${file}.tmp.${process.pid}.${crypto.randomUUID()}`;
+    const content = JSON.stringify(prefs, null, 2);
+    await fsPromises.writeFile(tmpFile, content, 'utf-8');
+
+    const MAX_RETRIES = 3;
+    const BACKOFF_MS = [50, 100, 200];
+    let lastErr: any = null;
+
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        await fsPromises.rename(tmpFile, file);
+        return;
+      } catch (err: any) {
+        lastErr = err;
+        const code = err?.code;
+        if ((code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') && attempt < MAX_RETRIES) {
+          await new Promise((r) => setTimeout(r, BACKOFF_MS[attempt] ?? 200));
+          continue;
+        }
+        break;
+      }
     }
-  }
+
+    try { await fsPromises.unlink(tmpFile); } catch {}
+    throw lastErr || new Error('Failed to atomically write preferences.json');
+  };
+
+  const next = preferencesWriteChain.then(run, run);
+  preferencesWriteChain = next.then(() => undefined, () => undefined);
+  return next;
 }
 
 function broadcastSharedPreferences(prefs: SharedPreferences): void {
@@ -449,7 +619,7 @@ function decodePdfHexString(rawHex: string, cmap: Map<string, string>): string {
         mapped += String.fromCharCode(parseInt(key, 16));
       }
     }
-    if (hitCount > 0) return mapped;
+    if (hitCount > 0 && hitCount >= totalUnits * 0.5) return mapped;
   }
 
   // 4. Heuristic UTF-16BE without BOM (common for Vietnamese Unicode ranges 0x00xx, 0x01xx, 0x1Exx)
@@ -514,7 +684,7 @@ function unescapePdfLiteralBytes(raw: string): Buffer {
   return Buffer.from(bytes);
 }
 
-function decodePdfLiteralString(raw: string, cmap: Map<string, string>): string {
+function decodePdfLiteralString(raw: string): string {
   const buf = unescapePdfLiteralBytes(raw);
   if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
     return decodeUtf16BeBuffer(buf.subarray(2));
@@ -522,22 +692,69 @@ function decodePdfLiteralString(raw: string, cmap: Map<string, string>): string 
   if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
     return buf.subarray(3).toString('utf-8');
   }
-  if (cmap.size > 0) {
-    let hit = 0;
-    let mapped = '';
-    for (let i = 0; i < buf.length; i++) {
-      const k = buf[i].toString(16).toUpperCase().padStart(2, '0');
-      const ch = cmap.get(k);
-      if (ch !== undefined) {
-        mapped += ch;
-        hit++;
-      } else {
-        mapped += String.fromCharCode(buf[i]);
-      }
-    }
-    if (hit > 0) return mapped;
-  }
+  // Never apply CID ToUnicode CMap to plain literal (...) strings
   return buf.toString('latin1');
+}
+
+function isPdfDelimiterChar(ch: string | undefined): boolean {
+  if (!ch) return true;
+  return /[\s(\[<>/%]/.test(ch);
+}
+
+function readBalancedPdfLiteral(src: string, openIdx: number): { content: string; endIdx: number } {
+  let depth = 1;
+  let i = openIdx + 1;
+  const len = src.length;
+  while (i < len && depth > 0) {
+    if (src[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (src[i] === '(') depth++;
+    else if (src[i] === ')') depth--;
+    i++;
+  }
+  const content = src.slice(openIdx + 1, depth === 0 ? i - 1 : i);
+  return { content, endIdx: i };
+}
+
+function readPdfHexToken(src: string, openIdx: number): { content: string; endIdx: number } | null {
+  if (src[openIdx + 1] === '<') return null;
+  const closeIdx = src.indexOf('>', openIdx + 1);
+  if (closeIdx === -1) return null;
+  const content = src.slice(openIdx + 1, closeIdx);
+  if (!/^[0-9A-Fa-f\s]*$/.test(content)) return null;
+  return { content, endIdx: closeIdx + 1 };
+}
+
+function readPdfArrayContent(src: string, openIdx: number): { content: string; endIdx: number } | null {
+  let i = openIdx + 1;
+  const len = src.length;
+  while (i < len) {
+    const ch = src[i];
+    if (ch === '(') {
+      i = readBalancedPdfLiteral(src, i).endIdx;
+    } else if (ch === ']') {
+      return { content: src.slice(openIdx + 1, i), endIdx: i + 1 };
+    } else {
+      i++;
+    }
+  }
+  return null;
+}
+
+function matchPdfTextOperator(src: string, startIdx: number): { op: string; endIdx: number } | null {
+  let i = startIdx;
+  const len = src.length;
+  while (i < len && /\s/.test(src[i])) i++;
+  if (i >= len) return null;
+
+  for (const op of ['TJ', 'Tj', "'", '"']) {
+    if (src.startsWith(op, i) && isPdfDelimiterChar(src[i + op.length])) {
+      return { op, endIdx: i + op.length };
+    }
+  }
+  return null;
 }
 
 function extractPdfStringsFromOperand(operand: string, cmap: Map<string, string>): string {
@@ -547,21 +764,10 @@ function extractPdfStringsFromOperand(operand: string, cmap: Map<string, string>
   while (i < len) {
     const ch = operand[i];
     if (ch === '(') {
-      let depth = 1;
-      let start = i + 1;
-      i++;
-      while (i < len && depth > 0) {
-        if (operand[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (operand[i] === '(') depth++;
-        else if (operand[i] === ')') depth--;
-        i++;
-      }
-      const rawLit = operand.slice(start, depth === 0 ? i - 1 : i);
-      const decoded = decodePdfLiteralString(rawLit, cmap);
+      const lit = readBalancedPdfLiteral(operand, i);
+      const decoded = decodePdfLiteralString(lit.content);
       if (decoded) parts.push(decoded);
+      i = lit.endIdx;
     } else if (ch === '<' && operand[i + 1] !== '<') {
       const closeIdx = operand.indexOf('>', i + 1);
       if (closeIdx === -1) break;
@@ -582,6 +788,60 @@ function extractPdfStringsFromOperand(operand: string, cmap: Map<string, string>
     }
   }
   return parts.join('');
+}
+
+function extractPdfStreamTextParts(stream: string, cmap: Map<string, string>): string[] {
+  const parts: string[] = [];
+  let i = 0;
+  const len = stream.length;
+  while (i < len) {
+    const ch = stream[i];
+    if (ch === '%') {
+      // Skip PDF comment to end of line
+      while (i < len && stream[i] !== '\n' && stream[i] !== '\r') i++;
+      continue;
+    }
+    if (ch === '[') {
+      const arr = readPdfArrayContent(stream, i);
+      if (arr) {
+        const opMatch = matchPdfTextOperator(stream, arr.endIdx);
+        if (opMatch && opMatch.op === 'TJ') {
+          const decoded = extractPdfStringsFromOperand(arr.content, cmap);
+          if (decoded && decoded.trim()) parts.push(decoded);
+          i = opMatch.endIdx;
+          continue;
+        }
+        i = arr.endIdx;
+        continue;
+      }
+    } else if (ch === '(') {
+      const lit = readBalancedPdfLiteral(stream, i);
+      const opMatch = matchPdfTextOperator(stream, lit.endIdx);
+      if (opMatch && (opMatch.op === 'Tj' || opMatch.op === "'" || opMatch.op === '"')) {
+        const decoded = decodePdfLiteralString(lit.content);
+        if (decoded && decoded.trim()) parts.push(decoded);
+        i = opMatch.endIdx;
+        continue;
+      }
+      i = lit.endIdx;
+      continue;
+    } else if (ch === '<' && stream[i + 1] !== '<') {
+      const hex = readPdfHexToken(stream, i);
+      if (hex) {
+        const opMatch = matchPdfTextOperator(stream, hex.endIdx);
+        if (opMatch && (opMatch.op === 'Tj' || opMatch.op === "'" || opMatch.op === '"')) {
+          const decoded = decodePdfHexString(hex.content, cmap);
+          if (decoded && decoded.trim()) parts.push(decoded);
+          i = opMatch.endIdx;
+          continue;
+        }
+        i = hex.endIdx;
+        continue;
+      }
+    }
+    i++;
+  }
+  return parts;
 }
 
 interface RecentDocumentEntry {
@@ -623,7 +883,11 @@ function readRecentDocuments(): RecentDocumentEntry[] {
     if (!fs.existsSync(file)) return [];
     const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((d: any) => d && typeof d.filePath === 'string' && typeof d.title === 'string');
+    const valid = parsed.filter((d: any) => d && typeof d.filePath === 'string' && typeof d.title === 'string');
+    for (const d of valid) {
+      authorizePath(d.filePath);
+    }
+    return valid;
   } catch {
     return [];
   }
@@ -663,6 +927,7 @@ function recordRecentDocument(filePath: string, explicitApp?: string): void {
       : detectDocumentApp(resolved);
     if (!detected) return;
 
+    authorizePath(resolved);
     const existing = readRecentDocuments().filter((d) => d.filePath.toLowerCase() !== resolvedLower);
     const entry: RecentDocumentEntry = {
       id: resolvedLower,
@@ -716,6 +981,7 @@ async function openApp(appId: string, filePath?: string) {
   }
 
   if (filePath) {
+    authorizePath(filePath);
     recordRecentDocument(filePath, appId);
   }
 
@@ -896,11 +1162,7 @@ lifecycle.bootstrap(async () => {
         registerBoth('preferences:set', async (patch: any) => {
           const current = readSharedPreferences();
           const next = mergeSharedPreferences(current, patch);
-          try {
-            writeSharedPreferencesAtomic(next);
-          } catch (err) {
-            console.error('[Preferences] Atomic write failed:', err);
-          }
+          await writeSharedPreferencesAtomic(next);
           broadcastSharedPreferences(next);
           return next;
         });
@@ -1137,6 +1399,22 @@ lifecycle.bootstrap(async () => {
             payload?.code,
             payload?.newPassword,
           );
+        });
+
+        // Account profile & password mutations (ipcMain.handle-only — excluded from invokeRaw)
+        ipcMain.handle('license:updateProfile', async (_event: any, payload: any) => {
+          const displayName = typeof payload === 'string' ? payload : payload?.displayName;
+          const result = await licenseService.updateProfile(displayName);
+          if (result.success) {
+            broadcastLicenseChanged();
+          }
+          return result;
+        });
+
+        ipcMain.handle('license:changePassword', async (_event: any, payload: any) => {
+          const currentPassword = typeof payload?.currentPassword === 'string' ? payload.currentPassword : '';
+          const newPassword = typeof payload?.newPassword === 'string' ? payload.newPassword : '';
+          return await licenseService.changePassword(currentPassword, newPassword);
         });
 
         // ── Central AI Config & External Ollama Proxy IPC Handlers ─────────
@@ -1608,6 +1886,7 @@ lifecycle.bootstrap(async () => {
         });
 
         let updaterReadyResolve: (() => void) | null = null;
+        let updateCheckInFlight = false;
         let lastUpdateProgress: any = null;
         let lastUpdaterWin: any = null;
         registerBoth('updater:ready', async () => {
@@ -1623,12 +1902,14 @@ lifecycle.bootstrap(async () => {
         });
 
         registerBoth('check-update', async () => {
-          if (updaterReadyResolve) {
-            // Update check already launching — just focus existing updater window
-            const prev = updaterReadyResolve;
-            updaterReadyResolve = null;
-            prev();
+          if (updaterReadyResolve || updateCheckInFlight) {
+            // Update check already launching or in-flight — just focus existing updater window
+            if (lastUpdaterWin && !lastUpdaterWin.isDestroyed()) {
+              try { lastUpdaterWin.focus(); } catch {}
+            }
+            return true;
           }
+          updateCheckInFlight = true;
           const win = windowFactory.create({ type: 'updater', url: resolveAppUrl('updater'), width: 520, height: 440, frame: false });
           if (lastUpdaterWin && lastUpdaterWin.id === win.id && lastUpdateProgress) {
             try { if (!win.isDestroyed()) win.webContents.send('update-progress', lastUpdateProgress); } catch {}
@@ -1657,7 +1938,12 @@ lifecycle.bootstrap(async () => {
             } catch {}
           };
 
-          void readyPromise.then(() => updateService.checkAndDownload(sendProgress));
+          void readyPromise
+            .then(() => updateService.checkAndDownload(sendProgress))
+            .catch((err) => console.error('[UpdateCheck Error]', err))
+            .finally(() => {
+              updateCheckInFlight = false;
+            });
           return true;
         });
 
@@ -1748,12 +2034,20 @@ lifecycle.bootstrap(async () => {
 
         ipcMain.handle('dialog:showSaveDialog', async (event: any, opts: any) => {
           const win = (event?.sender ? BrowserWindow.fromWebContents(event.sender) : null) || BrowserWindow.getFocusedWindow();
-          return win ? electronDialog.showSaveDialog(win, opts) : electronDialog.showSaveDialog(opts);
+          const result = win ? await electronDialog.showSaveDialog(win, opts) : await electronDialog.showSaveDialog(opts);
+          if (result && !result.canceled && result.filePath) {
+            authorizePath(result.filePath);
+          }
+          return result;
         });
 
         ipcMain.handle('dialog:showOpenDialog', async (event: any, opts: any) => {
           const win = (event?.sender ? BrowserWindow.fromWebContents(event.sender) : null) || BrowserWindow.getFocusedWindow();
-          return win ? electronDialog.showOpenDialog(win, opts) : electronDialog.showOpenDialog(opts);
+          const result = win ? await electronDialog.showOpenDialog(win, opts) : await electronDialog.showOpenDialog(opts);
+          if (result && !result.canceled && Array.isArray(result.filePaths)) {
+            for (const fp of result.filePaths) authorizePath(fp);
+          }
+          return result;
         });
 
         ipcMain.handle('dialog:getPrinters', async (event: any) => {
@@ -1814,6 +2108,10 @@ lifecycle.bootstrap(async () => {
         const handleReadFile = async (filePathOrOpts: any) => {
           const targetPath = typeof filePathOrOpts === 'string' ? filePathOrOpts : filePathOrOpts?.path;
           if (!targetPath) return '';
+          if (!isPathAllowed(targetPath)) {
+            console.warn('[PathGuard] Blocked fs:readFile:', targetPath);
+            return '';
+          }
           try {
             const buf = await fsPromises.readFile(targetPath);
             recordRecentDocument(targetPath);
@@ -1862,6 +2160,10 @@ lifecycle.bootstrap(async () => {
         registerBoth('pdf:extractText', async (filePathOrOpts: any) => {
           const targetPath = typeof filePathOrOpts === 'string' ? filePathOrOpts : filePathOrOpts?.path;
           if (!targetPath) return '';
+          if (!isPathAllowed(targetPath)) {
+            console.warn('[PathGuard] Blocked pdf:extractText:', targetPath);
+            return '';
+          }
           try {
             const buf = await fsPromises.readFile(targetPath);
             const zlib = require('zlib');
@@ -1887,28 +2189,22 @@ lifecycle.bootstrap(async () => {
               }
             }
 
-            // Pass 1: Build merged ToUnicode CMap (<src> <dst> and bfrange)
-            const cmap = new Map<string, string>();
+            // Pass 1: Build merged ToUnicode CMap (<src> <dst> and bfrange) for hex CID strings
+            const globalCmap = new Map<string, string>();
             for (const s of decompressedStreams) {
               if (s.includes('beginbfchar') || s.includes('beginbfrange')) {
-                parseToUnicodeCMap(s, cmap);
+                parseToUnicodeCMap(s, globalCmap);
               }
             }
 
-            // Pass 2: Extract text in reading order from literal (...) and hex <...> strings in Tj / ' / " / TJ
+            // Pass 2: Extract text using balanced-paren scanner & proper PDF operator delimiters
             const textParts: string[] = [];
-            const combinedTextOpRegex = /\[([\s\S]*?)\]\s*TJ(?=\s|$)|\((?:\\.|[^\\)])*\)\s*(?:Tj|'|")(?=\s|$)|<[0-9A-Fa-f\s]+>\s*(?:Tj|'|")(?=\s|$)/g;
             for (const s of decompressedStreams) {
               if (s.includes('begincmap') || s.includes('beginbfchar') || s.includes('beginbfrange')) {
                 continue;
               }
-              combinedTextOpRegex.lastIndex = 0;
-              let opMatch: RegExpExecArray | null;
-              while ((opMatch = combinedTextOpRegex.exec(s)) !== null) {
-                const operand = opMatch[1] !== undefined ? opMatch[1] : opMatch[0];
-                const decoded = extractPdfStringsFromOperand(operand, cmap);
-                if (decoded && decoded.trim()) textParts.push(decoded);
-              }
+              const parts = extractPdfStreamTextParts(s, globalCmap);
+              if (parts.length > 0) textParts.push(...parts);
             }
 
             return textParts.join(' ').replace(/\s+/g, ' ').trim();
@@ -1925,7 +2221,12 @@ lifecycle.bootstrap(async () => {
         const handleWriteFile = async (pathOrOpts: any, contentStr?: string) => {
           const targetPath = typeof pathOrOpts === 'string' ? pathOrOpts : pathOrOpts?.path;
           if (!targetPath) return false;
+          if (!isPathAllowed(targetPath)) {
+            console.warn('[PathGuard] Blocked fs:writeFile:', targetPath);
+            return false;
+          }
           try {
+            await fsPromises.mkdir(path.dirname(path.resolve(targetPath)), { recursive: true });
             if (pathOrOpts && typeof pathOrOpts === 'object' && pathOrOpts.isBinary && pathOrOpts.base64) {
               const buffer = Buffer.from(pathOrOpts.base64, 'base64');
               await fsPromises.writeFile(targetPath, buffer);
@@ -1949,12 +2250,20 @@ lifecycle.bootstrap(async () => {
         });
 
         ipcMain.handle('fs:exists', async (_event: any, filePath: string) => {
+          if (!isPathAllowed(filePath)) {
+            console.warn('[PathGuard] Blocked fs:exists:', filePath);
+            return false;
+          }
           return fsSync.existsSync(filePath);
         });
 
         registerBoth('pdf:exportHtml', async (payload: { html?: string; outputPath?: string; orientation?: 'portrait' | 'landscape'; pageSize?: string }) => {
           const html = typeof payload?.html === 'string' ? payload.html : '';
           if (!html) return { success: false, error: 'Missing HTML content' };
+          if (payload?.outputPath && !isPathAllowed(payload.outputPath)) {
+            console.warn('[PathGuard] Blocked pdf:exportHtml outputPath:', payload.outputPath);
+            return { success: false, error: 'Output path is not allowed' };
+          }
           const { BrowserWindow } = require('electron');
           const hiddenWin = new BrowserWindow({
             show: false,
@@ -2047,6 +2356,7 @@ lifecycle.bootstrap(async () => {
               desktop: elApp.getPath('desktop'),
               documents: docs,
               downloads: elApp.getPath('downloads'),
+              temp: os.tmpdir(),
               officex: path.join(docs, 'OfficeX'),
             };
           } catch {
@@ -2057,12 +2367,20 @@ lifecycle.bootstrap(async () => {
         // IPCRouter registrations
         ipcRouter.register('dialog:showSaveDialog', async (opts: any) => {
           const win = BrowserWindow.getFocusedWindow();
-          return win ? electronDialog.showSaveDialog(win, opts) : electronDialog.showSaveDialog(opts);
+          const result = win ? await electronDialog.showSaveDialog(win, opts) : await electronDialog.showSaveDialog(opts);
+          if (result && !result.canceled && result.filePath) {
+            authorizePath(result.filePath);
+          }
+          return result;
         });
 
         ipcRouter.register('dialog:showOpenDialog', async (opts: any) => {
           const win = BrowserWindow.getFocusedWindow();
-          return win ? electronDialog.showOpenDialog(win, opts) : electronDialog.showOpenDialog(opts);
+          const result = win ? await electronDialog.showOpenDialog(win, opts) : await electronDialog.showOpenDialog(opts);
+          if (result && !result.canceled && Array.isArray(result.filePaths)) {
+            for (const fp of result.filePaths) authorizePath(fp);
+          }
+          return result;
         });
 
         ipcRouter.register('fs:readFile', async (filePathOrOpts: any) => {

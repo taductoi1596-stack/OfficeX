@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const ALLOWED_INVOKE_CHANNELS = new Set([
   'ipc-invoke',
@@ -64,6 +64,8 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
   'license:loginWithGoogle',
   'license:requestPasswordReset',
   'license:resetPassword',
+  'license:updateProfile',
+  'license:changePassword',
   'license:upgrade',
   'license:createPaymentRequest',
   'license:confirmPaymentSent',
@@ -85,6 +87,26 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
   'window-maximize',
 ]);
 
+// Channels handled exclusively via ipcMain.handle (excluded from legacy ipc-invoke / invokeRaw).
+const IPC_HANDLE_ONLY_CHANNELS = new Set([
+  'ipc-invoke',
+  'api:auth:login',
+  'api:documents:list',
+  'api:documents:create',
+  'api:documents:get',
+  'api:documents:delete',
+  'ai:streamStart',
+  'fs:exists',
+  'preferences:get',
+  'preferences:set',
+  'license:updateProfile',
+  'license:changePassword',
+]);
+
+const ALLOWED_INVOKE_RAW_CHANNELS = new Set(
+  Array.from(ALLOWED_INVOKE_CHANNELS).filter((ch) => !IPC_HANDLE_ONLY_CHANNELS.has(ch))
+);
+
 function safeInvoke(channel: string, ...args: any[]) {
   if (!ALLOWED_INVOKE_CHANNELS.has(channel)) {
     return Promise.reject(new Error(`Blocked IPC channel: ${channel}`));
@@ -105,10 +127,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   invoke: safeInvoke,
   invokeRaw: (request: any) => {
     const channel = request?.channel;
-    if (typeof channel !== 'string' || !ALLOWED_INVOKE_CHANNELS.has(channel) || channel === 'ipc-invoke') {
+    if (typeof channel !== 'string' || !ALLOWED_INVOKE_RAW_CHANNELS.has(channel)) {
       return Promise.reject(new Error(`Blocked IPC channel: ${String(channel)}`));
     }
     return ipcRenderer.invoke('ipc-invoke', request);
+  },
+  getPathForFile: (file: File) => {
+    try {
+      return typeof webUtils?.getPathForFile === 'function' ? webUtils.getPathForFile(file) : '';
+    } catch {
+      return '';
+    }
   },
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   onRequestClose: (callback: () => void) => {
@@ -189,13 +218,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Startup status (Progressive Startup — Deferred phase)
   onStartupStatus: (callback: (event: any) => void) => {
-    ipcRenderer.on('startup-status', (_event, data) => callback(data));
+    const sub = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('startup-status', sub);
+    return () => ipcRenderer.removeListener('startup-status', sub);
   },
 
   // Shutdown
   requestShutdown: () => ipcRenderer.invoke('request-shutdown'),
   onShutdownInitiated: (callback: () => void) => {
-    ipcRenderer.on('shutdown-initiated', () => callback());
+    const sub = () => callback();
+    ipcRenderer.on('shutdown-initiated', sub);
+    return () => ipcRenderer.removeListener('shutdown-initiated', sub);
   },
 
   // App Installer & Windows Control Panel Integration
@@ -230,6 +263,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     loginWithGoogle: () => ipcRenderer.invoke('license:loginWithGoogle'),
     requestPasswordReset: (email: string) => ipcRenderer.invoke('license:requestPasswordReset', { email }),
     resetPassword: (data: { email: string; code: string; newPassword: string }) => ipcRenderer.invoke('license:resetPassword', data),
+    updateProfile: (displayName: string) => ipcRenderer.invoke('license:updateProfile', { displayName }),
+    changePassword: (currentPassword: string, newPassword: string) =>
+      ipcRenderer.invoke('license:changePassword', { currentPassword, newPassword }),
     upgrade: (planId: string) => ipcRenderer.invoke('license:upgrade', planId),
     createPaymentRequest: (planId: string) => ipcRenderer.invoke('license:createPaymentRequest', { planId }),
     confirmPaymentSent: (requestId: string) => ipcRenderer.invoke('license:confirmPaymentSent', { requestId }),

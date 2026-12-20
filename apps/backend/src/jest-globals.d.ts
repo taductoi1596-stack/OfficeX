@@ -10,4 +10,8 @@ declare const expect: {
 };
 declare const jest: {
   fn: (impl?: (...args: any[]) => any) => any;
+  useFakeTimers: () => any;
+  useRealTimers: () => any;
+  advanceTimersByTime: (ms: number) => any;
+  getTimerCount: () => number;
 };

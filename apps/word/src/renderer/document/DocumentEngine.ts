@@ -23,19 +23,27 @@ export function paraText(para: DocPara): string {
 export function paraLen(p: DocPara)  { return paraText(p).length; }
 
 export function findRunAt(para: DocPara, offset: number) {
+  if (!para?.runs || para.runs.length === 0) return { ri: 0, rs: 0 };
   let rs = 0;
   for (let ri = 0; ri < para.runs.length; ri++) {
     if (offset <= rs + para.runs[ri].text.length) return { ri, rs };
     rs += para.runs[ri].text.length;
   }
-  return { ri: para.runs.length - 1, rs };
+  const lastIdx = para.runs.length - 1;
+  return { ri: lastIdx, rs: Math.max(0, rs - para.runs[lastIdx].text.length) };
 }
 
 export function insertText(doc: DocModel, caret: Caret, text: string): { doc: DocModel; caret: Caret } {
   const para = doc.paras[caret.paraIdx];
+  if (!para.runs || para.runs.length === 0) {
+    const newPara: DocPara = { ...para, runs: [{ id: uid(), text, fmt: {} }] };
+    return {
+      doc: { ...doc, paras: doc.paras.map((p, i) => i === caret.paraIdx ? newPara : p) },
+      caret: { paraIdx: caret.paraIdx, charOffset: text.length },
+    };
+  }
   const { ri, rs } = findRunAt(para, caret.charOffset);
-  const run = para.runs[ri];
-  const at  = caret.charOffset - rs;
+  const at  = Math.max(0, caret.charOffset - rs);
   const newRuns = para.runs.map((r, i) =>
     i === ri ? { ...r, text: r.text.slice(0, at) + text + r.text.slice(at) } : r);
   let newPara: DocPara = { ...para, runs: newRuns };
@@ -118,9 +126,11 @@ export function delBack(doc: DocModel, caret: Caret): { doc: DocModel; caret: Ca
     };
   }
   const para = doc.paras[caret.paraIdx];
+  if (!para?.runs || para.runs.length === 0) return { doc, caret };
   const { ri, rs } = findRunAt(para, caret.charOffset);
   const run = para.runs[ri];
-  const at  = caret.charOffset - rs - 1;
+  if (!run) return { doc, caret };
+  const at  = Math.max(0, caret.charOffset - rs - 1);
   const newText = run.text.slice(0, at) + run.text.slice(at + 1);
   let newRuns = para.runs.map((r, i) => i === ri ? { ...r, text: newText } : r).filter(r => r.text !== '');
   if (!newRuns.length) newRuns = [{ id: uid(), text: '', fmt: run.fmt }];

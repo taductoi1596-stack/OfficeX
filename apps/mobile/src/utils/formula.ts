@@ -2,7 +2,9 @@
 import type { ExcelNumberFormat } from '../types';
 
 const MAX_RANGE_CELLS = 10000;
-const STRICT_NUM_RE = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+export const STRICT_NUM_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+const QUOTED_STR_RE = /^"(?:\\.|[^"\\])*"$/;
+const RANGE_REF_RE = /^\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+$/i;
 const ERROR_RE = /^#(ERR|CYCLE|NAME\?|RANGE!|DIV\/0!|REF!|VALUE!|N\/A|NUM!)/;
 const SUPPORTED_FNS = new Set([
   'SUM',
@@ -83,15 +85,49 @@ function quoteStr(s: string): string {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+function isEscapedQuote(str: string, idx: number): boolean {
+  let bs = 0;
+  for (let i = idx - 1; i >= 0 && str[i] === '\\'; i--) bs++;
+  return bs % 2 === 1;
+}
+
+export function isNumericString(raw: string): boolean {
+  return STRICT_NUM_RE.test(raw.trim());
+}
+
 function isQuotedStr(s: string): boolean {
-  const t = s.trim();
-  return t.length >= 2 && t.startsWith('"') && t.endsWith('"');
+  return QUOTED_STR_RE.test(s.trim());
 }
 
 function unquoteStr(s: string): string {
   const t = s.trim();
   if (!isQuotedStr(t)) return t;
-  return t.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  return t.slice(1, -1).replace(/\\([\\"])/g, '$1');
+}
+
+function matchesWildcard(text: string, pattern: string): boolean {
+  let ti = 0;
+  let pi = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (ti < text.length) {
+    if (pi < pattern.length && (pattern[pi] === '?' || pattern[pi] === text[ti])) {
+      ti++;
+      pi++;
+    } else if (pi < pattern.length && pattern[pi] === '*') {
+      starIdx = pi;
+      matchIdx = ti;
+      pi++;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      matchIdx++;
+      ti = matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === '*') pi++;
+  return pi === pattern.length;
 }
 
 function wrapIfNeeded(val: string): string {
@@ -101,13 +137,12 @@ function wrapIfNeeded(val: string): string {
   return quoteStr(val);
 }
 
-function findInnermostFunctionCall(expr: string): { name: string; start: number; end: number; argsText: string } | null {
+function findNextFunctionCall(expr: string): { name: string; start: number; end: number; argsText: string } | null {
   let inQuotes = false;
-  let lastValid: { name: string; start: number; end: number; argsText: string } | null = null;
 
   for (let idx = 0; idx < expr.length; idx++) {
     const ch = expr[idx];
-    if (ch === '"' && expr[idx - 1] !== '\\') {
+    if (ch === '"' && !isEscapedQuote(expr, idx)) {
       inQuotes = !inQuotes;
       continue;
     }
@@ -123,7 +158,7 @@ function findInnermostFunctionCall(expr: string): { name: string; start: number;
         let q = false;
         while (k < expr.length && depth > 0) {
           const c = expr[k];
-          if (c === '"' && expr[k - 1] !== '\\') q = !q;
+          if (c === '"' && !isEscapedQuote(expr, k)) q = !q;
           else if (!q) {
             if (c === '(') depth++;
             else if (c === ')') depth--;
@@ -131,7 +166,7 @@ function findInnermostFunctionCall(expr: string): { name: string; start: number;
           k++;
         }
         if (depth === 0) {
-          lastValid = {
+          return {
             name,
             start: idx,
             end: k,
@@ -142,7 +177,7 @@ function findInnermostFunctionCall(expr: string): { name: string; start: number;
       idx = j - 1;
     }
   }
-  return lastValid;
+  return null;
 }
 
 function splitTopLevelArgs(argStr: string): string[] {
@@ -152,7 +187,7 @@ function splitTopLevelArgs(argStr: string): string[] {
   let cur = '';
   for (let i = 0; i < argStr.length; i++) {
     const ch = argStr[i];
-    if (ch === '"' && argStr[i - 1] !== '\\') {
+    if (ch === '"' && !isEscapedQuote(argStr, i)) {
       inQuotes = !inQuotes;
       cur += ch;
       continue;
@@ -260,18 +295,22 @@ function matchesCriteria(cellVal: string, criteriaRaw: string): boolean {
     const targetStr = opMatch[2].trim();
     const cellNum = parseStrictNumber(cellVal);
     const targetNum = parseStrictNumber(targetStr);
-    if (cellNum !== null && targetNum !== null) {
+    if (targetNum !== null && (op === '>' || op === '>=' || op === '<' || op === '<=')) {
+      if (cellNum === null) return false;
       if (op === '>') return cellNum > targetNum;
       if (op === '>=') return cellNum >= targetNum;
       if (op === '<') return cellNum < targetNum;
-      if (op === '<=') return cellNum <= targetNum;
+      return cellNum <= targetNum;
+    }
+    if (cellNum !== null && targetNum !== null) {
       if (op === '=') return cellNum === targetNum;
       return cellNum !== targetNum;
     }
     const a = cellVal.trim().toLowerCase();
     const b = targetStr.toLowerCase();
-    if (op === '=') return a === b;
-    if (op === '<>' || op === '!=') return a !== b;
+    const hasWildcard = b.includes('*') || b.includes('?');
+    if (op === '=') return hasWildcard ? matchesWildcard(a, b) : a === b;
+    if (op === '<>' || op === '!=') return hasWildcard ? !matchesWildcard(a, b) : a !== b;
     if (op === '>') return a > b;
     if (op === '>=') return a >= b;
     if (op === '<') return a < b;
@@ -281,7 +320,10 @@ function matchesCriteria(cellVal: string, criteriaRaw: string): boolean {
   const cellNum = parseStrictNumber(cellVal);
   const critNum = parseStrictNumber(criteria);
   if (cellNum !== null && critNum !== null) return cellNum === critNum;
-  return cellVal.trim().toLowerCase() === criteria.toLowerCase();
+  const a = cellVal.trim().toLowerCase();
+  const b = criteria.toLowerCase();
+  if (b.includes('*') || b.includes('?')) return matchesWildcard(a, b);
+  return a === b;
 }
 
 function evalCondition(condRaw: string, rows: string[][], visited: Set<string>): { result: boolean; error?: string } {
@@ -294,7 +336,7 @@ function evalCondition(condRaw: string, rows: string[][], visited: Set<string>):
 
   for (let i = 0; i < cond.length; i++) {
     const ch = cond[i];
-    if (ch === '"' && cond[i - 1] !== '\\') {
+    if (ch === '"' && !isEscapedQuote(cond, i)) {
       inQuotes = !inQuotes;
       continue;
     }
@@ -324,15 +366,20 @@ function evalCondition(condRaw: string, rows: string[][], visited: Set<string>):
 
     const ln = parseStrictNumber(leftVal);
     const rn = parseStrictNumber(rightVal);
+    if (rn !== null && (foundOp === '>' || foundOp === '>=' || foundOp === '<' || foundOp === '<=')) {
+      if (ln === null) return { result: false };
+      switch (foundOp) {
+        case '>': return { result: ln > rn };
+        case '>=': return { result: ln >= rn };
+        case '<': return { result: ln < rn };
+        case '<=': return { result: ln <= rn };
+      }
+    }
     if (ln !== null && rn !== null) {
       switch (foundOp) {
         case '=': return { result: ln === rn };
         case '<>':
         case '!=': return { result: ln !== rn };
-        case '>': return { result: ln > rn };
-        case '>=': return { result: ln >= rn };
-        case '<': return { result: ln < rn };
-        case '<=': return { result: ln <= rn };
       }
     }
     const ls = leftVal.trim().toLowerCase();
@@ -486,13 +533,14 @@ function evalTextArg(arg: string, rows: string[][], visited: Set<string>): { tex
   return { text: s };
 }
 
-function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>): string {
+function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>, depth = 0): string {
+  if (depth > 40) return '#ERR';
   let expr = rawExpr.trim();
   if (!expr) return '';
   if (isErrorValue(expr)) return expr;
 
   // Fast path: standalone quoted string literal
-  if (/^"(?:\\.|[^"\\])*"$/.test(expr)) {
+  if (QUOTED_STR_RE.test(expr)) {
     return unquoteStr(expr);
   }
 
@@ -507,10 +555,10 @@ function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>
     return expr.toUpperCase();
   }
 
-  // Resolve functions iteratively (inside-out with balanced paren matching)
+  // Resolve top-level function calls lazily left-to-right (so IF never evaluates unused branches)
   let guard = 0;
   while (guard++ < 40) {
-    const call = findInnermostFunctionCall(expr);
+    const call = findNextFunctionCall(expr);
     if (!call) break;
     if (!SUPPORTED_FNS.has(call.name)) {
       return '#NAME?';
@@ -612,7 +660,7 @@ function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>
       const cond = evalCondition(argParts[0], rows, visited);
       if (cond.error) return cond.error;
       const branchArg = cond.result ? argParts[1] : argParts[2] ?? 'FALSE';
-      const branchVal = evalFormulaExpr(branchArg, rows, visited);
+      const branchVal = evalFormulaExpr(branchArg, rows, visited, depth + 1);
       if (isErrorValue(branchVal)) return branchVal;
       replaced = wrapIfNeeded(branchVal);
     } else if (call.name === 'ROUND') {
@@ -689,7 +737,7 @@ function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>
     } else if (call.name === 'CONCAT') {
       const pieces: string[] = [];
       for (const p of argParts) {
-        if (p.includes(':') && !isQuotedStr(p)) {
+        if (RANGE_REF_RE.test(p.trim())) {
           const rng = expandRangeValues(p, rows, visited);
           if (rng.error) return rng.error;
           pieces.push(...rng.vals);
@@ -745,7 +793,7 @@ function evalFormulaExpr(rawExpr: string, rows: string[][], visited: Set<string>
   // If the entire resolved expression is now a quoted string or error, return it directly
   const trimmedAfter = expr.trim();
   if (isErrorValue(trimmedAfter)) return trimmedAfter;
-  if (/^"(?:\\.|[^"\\])*"$/.test(trimmedAfter)) {
+  if (QUOTED_STR_RE.test(trimmedAfter)) {
     return unquoteStr(trimmedAfter);
   }
   if (trimmedAfter === 'TRUE' || trimmedAfter === 'FALSE') {

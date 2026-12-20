@@ -186,6 +186,29 @@ const ExcelApp = () => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(prev => (prev === msg ? null : prev)), 2600);
   }, []);
+  const isSheetProtectedRef = useRef(isSheetProtected);
+  isSheetProtectedRef.current = isSheetProtected;
+  const canEditSheet = useCallback((customMsg?: string): boolean => {
+    if (isSheetProtectedRef.current) {
+      showToast(customMsg || 'Trang tính đang bị khóa (Protect Sheet). Vào tab Xem lại để mở khóa.');
+      return false;
+    }
+    return true;
+  }, [showToast]);
+  const canEditSheetRef = useRef(canEditSheet);
+  canEditSheetRef.current = canEditSheet;
+  const setPlainCellValue = (sheet: any, row: number, col: number, rawVal: any): boolean => {
+    const strVal = rawVal === null || rawVal === undefined ? '' : String(rawVal);
+    if (strVal.startsWith('=')) {
+      calcEngine.updateCell(sheet, row, col, '');
+      const destCell = sheet.getCell(row, col);
+      destCell.formula = null;
+      destCell.value = strVal;
+      return true;
+    }
+    calcEngine.updateCell(sheet, row, col, strVal);
+    return false;
+  };
   const [fillDrag, setFillDrag] = useState<{ baseRange: { minR: number; maxR: number; minC: number; maxC: number }; targetRow: number; targetCol: number } | null>(null);
   const fillDragRef = useRef(fillDrag);
   fillDragRef.current = fillDrag;
@@ -223,6 +246,7 @@ const ExcelApp = () => {
       const fd = fillDragRef.current;
       if (fd) {
         setFillDrag(null);
+        if (!canEditSheetRef.current()) return;
         const sheet = activeSheetRef.current;
         const { baseRange, targetRow, targetCol } = fd;
         if (sheet) {
@@ -960,25 +984,30 @@ const ExcelApp = () => {
   // ── AI Translation Handlers ────────────────────────────────────────────────
 
   const handleReplaceCell = useCallback((translatedText: string) => {
+    if (!canEditSheet()) return;
     const cell = activeSheet.getCell(activeCell.row, activeCell.col);
+    cell.formula = null;
     cell.value = translatedText;
     saveSnapshot();
     setIsModifiedIndicator(true);
     FileEngine.markModified();
     setVersion(v => v + 1);
-  }, [activeSheet, activeCell, saveSnapshot]);
+  }, [activeSheet, activeCell, saveSnapshot, canEditSheet]);
 
   const handleInsertAdjacentCol = useCallback((translatedText: string) => {
+    if (!canEditSheet()) return;
     const targetCol = activeCell.col + 1;
     const cell = activeSheet.getCell(activeCell.row, targetCol);
+    cell.formula = null;
     cell.value = translatedText;
     saveSnapshot();
     setIsModifiedIndicator(true);
     FileEngine.markModified();
     setVersion(v => v + 1);
-  }, [activeSheet, activeCell, saveSnapshot]);
+  }, [activeSheet, activeCell, saveSnapshot, canEditSheet]);
 
   const handleTranslateSheet = useCallback(async (sourceLang: string, targetLang: string, onProgress: (done: number, total: number) => void) => {
+    if (!canEditSheet()) return { count: 0 };
     const cellsMap = activeSheet.getCellsMap();
     const textCells: { id: string; row: number; col: number; text: string }[] = [];
 
@@ -1016,9 +1045,10 @@ const ExcelApp = () => {
     setVersion(v => v + 1);
 
     return { count: textCells.length };
-  }, [activeSheet, saveSnapshot]);
+  }, [activeSheet, saveSnapshot, canEditSheet]);
 
   const mergeCellsAndCenter = useCallback(() => {
+    if (!canEditSheet()) return;
     if (!selectionRange) return;
     const minR = Math.min(selectionRange.start.row, selectionRange.end.row);
     const maxR = Math.max(selectionRange.start.row, selectionRange.end.row);
@@ -1053,6 +1083,7 @@ const ExcelApp = () => {
   }, [activeSheet, selectionRange, saveSnapshot]);
 
   const mergeCellsAcross = useCallback(() => {
+    if (!canEditSheet()) return;
     if (!selectionRange) return;
     const minR = Math.min(selectionRange.start.row, selectionRange.end.row);
     const maxR = Math.max(selectionRange.start.row, selectionRange.end.row);
@@ -1069,6 +1100,7 @@ const ExcelApp = () => {
   }, [activeSheet, selectionRange, saveSnapshot]);
 
   const mergeCellsOnly = useCallback(() => {
+    if (!canEditSheet()) return;
     if (!selectionRange) return;
     const minR = Math.min(selectionRange.start.row, selectionRange.end.row);
     const maxR = Math.max(selectionRange.start.row, selectionRange.end.row);
@@ -1101,6 +1133,7 @@ const ExcelApp = () => {
   }, [activeSheet, selectionRange, saveSnapshot]);
 
   const unmergeCells = useCallback(() => {
+    if (!canEditSheet()) return;
     if (!selectionRange) return;
     const minR = Math.min(selectionRange.start.row, selectionRange.end.row);
     const maxR = Math.max(selectionRange.start.row, selectionRange.end.row);
@@ -1124,7 +1157,7 @@ const ExcelApp = () => {
       for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
       return n;
     };
-    return formula.replace(/("[^"]*")|((?:'(?:''|[^'])+'|[A-Za-z0-9_]+)!)?(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(!])/gi, (full, strLit, sheetPrefix, cPin, colStr, rPin, rowStr) => {
+    return formula.replace(/("[^"]*")|(?<![A-Z0-9_])((?:'(?:''|[^'])+'|[A-Za-z0-9_]+)!)?(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(!])/gi, (full, strLit, sheetPrefix, cPin, colStr, rPin, rowStr) => {
       if (strLit) return strLit;
       const baseCol = colLettersToNum(colStr.toUpperCase());
       const col = cPin ? baseCol : baseCol + dC;
@@ -1134,11 +1167,52 @@ const ExcelApp = () => {
     });
   };
 
+  const shiftFormulaRefsForCellOp = (
+    formula: string,
+    op: 'insert-right' | 'insert-down' | 'delete-left' | 'delete-up',
+    minR: number,
+    maxR: number,
+    minC: number,
+    maxC: number,
+    delta: number,
+    currentSheetName: string
+  ): string => {
+    if (!formula || !formula.startsWith('=') || delta === 0) return formula;
+    const colLettersToNum = (s: string) => {
+      let n = 0;
+      for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
+      return n;
+    };
+    return formula.replace(/("[^"]*")|(?<![A-Z0-9_])((?:'(?:''|[^'])+'|[A-Za-z0-9_]+)!)?(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(!])/gi, (full, strLit, sheetPrefix, cPin, colStr, rPin, rowStr) => {
+      if (strLit) return strLit;
+      if (sheetPrefix) {
+        const cleanSheet = sheetPrefix.slice(0, -1).replace(/^'|'$/g, '').replace(/''/g, "'");
+        if (cleanSheet.toLowerCase() !== currentSheetName.toLowerCase()) return full;
+      }
+      let col = colLettersToNum(colStr.toUpperCase());
+      let row = parseInt(rowStr, 10);
+      if (op === 'insert-right') {
+        if (row >= minR && row <= maxR && col >= minC) col += delta;
+      } else if (op === 'insert-down') {
+        if (col >= minC && col <= maxC && row >= minR) row += delta;
+      } else if (op === 'delete-left') {
+        if (row >= minR && row <= maxR) {
+          if (col >= minC && col <= maxC) return '#REF!';
+          if (col > maxC) col -= delta;
+        }
+      } else if (op === 'delete-up') {
+        if (col >= minC && col <= maxC) {
+          if (row >= minR && row <= maxR) return '#REF!';
+          if (row > maxR) row -= delta;
+        }
+      }
+      if (col < 1 || row < 1) return '#REF!';
+      return `${sheetPrefix || ''}${cPin}${getColName(col)}${rPin}${row}`;
+    });
+  };
+
   const updateCell = (row: number, col: number, rawInput: string, commitSnapshot: boolean = true) => {
-    if (isSheetProtected) {
-      showToast('Trang tính đang bị khóa (Protect Sheet). Vào tab Xem lại để mở khóa.');
-      return;
-    }
+    if (!canEditSheet()) return;
     calcEngine.setWorkbook(workbook);
     calcEngine.updateCell(activeSheet, row, col, rawInput);
     if (commitSnapshot) {
@@ -1148,6 +1222,7 @@ const ExcelApp = () => {
   };
 
   const handleFormulaBarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canEditSheet()) return;
     const text = e.target.value;
     if (editingInitialValRef.current === null) {
       const c = activeSheet.getCell(activeCell.row, activeCell.col);
@@ -1212,6 +1287,7 @@ const ExcelApp = () => {
   };
 
   const toggleFormat = (key: string, value: any) => {
+    if (!canEditSheet()) return;
     applyFormatToSelection(cell => {
       if (!cell.format) cell.format = {};
       if (cell.format[key] === value) {
@@ -1253,6 +1329,7 @@ const ExcelApp = () => {
       setPenStyle(value);
       return;
     }
+    if (!canEditSheet()) return;
 
     if (key === 'borders') {
       let minR = 1, maxR = 1, minC = 1, maxC = 1;
@@ -1403,11 +1480,13 @@ const ExcelApp = () => {
     setContextMenuPos(null);
     
     if (formatPainter) {
-      const cellToUpdate = activeSheet.getCell(row, col);
-      cellToUpdate.format = { ...cellToUpdate.format, ...formatPainter };
+      if (canEditSheet()) {
+        const cellToUpdate = activeSheet.getCell(row, col);
+        cellToUpdate.format = { ...cellToUpdate.format, ...formatPainter };
+        saveSnapshot();
+        setVersion(v => v + 1);
+      }
       setFormatPainter(null);
-      saveSnapshot();
-      setVersion(v => v + 1);
     }
 
     if (isMouseAction) {
@@ -1604,6 +1683,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.PASTE', name: 'Paste', handler: async () => {
+          if (!canEditSheetRef.current()) return;
           const cb = clipboardStateRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -1675,7 +1755,9 @@ const ExcelApp = () => {
                 const destC = targetMinC + c;
                 const src = sourceData[r][c];
                 const rawVal = String(src.value ?? '');
-                const pasteVal = rawVal.startsWith('=') ? shiftFormulaRelative(rawVal, deltaR, deltaC) : rawVal;
+                const pasteVal = cb.type === 'cut'
+                  ? rawVal
+                  : (rawVal.startsWith('=') ? shiftFormulaRelative(rawVal, deltaR, deltaC) : rawVal);
                 calcEngine.updateCell(sheet, destR, destC, pasteVal);
                 const targetCell = sheet.getCell(destR, destC);
                 if (src.format) targetCell.format = { ...src.format };
@@ -1699,6 +1781,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.PASTE_VALUES', name: 'Paste Values', handler: async () => {
+          if (!canEditSheetRef.current()) return;
           const cb = clipboardStateRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -1708,14 +1791,18 @@ const ExcelApp = () => {
             try {
               const pasteText = await navigator.clipboard.readText();
               if (pasteText) {
-                calcEngine.setWorkbook(workbook);
+                calcEngine.setWorkbook(workbookRef.current);
                 const rows = pasteText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+                let needsRebuild = false;
                 for (let rOff = 0; rOff < rows.length; rOff++) {
                   const cols = rows[rOff].split('\t');
                   for (let cOff = 0; cOff < cols.length; cOff++) {
-                    calcEngine.updateCell(sheet, ac.row + rOff, ac.col + cOff, cols[cOff]);
+                    if (setPlainCellValue(sheet, ac.row + rOff, ac.col + cOff, cols[cOff])) {
+                      needsRebuild = true;
+                    }
                   }
                 }
+                if (needsRebuild) engineRef.current.rebuildAndRecalculate(sheet);
                 setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
                 setVersion(v => v + 1);
                 saveSnapshot();
@@ -1732,8 +1819,9 @@ const ExcelApp = () => {
           const cbMaxC = Math.max(cb.range.start.col, cb.range.end.col);
           
           let changed = false;
+          let needsRebuild = false;
           
-          const sourceData: { value: string }[][] = [];
+          const sourceData: { value: any }[][] = [];
           for (let r = 0; r <= cbMaxR - cbMinR; r++) {
             sourceData[r] = [];
             for (let c = 0; c <= cbMaxC - cbMinC; c++) {
@@ -1761,14 +1849,16 @@ const ExcelApp = () => {
                 const destR = targetMinR + r;
                 const destC = targetMinC + c;
                 const src = sourceData[r][c];
-                // Paste literal value
-                const valToPaste = String(src.value ?? '');
-                // Escape it if it looks like a formula so it doesn't get re-evaluated as one
-                const escapedVal = valToPaste.startsWith('=') ? "'" + valToPaste : valToPaste;
-                calcEngine.updateCell(sheet, destR, destC, escapedVal);
+                // Paste literal value without prepending apostrophe or evaluating formulas
+                if (setPlainCellValue(sheet, destR, destC, src.value)) {
+                  needsRebuild = true;
+                }
                 // Do NOT copy formats
                 changed = true;
               }
+            }
+            if (needsRebuild) {
+              engineRef.current.rebuildAndRecalculate(sheet);
             }
           } catch (err) {
             console.error("Paste values failed", err);
@@ -1786,6 +1876,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.PASTE_FORMULAS', name: 'Paste Formulas Only', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const cb = clipboardStateRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -1807,10 +1898,19 @@ const ExcelApp = () => {
             }
           }
           calcEngine.setWorkbook(workbookRef.current);
+          if (cb.type === 'cut') {
+            for (let r = 0; r <= cbMaxR - cbMinR; r++) {
+              for (let c = 0; c <= cbMaxC - cbMinC; c++) {
+                calcEngine.updateCell(sheet, cbMinR + r, cbMinC + c, '');
+              }
+            }
+          }
           for (let r = 0; r <= cbMaxR - cbMinR; r++) {
             for (let c = 0; c <= cbMaxC - cbMinC; c++) {
               const raw = buffer[r][c];
-              const nextVal = raw.startsWith('=') ? shiftFormulaRelative(raw, deltaR, deltaC) : raw;
+              const nextVal = cb.type === 'cut'
+                ? raw
+                : (raw.startsWith('=') ? shiftFormulaRelative(raw, deltaR, deltaC) : raw);
               calcEngine.updateCell(sheet, targetMinR + r, targetMinC + c, nextVal);
             }
           }
@@ -1822,6 +1922,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.PASTE_FORMATS', name: 'Paste Formats Only', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const cb = clipboardStateRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -1853,6 +1954,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.PASTE_TRANSPOSE', name: 'Paste Transpose', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const cb = clipboardStateRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -1876,11 +1978,24 @@ const ExcelApp = () => {
             }
           }
           calcEngine.setWorkbook(workbookRef.current);
+          if (cb.type === 'cut') {
+            for (let r = 0; r <= cbMaxR - cbMinR; r++) {
+              for (let c = 0; c <= cbMaxC - cbMinC; c++) {
+                calcEngine.updateCell(sheet, cbMinR + r, cbMinC + c, '');
+                const oldCell = sheet.getCell(cbMinR + r, cbMinC + c);
+                if (oldCell.format) oldCell.format = {};
+              }
+            }
+          }
           for (let r = 0; r <= cbMaxR - cbMinR; r++) {
             for (let c = 0; c <= cbMaxC - cbMinC; c++) {
               const destR = targetMinR + c;
               const destC = targetMinC + r;
-              calcEngine.updateCell(sheet, destR, destC, buffer[r][c].value);
+              const raw = buffer[r][c].value;
+              const dR = destR - (cbMinR + r);
+              const dC = destC - (cbMinC + c);
+              const nextVal = raw.startsWith('=') ? shiftFormulaRelative(raw, dR, dC) : raw;
+              calcEngine.updateCell(sheet, destR, destC, nextVal);
               if (buffer[r][c].format) sheet.getCell(destR, destC).format = { ...buffer[r][c].format };
             }
           }
@@ -1892,6 +2007,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.DATA.SORT_ASC', name: 'Sort A to Z', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           if (!sr) return;
           const minR = Math.min(sr.start.row, sr.end.row);
@@ -1938,6 +2054,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.DATA.SORT_DESC', name: 'Sort Z to A', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           if (!sr) return;
           const minR = Math.min(sr.start.row, sr.end.row);
@@ -2113,6 +2230,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.SERIES', name: 'Fill Series', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2162,6 +2280,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.CLEAR_ALL', name: 'Clear All', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2174,17 +2293,19 @@ const ExcelApp = () => {
             const maxC = Math.max(sr.start.col, sr.end.col);
             for (let r = minR; r <= maxR; r++) {
               for (let c = minC; c <= maxC; c++) {
-                if (sheet.getCell(r, c).value !== '' || sheet.getCell(r, c).format) {
+                const cell = sheet.getCell(r, c);
+                if (cell.value !== '' || cell.formula || cell.format) {
                   calcEngine.updateCell(sheet, r, c, '');
-                  delete sheet.getCell(r, c).format;
+                  delete cell.format;
                   changed = true;
                 }
               }
             }
           } else {
-            if (sheet.getCell(ac.row, ac.col).value !== '' || sheet.getCell(ac.row, ac.col).format) {
+            const cell = sheet.getCell(ac.row, ac.col);
+            if (cell.value !== '' || cell.formula || cell.format) {
               calcEngine.updateCell(sheet, ac.row, ac.col, '');
-              delete sheet.getCell(ac.row, ac.col).format;
+              delete cell.format;
               changed = true;
             }
           }
@@ -2197,6 +2318,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.CLEAR_FORMATS', name: 'Clear Formats', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2229,6 +2351,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.CLEAR_CONTENTS', name: 'Clear Contents', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2241,14 +2364,16 @@ const ExcelApp = () => {
             const maxC = Math.max(sr.start.col, sr.end.col);
             for (let r = minR; r <= maxR; r++) {
               for (let c = minC; c <= maxC; c++) {
-                if (sheet.getCell(r, c).value !== '') {
+                const cell = sheet.getCell(r, c);
+                if (cell.value !== '' || cell.formula) {
                   calcEngine.updateCell(sheet, r, c, '');
                   changed = true;
                 }
               }
             }
           } else {
-            if (sheet.getCell(ac.row, ac.col).value !== '') {
+            const cell = sheet.getCell(ac.row, ac.col);
+            if (cell.value !== '' || cell.formula) {
               calcEngine.updateCell(sheet, ac.row, ac.col, '');
               changed = true;
             }
@@ -2262,6 +2387,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.CLEAR_COMMENTS', name: 'Clear Comments', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2286,6 +2412,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.CLEAR_NOTES', name: 'Clear Notes', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2310,6 +2437,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.REMOVE_HYPERLINKS', name: 'Remove Hyperlinks', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2334,6 +2462,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.FILL_DOWN', name: 'Fill Down', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           if (!sr) return;
           const minR = Math.min(sr.start.row, sr.end.row);
@@ -2360,6 +2489,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.FILL_RIGHT', name: 'Fill Right', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           if (!sr) return;
           const minR = Math.min(sr.start.row, sr.end.row);
@@ -2386,6 +2516,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.FILL_UP', name: 'Fill Up', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           if (!sr) return;
           const minR = Math.min(sr.start.row, sr.end.row);
@@ -2412,6 +2543,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.EDIT.FILL_LEFT', name: 'Fill Left', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           if (!sr) return;
           const minR = Math.min(sr.start.row, sr.end.row);
@@ -2440,6 +2572,7 @@ const ExcelApp = () => {
       { id: 'EXCEL.VIEW.OPEN_INSERT_FUNCTION', name: 'Open Insert Function Dialog', handler: () => setIsInsertFunctionOpen(true) },
       { id: 'EXCEL.INSERT.PIVOT_TABLE', name: 'Open Pivot Table Dialog', handler: () => { console.log('PIVOT HANDLER CALLED'); setIsPivotTableOpen(true); } },
       { id: 'EXCEL.INSERT.AUTOSUM', name: 'Smart AutoSum', handler: (_api, payload: any) => {
+          if (!canEditSheetRef.current()) return;
           if (payload && payload.funcName) {
             const sheet = activeSheetRef.current;
             const sr = selectionRangeRef.current;
@@ -2546,6 +2679,7 @@ const ExcelApp = () => {
           }
       }},
       { id: 'EXCEL.INSERT.ARITHMETIC', name: 'Insert Arithmetic', handler: (_api, payload: any) => {
+          if (!canEditSheetRef.current()) return;
           if (payload && payload.operator) {
             const sheet = activeSheetRef.current;
             const ac = activeCellRef.current;
@@ -2629,6 +2763,7 @@ const ExcelApp = () => {
           }
       }},
       { id: 'EXCEL.INSERT.FORMULA', name: 'Insert Formula', handler: (_api, payload: any) => {
+          if (!canEditSheetRef.current()) return;
           if (payload && payload.text) {
             engineRef.current.updateCell(activeSheetRef.current, activeCellRef.current.row, activeCellRef.current.col, payload.text); 
             setFormulaBarText(payload.text);
@@ -2647,6 +2782,7 @@ const ExcelApp = () => {
       }},
       {
         id: 'EXCEL.FORMAT.APPLY_PRESET', name: 'Apply Preset Format', handler: (_api, payload) => {
+          if (!canEditSheetRef.current()) return;
           if (payload && payload.format) {
             const sr = selectionRangeRef.current;
             const ac = activeCellRef.current;
@@ -2716,6 +2852,7 @@ const ExcelApp = () => {
       // ── Insert / Delete ──────────────────────────────────────
       {
         id: 'EXCEL.CELL.INSERT_ROWS_ABOVE', name: 'Insert Rows Above', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
@@ -2734,6 +2871,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.CELL.INSERT_ROWS_BELOW', name: 'Insert Rows Below', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const r = sr ? Math.max(sr.start.row, sr.end.row) : ac.row;
@@ -2752,6 +2890,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.CELL.INSERT_COLS_LEFT', name: 'Insert Cols Left', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const c = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
@@ -2770,6 +2909,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.CELL.INSERT_COLS_RIGHT', name: 'Insert Cols Right', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const c = sr ? Math.max(sr.start.col, sr.end.col) : ac.col;
@@ -2788,6 +2928,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.CELL.INSERT_CELLS', name: 'Insert Cells', handler: (_api, payload: any) => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2800,6 +2941,11 @@ const ExcelApp = () => {
 
           if (shift === 'right') {
             const colsShift = maxC - minC + 1;
+            for (const cell of Array.from(cellsMap.values())) {
+              if (cell.formula) {
+                cell.formula = shiftFormulaRefsForCellOp(cell.formula, 'insert-right', minR, maxR, minC, maxC, colsShift, sheet.name || '');
+              }
+            }
             const entries = Array.from(cellsMap.entries())
               .filter(([, cell]) => cell.row >= minR && cell.row <= maxR && cell.col >= minC)
               .sort((a, b) => b[1].col - a[1].col);
@@ -2809,8 +2955,24 @@ const ExcelApp = () => {
               cell.col = newCol;
               cellsMap.set(`${cell.row},${newCol}`, cell);
             }
+            if (Array.isArray(sheet.mergedCells)) {
+              sheet.mergedCells = sheet.mergedCells.flatMap((m: any) => {
+                if (m.start.row >= minR && m.end.row <= maxR && m.start.col >= minC) {
+                  return [{ start: { ...m.start, col: m.start.col + colsShift }, end: { ...m.end, col: m.end.col + colsShift } }];
+                }
+                if (m.start.row <= maxR && m.end.row >= minR && m.end.col >= minC) {
+                  return [];
+                }
+                return [m];
+              });
+            }
           } else {
             const rowsShift = maxR - minR + 1;
+            for (const cell of Array.from(cellsMap.values())) {
+              if (cell.formula) {
+                cell.formula = shiftFormulaRefsForCellOp(cell.formula, 'insert-down', minR, maxR, minC, maxC, rowsShift, sheet.name || '');
+              }
+            }
             const entries = Array.from(cellsMap.entries())
               .filter(([, cell]) => cell.col >= minC && cell.col <= maxC && cell.row >= minR)
               .sort((a, b) => b[1].row - a[1].row);
@@ -2820,14 +2982,27 @@ const ExcelApp = () => {
               cell.row = newRow;
               cellsMap.set(`${newRow},${cell.col}`, cell);
             }
+            if (Array.isArray(sheet.mergedCells)) {
+              sheet.mergedCells = sheet.mergedCells.flatMap((m: any) => {
+                if (m.start.col >= minC && m.end.col <= maxC && m.start.row >= minR) {
+                  return [{ start: { ...m.start, row: m.start.row + rowsShift }, end: { ...m.end, row: m.end.row + rowsShift } }];
+                }
+                if (m.start.col <= maxC && m.end.col >= minC && m.end.row >= minR) {
+                  return [];
+                }
+                return [m];
+              });
+            }
           }
           engineRef.current.rebuildAndRecalculate(sheet);
+          setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
           saveSnapshot();
           setVersion(v => v + 1);
         }
       },
       {
         id: 'EXCEL.CELL.DELETE_ROWS', name: 'Delete Rows', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const r = sr ? Math.min(sr.start.row, sr.end.row) : ac.row;
@@ -2846,6 +3021,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.CELL.DELETE_COLS', name: 'Delete Cols', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const c = sr ? Math.min(sr.start.col, sr.end.col) : ac.col;
@@ -2864,6 +3040,7 @@ const ExcelApp = () => {
       },
       {
         id: 'EXCEL.CELL.DELETE_CELLS', name: 'Delete Cells', handler: (_api, payload: any) => {
+          if (!canEditSheetRef.current()) return;
           const sr = selectionRangeRef.current;
           const ac = activeCellRef.current;
           const sheet = activeSheetRef.current;
@@ -2879,6 +3056,11 @@ const ExcelApp = () => {
             for (let r = minR; r <= maxR; r++) {
               for (let c = minC; c <= maxC; c++) cellsMap.delete(`${r},${c}`);
             }
+            for (const cell of Array.from(cellsMap.values())) {
+              if (cell.formula) {
+                cell.formula = shiftFormulaRefsForCellOp(cell.formula, 'delete-left', minR, maxR, minC, maxC, colsShift, sheet.name || '');
+              }
+            }
             const entries = Array.from(cellsMap.entries())
               .filter(([, cell]) => cell.row >= minR && cell.row <= maxR && cell.col > maxC)
               .sort((a, b) => a[1].col - b[1].col);
@@ -2888,10 +3070,26 @@ const ExcelApp = () => {
               cell.col = newCol;
               cellsMap.set(`${cell.row},${newCol}`, cell);
             }
+            if (Array.isArray(sheet.mergedCells)) {
+              sheet.mergedCells = sheet.mergedCells.flatMap((m: any) => {
+                if (m.start.row >= minR && m.end.row <= maxR && m.start.col > maxC) {
+                  return [{ start: { ...m.start, col: m.start.col - colsShift }, end: { ...m.end, col: m.end.col - colsShift } }];
+                }
+                if (m.start.row <= maxR && m.end.row >= minR && m.end.col >= minC) {
+                  return [];
+                }
+                return [m];
+              });
+            }
           } else {
             const rowsShift = maxR - minR + 1;
             for (let r = minR; r <= maxR; r++) {
               for (let c = minC; c <= maxC; c++) cellsMap.delete(`${r},${c}`);
+            }
+            for (const cell of Array.from(cellsMap.values())) {
+              if (cell.formula) {
+                cell.formula = shiftFormulaRefsForCellOp(cell.formula, 'delete-up', minR, maxR, minC, maxC, rowsShift, sheet.name || '');
+              }
             }
             const entries = Array.from(cellsMap.entries())
               .filter(([, cell]) => cell.col >= minC && cell.col <= maxC && cell.row > maxR)
@@ -2902,8 +3100,20 @@ const ExcelApp = () => {
               cell.row = newRow;
               cellsMap.set(`${newRow},${cell.col}`, cell);
             }
+            if (Array.isArray(sheet.mergedCells)) {
+              sheet.mergedCells = sheet.mergedCells.flatMap((m: any) => {
+                if (m.start.col >= minC && m.end.col <= maxC && m.start.row > maxR) {
+                  return [{ start: { ...m.start, row: m.start.row - rowsShift }, end: { ...m.end, row: m.end.row - rowsShift } }];
+                }
+                if (m.start.col <= maxC && m.end.col >= minC && m.end.row >= minR) {
+                  return [];
+                }
+                return [m];
+              });
+            }
           }
           engineRef.current.rebuildAndRecalculate(sheet);
+          setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
           saveSnapshot();
           setVersion(v => v + 1);
         }
@@ -3182,6 +3392,7 @@ const ExcelApp = () => {
 
       {
         id: 'EXCEL.INSERT.CHECKBOX', name: 'Insert Checkbox', handler: () => {
+          if (!canEditSheetRef.current()) return;
           const sheet = activeSheetRef.current;
           const ac = activeCellRef.current;
           // Apply to entire selection range

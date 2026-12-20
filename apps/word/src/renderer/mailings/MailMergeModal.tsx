@@ -7,39 +7,56 @@ Nguyen Van An,123 Le Loi Q1 TP.HCM,an.nguyen@example.com,Cong ty ABC
 Tran Thi Binh,45 Nguyen Hue Da Nang,binh.tran@example.com,Cong ty XYZ
 Le Hoang Minh,78 Tran Hung Dao Ha Noi,minh.le@example.com,Tap doan Minh Phat`;
 
-function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let cur = '';
+function parseCsv(raw: string): { headers: string[]; rows: Record<string, string>[] } {
+  const records: string[][] = [];
+  let row: string[] = [];
+  let field = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (raw[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
       } else {
-        inQuotes = !inQuotes;
+        field += ch;
       }
-    } else if (ch === ',' && !inQuotes) {
-      result.push(cur.trim());
-      cur = '';
     } else {
-      cur += ch;
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field.trim());
+        field = '';
+      } else if (ch === '\r') {
+        if (raw[i + 1] === '\n') i++;
+        row.push(field.trim());
+        field = '';
+        if (row.some(cell => cell.length > 0)) records.push(row);
+        row = [];
+      } else if (ch === '\n') {
+        row.push(field.trim());
+        field = '';
+        if (row.some(cell => cell.length > 0)) records.push(row);
+        row = [];
+      } else {
+        field += ch;
+      }
     }
   }
-  result.push(cur.trim());
-  return result;
-}
+  row.push(field.trim());
+  if (row.some(cell => cell.length > 0)) records.push(row);
 
-function parseCsv(raw: string): { headers: string[]; rows: Record<string, string>[] } {
-  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  if (lines.length < 1) return { headers: [], rows: [] };
-  const headers = parseCsvLine(lines[0]).filter(Boolean);
-  const rows = lines.slice(1).map(line => {
-    const vals = parseCsvLine(line);
-    const row: Record<string, string> = {};
-    headers.forEach((h, i) => { row[h] = vals[i] ?? ''; });
-    return row;
+  if (records.length < 1) return { headers: [], rows: [] };
+  const headers = records[0].filter(Boolean);
+  const rows = records.slice(1).map(vals => {
+    const rec: Record<string, string> = {};
+    headers.forEach((h, i) => { rec[h] = vals[i] ?? ''; });
+    return rec;
   });
   return { headers, rows };
 }
@@ -57,13 +74,14 @@ export function MailMergeModal({ isOpen, onClose }: { isOpen: boolean; onClose: 
   const [csvText, setCsvText] = useState(SAMPLE_CSV);
   const [recordIdx, setRecordIdx] = useState(0);
   const [customTemplate, setCustomTemplate] = useState('');
+  const [templateRev, setTemplateRev] = useState(0);
 
   const { headers, rows } = useMemo(() => parseCsv(csvText), [csvText]);
   const docTemplate = useMemo(() => {
     if (customTemplate.trim()) return customTemplate;
     const t = FileEngine.getFullDocumentText();
     return t && t.includes('{{') ? t : 'Kính gửi {{FullName}},\n\nĐịa chỉ: {{Address}}\nEmail: {{Email}}\nĐơn vị: {{Company}}\n\nTrân trọng!';
-  }, [isOpen, customTemplate]);
+  }, [isOpen, customTemplate, templateRev]);
 
   if (!isOpen) return null;
 
@@ -141,7 +159,10 @@ export function MailMergeModal({ isOpen, onClose }: { isOpen: boolean; onClose: 
                 {headers.map(h => (
                   <button
                     key={h}
-                    onClick={() => EditorAPI.getLegacy()?.insertTextAtSelection?.(`{{${h}}}`)}
+                    onClick={() => {
+                      EditorAPI.getLegacy()?.insertTextAtSelection?.(`{{${h}}}`);
+                      setTemplateRev(r => r + 1);
+                    }}
                     className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 text-[10px] font-mono"
                     title={`Chèn {{${h}}} vào tài liệu`}
                   >

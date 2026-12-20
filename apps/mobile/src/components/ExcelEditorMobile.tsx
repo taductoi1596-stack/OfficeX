@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { PlatformBridge } from '../bridge/PlatformBridge';
 import type { ExcelCellStyle, ExcelNumberFormat, ExcelSheetData } from '../types';
-import { colIndexToLetter, evaluateCellValue, formatCellDisplay } from '../utils/formula';
+import { colIndexToLetter, evaluateCellValue, formatCellDisplay, isNumericString } from '../utils/formula';
 import { exportExcelToXlsxBase64 } from '../utils/ooxml';
 import { buildExcelPrintableHtml, printHtmlDocument } from '../utils/print';
 
@@ -66,6 +66,11 @@ export default function ExcelEditorMobile({
   const [zoom, setZoom] = useState(1);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const editSeqRef = useRef(0);
+  const markDirty = () => {
+    editSeqRef.current += 1;
+    setDirty(true);
+  };
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
   const [colorPicker, setColorPicker] = useState<'none' | 'bg' | 'text'>('none');
@@ -85,8 +90,11 @@ export default function ExcelEditorMobile({
     if (!autoSaveEnabled || !dirty) return;
     const ms = Math.max(5, autoSaveIntervalSec) * 1000;
     const timer = window.setTimeout(async () => {
+      const capturedSeq = editSeqRef.current;
       await onSaveDraft(title, sheets);
-      setDirty(false);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
     }, ms);
     return () => window.clearTimeout(timer);
   }, [autoSaveEnabled, autoSaveIntervalSec, dirty, title, sheets, onSaveDraft]);
@@ -118,7 +126,7 @@ export default function ExcelEditorMobile({
   }, [activeSheet?.rows?.length, computedGrid, filterQuery]);
 
   const updateCell = (r: number, c: number, value: string) => {
-    setDirty(true);
+    markDirty();
     setSheets((prev) =>
       prev.map((sh, i) => {
         if (i !== safeSheetIdx) return sh;
@@ -132,7 +140,7 @@ export default function ExcelEditorMobile({
   };
 
   const updateSelectedStyle = (patch: Partial<ExcelCellStyle>) => {
-    setDirty(true);
+    markDirty();
     setSheets((prev) =>
       prev.map((sh, i) => {
         if (i !== safeSheetIdx) return sh;
@@ -148,43 +156,74 @@ export default function ExcelEditorMobile({
 
   const sortBySelectedColumn = (direction: 'asc' | 'desc') => {
     const col = selected.c;
-    setDirty(true);
+    const targetSheet = sheets[safeSheetIdx];
+    if (!targetSheet || targetSheet.rows.length <= 2) return;
+
+    const hasFormulaInBody = targetSheet.rows
+      .slice(1)
+      .some((row) => row.some((cell) => typeof cell === 'string' && cell.startsWith('=')));
+    if (hasFormulaInBody) {
+      onToast('Không thể sắp xếp khi các dòng dữ liệu có chứa công thức (=...). Hãy sao chép giá trị hoặc xóa dòng tổng trước khi sắp xếp.');
+      return;
+    }
+
+    const header = targetSheet.rows[0];
+    const bodyEntries = targetSheet.rows.slice(1).map((row, idx) => ({
+      origIdx: idx + 1,
+      row,
+      evalVal: (computedGrid[idx + 1]?.[col] ?? row[col] ?? '').trim(),
+    }));
+
+    const nonEmpty = bodyEntries.filter((e) => e.row.some((cell) => (cell || '').trim() !== ''));
+    const empty = bodyEntries.filter((e) => e.row.every((cell) => (cell || '').trim() === ''));
+
+    const compare = (a: (typeof bodyEntries)[number], b: (typeof bodyEntries)[number]) => {
+      const av = a.evalVal;
+      const bv = b.evalVal;
+      const avClean = av.replace(/,/g, '');
+      const bvClean = bv.replace(/,/g, '');
+      let cmp = 0;
+      if (isNumericString(avClean) && isNumericString(bvClean)) {
+        cmp = Number(avClean) - Number(bvClean);
+      } else {
+        cmp = av.localeCompare(bv, 'vi', { numeric: true, sensitivity: 'base' });
+      }
+      return direction === 'asc' ? cmp : -cmp;
+    };
+
+    nonEmpty.sort(compare);
+    const orderedEntries = [...nonEmpty, ...empty];
+    const oldToNewRow = new Map<number, number>();
+    oldToNewRow.set(0, 0);
+    orderedEntries.forEach((entry, idx) => {
+      oldToNewRow.set(entry.origIdx, idx + 1);
+    });
+
+    const remappedStyles: Record<string, ExcelCellStyle> = {};
+    Object.entries(targetSheet.cellStyles || {}).forEach(([k, v]) => {
+      const sep = k.indexOf(':');
+      if (sep <= 0) return;
+      const oldR = parseInt(k.slice(0, sep), 10);
+      const colPart = k.slice(sep + 1);
+      const newR = oldToNewRow.get(oldR);
+      if (newR !== undefined) {
+        remappedStyles[`${newR}:${colPart}`] = v;
+      }
+    });
+
+    markDirty();
     setSheets((prev) =>
-      prev.map((sh, i) => {
-        if (i !== safeSheetIdx || sh.rows.length <= 2) return sh;
-        const header = sh.rows[0];
-        const body = sh.rows.slice(1);
-        const nonEmpty = body.filter((r) => r.some((cell) => (cell || '').trim() !== ''));
-        const empty = body.filter((r) => r.every((cell) => (cell || '').trim() === ''));
-
-        const compare = (a: string[], b: string[]) => {
-          const av = (a[col] ?? '').trim();
-          const bv = (b[col] ?? '').trim();
-          const an = Number(av.replace(/,/g, ''));
-          const bn = Number(bv.replace(/,/g, ''));
-          let cmp = 0;
-          if (av !== '' && bv !== '' && Number.isFinite(an) && Number.isFinite(bn)) {
-            cmp = an - bn;
-          } else {
-            cmp = av.localeCompare(bv, 'vi', { numeric: true, sensitivity: 'base' });
-          }
-          return direction === 'asc' ? cmp : -cmp;
-        };
-
-        nonEmpty.sort(compare);
-        // Reset per-cell styles on reordered rows? Keep header styles only to avoid misaligned highlights
-        const headerStyles: Record<string, ExcelCellStyle> = {};
-        Object.entries(sh.cellStyles || {}).forEach(([k, v]) => {
-          if (k.startsWith('0:')) headerStyles[k] = v;
-        });
-        return { ...sh, rows: [header, ...nonEmpty, ...empty], cellStyles: headerStyles };
-      }),
+      prev.map((sh, i) =>
+        i === safeSheetIdx
+          ? { ...sh, rows: [header, ...orderedEntries.map((e) => e.row)], cellStyles: remappedStyles }
+          : sh,
+      ),
     );
     onToast(`Đã sắp xếp cột ${colIndexToLetter(col)} (${direction === 'asc' ? 'A→Z' : 'Z→A'})`);
   };
 
   const addSheet = () => {
-    setDirty(true);
+    markDirty();
     const nextName = `Sheet${sheets.length + 1}`;
     setSheets((prev) => [
       ...prev,
@@ -194,7 +233,7 @@ export default function ExcelEditorMobile({
   };
 
   const addRow = () => {
-    setDirty(true);
+    markDirty();
     setSheets((prev) =>
       prev.map((sh, i) =>
         i === safeSheetIdx ? { ...sh, rows: [...sh.rows, Array(colCount).fill('')] } : sh,
@@ -203,9 +242,16 @@ export default function ExcelEditorMobile({
   };
 
   const handleSave = async () => {
-    await onSaveDraft(title, sheets);
-    setDirty(false);
-    onToast('Đã lưu bảng tính vào máy.');
+    try {
+      const capturedSeq = editSeqRef.current;
+      await onSaveDraft(title, sheets);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
+      onToast('Đã lưu bảng tính vào máy.');
+    } catch (err: any) {
+      onToast(`Lỗi lưu bảng tính: ${err?.message || err}`);
+    }
   };
 
   const handlePrintPdf = () => {
@@ -232,8 +278,11 @@ export default function ExcelEditorMobile({
   const handleExport = async () => {
     try {
       setBusy(true);
+      const capturedSeq = editSeqRef.current;
       await onSaveDraft(title, sheets);
-      setDirty(false);
+      if (editSeqRef.current === capturedSeq) {
+        setDirty(false);
+      }
       const b64 = await exportExcelToXlsxBase64(sheets);
       const base = (title || fileName.replace(/\.xlsx$/i, '') || 'TalosSheet').trim();
       const outName = base.toLowerCase().endsWith('.xlsx') ? base : `${base}.xlsx`;
@@ -272,7 +321,7 @@ export default function ExcelEditorMobile({
         <input
           value={title}
           onChange={(e) => {
-            setDirty(true);
+            markDirty();
             setTitle(e.target.value);
           }}
           className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-white outline-none truncate"
@@ -518,7 +567,7 @@ export default function ExcelEditorMobile({
                     const isFormula = raw.startsWith('=');
                     const isHeaderRow = r === 0 && raw.length > 0;
                     const st = activeSheet.cellStyles?.[`${r}:${c}`];
-                    const isNumeric = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(computed.trim());
+                    const isNumeric = isNumericString(computed);
                     const alignClass =
                       st?.align === 'center'
                         ? 'text-center'

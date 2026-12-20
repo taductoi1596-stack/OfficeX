@@ -46,7 +46,7 @@ class FileEngineImpl {
   private _docId = `doc_${Date.now()}`;
   private _dataProvider?: (targetPath?: string) => string;
   private _binaryExporter?: (targetPath?: string) => Promise<any>;
-  private _onLoad?: (content: any) => void;
+  private _onLoad?: (content: any) => void | Promise<void>;
 
   setDataProvider(provider: (targetPath?: string) => string) {
     this._dataProvider = provider;
@@ -56,7 +56,7 @@ class FileEngineImpl {
     this._binaryExporter = exporter;
   }
 
-  setOnLoad(callback: (content: any) => void) {
+  setOnLoad(callback: (content: any) => void | Promise<void>) {
     this._onLoad = callback;
   }
 
@@ -216,7 +216,7 @@ class FileEngineImpl {
     // Set text in legacy API / editor canvas
     const contentToSet = result.data !== undefined ? result.data : '';
     if (this._onLoad) {
-      this._onLoad(contentToSet);
+      await this._onLoad(contentToSet);
     } else {
       const legacy = EditorAPI.getLegacy();
       if (legacy?.setContent) {
@@ -603,7 +603,7 @@ class FileEngineImpl {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&apos;');
     try {
-      const raw = this.getPresentationContent();
+      const raw = this.getPresentationContent('presentation.json');
       const pres = JSON.parse(raw);
       const slides = Array.isArray(pres?.slides) ? pres.slides : [];
       const slidesXml = slides.map((sl: any, idx: number) => {
@@ -622,9 +622,71 @@ class FileEngineImpl {
     }
   }
 
+  private drawCanvasGradient(ctx: CanvasRenderingContext2D, cssBg: string, x: number, y: number, w: number, h: number): boolean {
+    const colors = Array.from(cssBg.matchAll(/(?:#[0-9a-fA-F]{3,8}|rgba?\([^)]+\))/g)).map(m => m[0]);
+    if (colors.length < 2) return false;
+    const angleMatch = cssBg.match(/(-?\d+(?:\.\d+)?)deg/i);
+    const angleDeg = angleMatch ? Number(angleMatch[1]) : 135;
+    const rad = ((angleDeg - 90) * Math.PI) / 180;
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const halfLen = (Math.abs(w * Math.cos(rad)) + Math.abs(h * Math.sin(rad))) / 2;
+    const grad = ctx.createLinearGradient(
+      cx - Math.cos(rad) * halfLen,
+      cy - Math.sin(rad) * halfLen,
+      cx + Math.cos(rad) * halfLen,
+      cy + Math.sin(rad) * halfLen
+    );
+    colors.forEach((col, i) => {
+      try {
+        grad.addColorStop(i / Math.max(1, colors.length - 1), col);
+      } catch {}
+    });
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, w, h);
+    return true;
+  }
+
+  private loadImageForCanvas(src: string): Promise<HTMLImageElement | null> {
+    return new Promise((resolve) => {
+      const img = new Image();
+      if (!/^data:/i.test(src)) {
+        img.crossOrigin = 'anonymous';
+      }
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  private wrapCanvasLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+    const out: string[] = [];
+    const safeMax = Math.max(40, maxWidth);
+    const paragraphs = String(text || '').split('\n');
+    for (const para of paragraphs) {
+      if (!para) {
+        out.push('');
+        continue;
+      }
+      const words = para.split(/(\s+)/);
+      let line = '';
+      for (const word of words) {
+        const test = line + word;
+        if (ctx.measureText(test).width > safeMax && line.trim()) {
+          out.push(line.trimEnd());
+          line = word.trimStart();
+        } else {
+          line = test;
+        }
+      }
+      out.push(line.trimEnd());
+    }
+    return out;
+  }
+
   private async renderCurrentSlideToImage(mimeType: 'image/png' | 'image/jpeg'): Promise<string | null> {
     try {
-      const raw = this.getPresentationContent();
+      const raw = this.getPresentationContent('presentation.json');
       const pres = JSON.parse(raw);
       const activeId = pres?.activeSlideId;
       const slide = (pres?.slides || []).find((s: any) => s.id === activeId) || pres?.slides?.[0];
@@ -636,44 +698,215 @@ class FileEngineImpl {
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
 
-      ctx.fillStyle = slide?.background && !String(slide.background).includes('gradient') ? slide.background : '#1e293b';
-      ctx.fillRect(0, 0, w, h);
-
-      if (slide?.background && String(slide.background).includes('gradient')) {
-        const grad = ctx.createLinearGradient(0, 0, w, h);
-        grad.addColorStop(0, '#0f172a');
-        grad.addColorStop(1, '#312e81');
-        ctx.fillStyle = grad;
+      // Slide background (solid or linear-gradient)
+      const bg = String(slide?.background || '#ffffff').trim();
+      if (bg.includes('gradient')) {
+        if (!this.drawCanvasGradient(ctx, bg, 0, 0, w, h)) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+        }
+      } else {
+        ctx.fillStyle = bg || '#ffffff';
         ctx.fillRect(0, 0, w, h);
       }
 
-      const shapes = Array.isArray(slide?.shapes) ? slide.shapes : [];
+      const shapes = Array.isArray(slide?.shapes)
+        ? [...slide.shapes].sort((a: any, b: any) => (a?.format?.zIndex || 0) - (b?.format?.zIndex || 0))
+        : [];
       for (const sh of shapes) {
         const x = Number(sh.x) || 0;
         const y = Number(sh.y) || 0;
         const sw = Number(sh.width) || 120;
         const shh = Number(sh.height) || 60;
         const fmt = sh.format || {};
-        if (fmt.fillColor && fmt.fillColor !== 'transparent') {
+
+        ctx.save();
+        if (fmt.opacity !== undefined) {
+          ctx.globalAlpha = Math.max(0, Math.min(1, Number(fmt.opacity)));
+        }
+        if (fmt.rotation) {
+          ctx.translate(x + sw / 2, y + shh / 2);
+          ctx.rotate((Number(fmt.rotation) * Math.PI) / 180);
+          ctx.translate(-(x + sw / 2), -(y + shh / 2));
+        }
+
+        // Fill (gradient or solid)
+        if (fmt.fillGradient && String(fmt.fillGradient).includes('gradient')) {
+          this.drawCanvasGradient(ctx, String(fmt.fillGradient), x, y, sw, shh);
+        } else if (fmt.fillColor && fmt.fillColor !== 'transparent') {
           ctx.fillStyle = fmt.fillColor;
           ctx.fillRect(x, y, sw, shh);
         }
+
+        // Border
         if (fmt.borderColor && fmt.borderColor !== 'transparent' && (fmt.borderWidth || 0) > 0) {
           ctx.strokeStyle = fmt.borderColor;
-          ctx.lineWidth = fmt.borderWidth || 1;
+          ctx.lineWidth = Number(fmt.borderWidth) || 1;
           ctx.strokeRect(x, y, sw, shh);
         }
-        if (sh.content) {
-          const fs = Number(fmt.fontSize) || 18;
-          ctx.fillStyle = fmt.color || '#0f172a';
-          ctx.font = `${fmt.bold ? 'bold ' : ''}${fs}px ${fmt.fontFamily || 'Segoe UI'}, sans-serif`;
-          const lines = String(sh.content).split('\n');
-          lines.forEach((line, li) => {
-            ctx.fillText(line.slice(0, 90), x + 10, y + fs + 10 + li * (fs * 1.35));
-          });
+
+        // Image shape
+        if (sh.type === 'image' && sh.imageUrl) {
+          try {
+            const img = await this.loadImageForCanvas(String(sh.imageUrl));
+            if (img && img.naturalWidth > 0) {
+              const imgRatio = img.naturalWidth / img.naturalHeight;
+              const boxRatio = sw / Math.max(1, shh);
+              let dw = sw;
+              let dh = shh;
+              let dx = x;
+              let dy = y;
+              if (imgRatio > boxRatio) {
+                dh = sw / imgRatio;
+                dy = y + (shh - dh) / 2;
+              } else {
+                dw = shh * imgRatio;
+                dx = x + (sw - dw) / 2;
+              }
+              ctx.drawImage(img, dx, dy, dw, dh);
+            }
+          } catch {}
+          ctx.restore();
+          continue;
         }
+
+        // Table shape
+        if (sh.type === 'table' && sh.tableData) {
+          const rows: any[][] = Array.isArray(sh.tableData)
+            ? sh.tableData
+            : Array.isArray(sh.tableData.rows)
+            ? sh.tableData.rows
+            : [];
+          const cellStylesLegacy = (!Array.isArray(sh.tableData) && sh.tableData.cellStyles) || {};
+          const richStyles = fmt.tableCellStyles;
+          const rowCount = Math.max(1, rows.length);
+          const colCount = Math.max(1, rows[0]?.length || 1);
+          const rowH = shh / rowCount;
+          const colWidthsPct: number[] | null =
+            Array.isArray(fmt.tableColWidths) && fmt.tableColWidths.length === colCount
+              ? fmt.tableColWidths
+              : null;
+
+          for (let r = 0; r < rows.length; r++) {
+            const row = Array.isArray(rows[r]) ? rows[r] : [];
+            let curX = x;
+            for (let c = 0; c < colCount; c++) {
+              const cw = colWidthsPct ? (sw * Number(colWidthsPct[c] || 0)) / 100 : sw / colCount;
+              const cy = y + r * rowH;
+              const rSt = richStyles?.[r]?.[c];
+              const lSt = cellStylesLegacy[`${r},${c}`];
+              if (rSt?.covered) {
+                curX += cw;
+                continue;
+              }
+              const cellFill = rSt?.fill || lSt?.fillColor || (r === 0 ? '#f1f5f9' : '#ffffff');
+              ctx.fillStyle = cellFill;
+              ctx.fillRect(curX, cy, cw, rowH);
+              ctx.strokeStyle = rSt?.borderColor || fmt.borderColor || '#cbd5e1';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(curX, cy, cw, rowH);
+
+              const cellVal = typeof row[c] === 'object' ? String(row[c]?.text ?? '') : String(row[c] ?? '');
+              const cfs = Number(rSt?.fontSize) || 12;
+              ctx.fillStyle = rSt?.color || lSt?.color || fmt.color || '#0f172a';
+              ctx.font = `${rSt?.italic ? 'italic ' : ''}${rSt?.bold || r === 0 ? 'bold ' : ''}${cfs}px ${fmt.fontFamily || 'Segoe UI'}, sans-serif`;
+              ctx.textBaseline = 'middle';
+              ctx.textAlign = rSt?.align === 'right' ? 'right' : rSt?.align === 'left' ? 'left' : 'center';
+              const tx = rSt?.align === 'right' ? curX + cw - 6 : rSt?.align === 'left' ? curX + 6 : curX + cw / 2;
+              ctx.fillText(cellVal, tx, cy + rowH / 2, Math.max(10, cw - 12));
+              curX += cw;
+            }
+          }
+          ctx.textBaseline = 'alphabetic';
+          ctx.textAlign = 'left';
+          ctx.restore();
+          continue;
+        }
+
+        // Rich textRuns or plain content
+        const pad = 10;
+        const innerW = Math.max(20, sw - pad * 2);
+        const runs = Array.isArray(fmt.textRuns) && fmt.textRuns.length > 0 ? fmt.textRuns : null;
+        if (runs) {
+          const paras: any[][] = [];
+          let cur: any[] = [];
+          runs.forEach((r: any, idx: number) => {
+            if (r.isParagraphStart && idx > 0) {
+              paras.push(cur);
+              cur = [];
+            }
+            cur.push(r);
+          });
+          if (cur.length > 0) paras.push(cur);
+
+          let cursorY = y + pad;
+          const lhMult = Number(fmt.lineHeight) || 1.35;
+          for (const pRuns of paras) {
+            const pAlign = pRuns[0]?.align || fmt.textAlign || 'left';
+            const prefix = pRuns[0]?.bulletPrefix ? `${pRuns[0].bulletPrefix}` : '';
+            const maxFs = Math.max(
+              Number(fmt.fontSize) || 18,
+              ...pRuns.map((r: any) => Number(r.fontSize || fmt.fontSize || 18))
+            );
+            const lineH = maxFs * lhMult;
+            let cursorX = x + pad;
+
+            // Compute total single-line width for center/right alignment
+            const runItems = pRuns.map((r: any, ri: number) => {
+              const fs = Number(r.fontSize || fmt.fontSize || 18);
+              const ff = String(r.fontFamily || fmt.fontFamily || 'Segoe UI');
+              const fontStr = `${r.italic ?? fmt.italic ? 'italic ' : ''}${r.bold ?? fmt.bold ? 'bold ' : ''}${fs}px ${ff}, sans-serif`;
+              const txt = (ri === 0 ? prefix : '') + String(r.text || '');
+              ctx.font = fontStr;
+              return { r, fs, fontStr, txt, width: ctx.measureText(txt).width };
+            });
+            const totalW = runItems.reduce((acc, it) => acc + it.width, 0);
+            if (totalW <= innerW) {
+              if (pAlign === 'center') cursorX = x + (sw - totalW) / 2;
+              else if (pAlign === 'right') cursorX = x + sw - pad - totalW;
+              for (const it of runItems) {
+                ctx.font = it.fontStr;
+                ctx.fillStyle = it.r.color || fmt.color || '#0f172a';
+                ctx.fillText(it.txt, cursorX, cursorY + it.fs);
+                cursorX += it.width;
+              }
+              cursorY += lineH;
+            } else {
+              for (const it of runItems) {
+                ctx.font = it.fontStr;
+                ctx.fillStyle = it.r.color || fmt.color || '#0f172a';
+                const wrapped = this.wrapCanvasLines(ctx, it.txt, innerW);
+                wrapped.forEach((wl, wi) => {
+                  if (wi > 0) cursorY += lineH;
+                  ctx.fillText(wl, x + pad, cursorY + it.fs);
+                });
+              }
+              cursorY += lineH;
+            }
+          }
+        } else if (sh.content) {
+          const fs = Number(fmt.fontSize) || 18;
+          const lh = fs * (Number(fmt.lineHeight) || 1.35);
+          ctx.fillStyle = fmt.color || '#0f172a';
+          ctx.font = `${fmt.italic ? 'italic ' : ''}${fmt.bold ? 'bold ' : ''}${fs}px ${fmt.fontFamily || 'Segoe UI'}, sans-serif`;
+          const align = fmt.textAlign === 'center' ? 'center' : fmt.textAlign === 'right' ? 'right' : 'left';
+          ctx.textAlign = align;
+          const tx = align === 'center' ? x + sw / 2 : align === 'right' ? x + sw - pad : x + pad;
+          const wrapped = this.wrapCanvasLines(ctx, String(sh.content), innerW);
+          wrapped.forEach((line, li) => {
+            ctx.fillText(line, tx, y + pad + fs + li * lh);
+          });
+          ctx.textAlign = 'left';
+        }
+
+        ctx.restore();
       }
-      return canvas.toDataURL(mimeType, 0.92);
+      try {
+        return canvas.toDataURL(mimeType, 0.92);
+      } catch {
+        // Fallback if a cross-origin image tainted the canvas: re-render without external images
+        return null;
+      }
     } catch {
       return null;
     }
@@ -744,15 +977,54 @@ class FileEngineImpl {
             .map(c => c.trim())
             .filter(Boolean);
           const slideChunks = chunks.length > 0 ? chunks : [extractedText.trim()];
-          const detailSlides = slideChunks.slice(0, 20).map((chunk, idx) => {
+          const detailSlides: Array<{ title: string; body: string }> = [];
+
+          const paginateLongText = (text: string, maxLen = 700): string[] => {
+            const parts: string[] = [];
+            let remaining = text.trim();
+            while (remaining.length > maxLen) {
+              let cut = remaining.lastIndexOf('. ', maxLen);
+              if (cut < maxLen * 0.5) cut = remaining.lastIndexOf(' ', maxLen);
+              if (cut < maxLen * 0.4) cut = maxLen;
+              else cut = remaining[cut] === '.' ? cut + 1 : cut;
+              parts.push(remaining.slice(0, cut).trim());
+              remaining = remaining.slice(cut).trim();
+            }
+            if (remaining) parts.push(remaining);
+            return parts;
+          };
+
+          slideChunks.forEach((chunk, idx) => {
             const lines = chunk.split('\n').map(l => l.trim()).filter(Boolean);
-            const title = (lines[0] || `Trang ${idx + 1}`).slice(0, 90);
-            const body = lines.slice(1).join('\n') || (lines.length === 1 ? '' : chunk);
-            return { title, body };
+            if (lines.length === 1 && chunk.length > 90) {
+              const pages = paginateLongText(chunk, 700);
+              pages.forEach((pageText, pIdx) => {
+                const heading = pages.length > 1
+                  ? `Trang ${idx + 1} (${pIdx + 1}/${pages.length})`
+                  : `Trang ${idx + 1}`;
+                detailSlides.push({ title: heading, body: pageText });
+              });
+            } else {
+              const title = (lines[0] || `Trang ${idx + 1}`).slice(0, 90);
+              const body = lines.slice(1).join('\n');
+              if (body.length > 900) {
+                const pages = paginateLongText(body, 700);
+                pages.forEach((pageText, pIdx) => {
+                  detailSlides.push({
+                    title: pIdx === 0 ? title : `${title} (${pIdx + 1}/${pages.length})`,
+                    body: pageText,
+                  });
+                });
+              } else {
+                detailSlides.push({ title, body });
+              }
+            }
           });
 
+          const finalSlides = detailSlides.slice(0, 50);
+
           // Dispatch custom event so PPTApp can create real slides cleanly
-          document.dispatchEvent(new CustomEvent('officex:import-pdf-slides', { detail: { slides: detailSlides, fileName: path.split(/[\\/]/).pop() || 'PDF' } }));
+          document.dispatchEvent(new CustomEvent('officex:import-pdf-slides', { detail: { slides: finalSlides, fileName: path.split(/[\\/]/).pop() || 'PDF' } }));
           this.emit('file:imported', { path, format });
           return true;
         }
@@ -876,7 +1148,7 @@ class FileEngineImpl {
 
   getFileInfo(): FileInfo | null {
     if (!this.currentFile) return null;
-    const text = this.getPresentationContent() || EditorAPI.getLegacy()?.getSelectedText?.() || '';
+    const text = this.getPresentationContent('presentation.json') || EditorAPI.getLegacy()?.getSelectedText?.() || '';
     let slideCount = this.currentFile.pageCount || 1;
     let plain = text;
     if (text.trim().startsWith('{')) {

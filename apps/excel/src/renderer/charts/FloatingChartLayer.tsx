@@ -8,28 +8,55 @@ const CHART_COLORS = [
   '#F97316', '#6366F1'
 ];
 
+// ── Helpers ─────────────────────────────────────────────────────
+const toFiniteNumber = (v: unknown): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+function EmptyChartSvg({ w, h, message = 'Chưa có dữ liệu biểu đồ' }: { w: number; h: number; message?: string }) {
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
+  return (
+    <svg width={safeW} height={safeH}>
+      <text x={safeW / 2} y={safeH / 2} fontSize={11} fill="#94a3b8" textAnchor="middle" dominantBaseline="middle">
+        {message}
+      </text>
+    </svg>
+  );
+}
+
 // ── SVG Chart Renderers ─────────────────────────────────────────
 function BarChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
-  const series = chart.series || [];
-  const labels = chart.labels || [];
+  const series = (chart.series || []).map(s => ({
+    ...s,
+    values: (s.values || []).map(toFiniteNumber),
+  }));
+  const rawMaxLen = series.length > 0 ? Math.max(...series.map(s => s.values.length)) : 0;
+  if (series.length === 0 || rawMaxLen === 0) {
+    return <EmptyChartSvg w={w} h={h} />;
+  }
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
   const pad = { top: 30, right: 20, bottom: 40, left: 50 };
-  const cw = w - pad.left - pad.right;
-  const ch = h - pad.top - pad.bottom;
+  const cw = Math.max(1, safeW - pad.left - pad.right);
+  const ch = Math.max(1, safeH - pad.top - pad.bottom);
   const allVals = series.flatMap(s => s.values);
   const maxVal = Math.max(...allVals, 0.01);
-  const groupCount = Math.max(...series.map(s => s.values.length));
-  const barW = (cw / groupCount) / (series.length + 0.5);
+  const groupCount = Math.max(1, rawMaxLen);
+  const labels = (chart.labels || []).slice(0, groupCount);
+  const barW = Math.max(1, (cw / groupCount) / (series.length + 0.5));
   const gridLines = 5;
 
   return (
-    <svg width={w} height={h}>
+    <svg width={safeW} height={safeH}>
       {/* Grid */}
       {Array.from({ length: gridLines + 1 }).map((_, i) => {
         const yy = pad.top + (ch / gridLines) * i;
         const val = Math.round(maxVal - (maxVal / gridLines) * i);
         return (
           <g key={i}>
-            {chart.showGrid !== false && <line x1={pad.left} y1={yy} x2={w - pad.right} y2={yy} stroke="#e2e8f0" strokeWidth={1} />}
+            {chart.showGrid !== false && <line x1={pad.left} y1={yy} x2={safeW - pad.right} y2={yy} stroke="#e2e8f0" strokeWidth={1} />}
             <text x={pad.left - 6} y={yy + 4} fontSize={9} fill="#64748b" textAnchor="end">{val}</text>
           </g>
         );
@@ -38,14 +65,14 @@ function BarChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
       {Array.from({ length: groupCount }).map((_, gi) => {
         const gx = pad.left + (cw / groupCount) * gi + barW * 0.25;
         return series.map((s, si) => {
-          const val = s.values[gi] || 0;
-          const bh = (val / maxVal) * ch;
+          const val = Math.max(0, toFiniteNumber(s.values[gi]));
+          const bh = Math.max(0, (val / maxVal) * ch);
           const x = gx + si * barW;
           const y = pad.top + ch - bh;
           const color = s.color || CHART_COLORS[si % CHART_COLORS.length];
           return (
             <g key={`${gi}-${si}`}>
-              <rect x={x} y={y} width={barW - 2} height={bh} fill={color} rx={2} opacity={0.9}>
+              <rect x={x} y={y} width={Math.max(1, barW - 2)} height={bh} fill={color} rx={2} opacity={0.9}>
                 <title>{s.name}: {val}</title>
               </rect>
             </g>
@@ -55,36 +82,46 @@ function BarChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
       {/* X Labels */}
       {labels.map((lbl, i) => {
         const gx = pad.left + (cw / groupCount) * i + (cw / groupCount) / 2;
-        return <text key={i} x={gx} y={h - pad.bottom + 14} fontSize={9} fill="#64748b" textAnchor="middle">{lbl}</text>;
+        return <text key={i} x={gx} y={safeH - pad.bottom + 14} fontSize={9} fill="#64748b" textAnchor="middle">{lbl}</text>;
       })}
       {/* Axes */}
       <line x1={pad.left} y1={pad.top} x2={pad.left} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
-      <line x1={pad.left} y1={pad.top + ch} x2={w - pad.right} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
+      <line x1={pad.left} y1={pad.top + ch} x2={safeW - pad.right} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
     </svg>
   );
 }
 
 function LineChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
-  const series = chart.series || [];
+  const series = (chart.series || []).map(s => ({
+    ...s,
+    values: (s.values || []).map(toFiniteNumber),
+  }));
+  const rawMaxLen = series.length > 0 ? Math.max(...series.map(s => s.values.length)) : 0;
+  if (series.length === 0 || rawMaxLen === 0) {
+    return <EmptyChartSvg w={w} h={h} />;
+  }
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
   const pad = { top: 30, right: 20, bottom: 40, left: 50 };
-  const cw = w - pad.left - pad.right;
-  const ch = h - pad.top - pad.bottom;
+  const cw = Math.max(1, safeW - pad.left - pad.right);
+  const ch = Math.max(1, safeH - pad.top - pad.bottom);
   const allVals = series.flatMap(s => s.values);
   const maxVal = Math.max(...allVals, 0.01);
   const minVal = Math.min(...allVals, 0);
   const range = maxVal - minVal || 1;
-  const pointCount = Math.max(...series.map(s => s.values.length));
+  const pointCount = Math.max(1, rawMaxLen);
+  const labels = (chart.labels || []).slice(0, pointCount);
   const isArea = chart.type === 'area';
   const gridLines = 5;
 
   return (
-    <svg width={w} height={h}>
+    <svg width={safeW} height={safeH}>
       {Array.from({ length: gridLines + 1 }).map((_, i) => {
         const yy = pad.top + (ch / gridLines) * i;
         const val = Math.round(maxVal - (range / gridLines) * i);
         return (
           <g key={i}>
-            {chart.showGrid !== false && <line x1={pad.left} y1={yy} x2={w - pad.right} y2={yy} stroke="#e2e8f0" strokeWidth={1} />}
+            {chart.showGrid !== false && <line x1={pad.left} y1={yy} x2={safeW - pad.right} y2={yy} stroke="#e2e8f0" strokeWidth={1} />}
             <text x={pad.left - 6} y={yy + 4} fontSize={9} fill="#64748b" textAnchor="end">{val}</text>
           </g>
         );
@@ -102,8 +139,8 @@ function LineChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) 
           : '';
         return (
           <g key={si}>
-            {isArea && <path d={areaD} fill={color} opacity={0.2} />}
-            <path d={pathD} fill="none" stroke={color} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+            {isArea && areaD && <path d={areaD} fill={color} opacity={0.2} />}
+            {pathD && <path d={pathD} fill="none" stroke={color} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />}
             {pts.map((p, i) => (
               <circle key={i} cx={p[0]} cy={p[1]} r={3.5} fill={color} stroke="white" strokeWidth={1.5}>
                 <title>{s.name}: {s.values[i]}</title>
@@ -112,30 +149,40 @@ function LineChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) 
           </g>
         );
       })}
-      {(chart.labels || []).map((lbl, i) => {
+      {labels.map((lbl, i) => {
         const x = pad.left + (cw / Math.max(pointCount - 1, 1)) * i;
-        return <text key={i} x={x} y={h - pad.bottom + 14} fontSize={9} fill="#64748b" textAnchor="middle">{lbl}</text>;
+        return <text key={i} x={x} y={safeH - pad.bottom + 14} fontSize={9} fill="#64748b" textAnchor="middle">{lbl}</text>;
       })}
       <line x1={pad.left} y1={pad.top} x2={pad.left} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
-      <line x1={pad.left} y1={pad.top + ch} x2={w - pad.right} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
+      <line x1={pad.left} y1={pad.top + ch} x2={safeW - pad.right} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
     </svg>
   );
 }
 
 function PieChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
   const series = chart.series?.[0];
-  const vals = series?.values || [1];
-  const labels = chart.labels || vals.map((_, i) => `Series ${i + 1}`);
-  const total = vals.reduce((a, b) => a + b, 0) || 1;
+  const rawVals = series?.values || [];
+  if (!series || rawVals.length === 0) {
+    return <EmptyChartSvg w={w} h={h} />;
+  }
+  const vals = rawVals.map(v => Math.max(0, toFiniteNumber(v)));
+  const total = vals.reduce((a, b) => a + b, 0);
+  if (total <= 0) {
+    return <EmptyChartSvg w={w} h={h} />;
+  }
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
+  const labels = (chart.labels || vals.map((_, i) => `Series ${i + 1}`)).slice(0, vals.length);
   const isDonut = chart.type === 'donut';
-  const cx = w / 2;
-  const cy = h / 2 - 10;
-  const r = Math.min(cx, cy) - 20;
+  const cx = safeW / 2;
+  const cy = safeH / 2 - 10;
+  const r = Math.max(1, Math.min(cx, cy) - 20);
   const innerR = isDonut ? r * 0.55 : 0;
 
   let startAngle = -Math.PI / 2;
   const slices = vals.map((v, i) => {
-    const angle = (v / total) * 2 * Math.PI;
+    const rawAngle = (v / total) * 2 * Math.PI;
+    const angle = Math.min(rawAngle, 2 * Math.PI - 0.0001);
     const endAngle = startAngle + angle;
     const x1 = cx + r * Math.cos(startAngle);
     const y1 = cy + r * Math.sin(startAngle);
@@ -149,17 +196,17 @@ function PieChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
     const path = isDonut
       ? `M${x1},${y1} A${r},${r} 0 ${largeArc} 1 ${x2},${y2} L${ix1},${iy1} A${innerR},${innerR} 0 ${largeArc} 0 ${ix2},${iy2} Z`
       : `M${cx},${cy} L${x1},${y1} A${r},${r} 0 ${largeArc} 1 ${x2},${y2} Z`;
-    const midAngle = startAngle + angle / 2;
+    const midAngle = startAngle + rawAngle / 2;
     const lx = cx + (r + 12) * Math.cos(midAngle);
     const ly = cy + (r + 12) * Math.sin(midAngle);
     const pct = Math.round((v / total) * 100);
     const color = CHART_COLORS[i % CHART_COLORS.length];
-    startAngle = endAngle;
-    return { path, lx, ly, pct, color, label: labels[i], val: v };
+    startAngle += rawAngle;
+    return { path, lx, ly, pct, color, label: labels[i] ?? `Series ${i + 1}`, val: v };
   });
 
   return (
-    <svg width={w} height={h}>
+    <svg width={safeW} height={safeH}>
       {slices.map((s, i) => (
         <g key={i}>
           <path d={s.path} fill={s.color} stroke="white" strokeWidth={2} opacity={0.9}>
@@ -174,14 +221,14 @@ function PieChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
       ))}
       {isDonut && (
         <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle" fontSize={14} fontWeight="700" fill="#1e293b">
-          {total}
+          {Math.round(total * 100) / 100}
         </text>
       )}
       {/* Legend at bottom */}
       <g>
         {slices.map((s, i) => {
-          const lx = 10 + (i % 3) * (w / 3);
-          const ly = h - 20 + Math.floor(i / 3) * 14;
+          const lx = 10 + (i % 3) * (safeW / 3);
+          const ly = safeH - 20 + Math.floor(i / 3) * 14;
           return (
             <g key={i}>
               <rect x={lx} y={ly - 6} width={8} height={8} fill={s.color} rx={1} />
@@ -195,56 +242,75 @@ function PieChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
 }
 
 function ScatterChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
-  const series = chart.series || [];
+  const series = (chart.series || []).map(s => ({
+    ...s,
+    values: (s.values || []).map(toFiniteNumber),
+  }));
+  const rawMaxLen = series.length > 0 ? Math.max(...series.map(s => s.values.length)) : 0;
+  if (series.length === 0 || rawMaxLen === 0) {
+    return <EmptyChartSvg w={w} h={h} />;
+  }
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
   const pad = { top: 30, right: 20, bottom: 40, left: 50 };
-  const cw = w - pad.left - pad.right;
-  const ch = h - pad.top - pad.bottom;
+  const cw = Math.max(1, safeW - pad.left - pad.right);
+  const ch = Math.max(1, safeH - pad.top - pad.bottom);
   const allVals = series.flatMap(s => s.values);
   const maxVal = Math.max(...allVals, 0.01);
   const gridLines = 5;
 
   return (
-    <svg width={w} height={h}>
+    <svg width={safeW} height={safeH}>
       {Array.from({ length: gridLines + 1 }).map((_, i) => {
         const yy = pad.top + (ch / gridLines) * i;
-        return chart.showGrid !== false ? <line key={i} x1={pad.left} y1={yy} x2={w - pad.right} y2={yy} stroke="#e2e8f0" strokeWidth={1} /> : null;
+        return chart.showGrid !== false ? <line key={i} x1={pad.left} y1={yy} x2={safeW - pad.right} y2={yy} stroke="#e2e8f0" strokeWidth={1} /> : null;
       })}
       {series.map((s, si) => {
         const color = s.color || CHART_COLORS[si % CHART_COLORS.length];
         return s.values.map((v, i) => {
           const x = pad.left + (cw / Math.max(s.values.length - 1, 1)) * i;
-          const y = pad.top + ch - (v / maxVal) * ch;
+          const y = pad.top + ch - (Math.max(0, v) / maxVal) * ch;
           return <circle key={`${si}-${i}`} cx={x} cy={y} r={5} fill={color} opacity={0.75} stroke="white" strokeWidth={1.5}>
             <title>{s.name}: {v}</title>
           </circle>;
         });
       })}
       <line x1={pad.left} y1={pad.top} x2={pad.left} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
-      <line x1={pad.left} y1={pad.top + ch} x2={w - pad.right} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
+      <line x1={pad.left} y1={pad.top + ch} x2={safeW - pad.right} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
     </svg>
   );
 }
 
 function RadarChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
-  const series = chart.series || [];
-  const labels = chart.labels || [];
-  const cx = w / 2;
-  const cy = h / 2;
-  const r = Math.min(cx, cy) - 30;
-  const N = Math.max(labels.length, 3);
+  const series = (chart.series || []).map(s => ({
+    ...s,
+    values: (s.values || []).map(v => Math.max(0, toFiniteNumber(v))),
+  }));
+  const rawMaxLen = series.length > 0 ? Math.max(...series.map(s => s.values.length)) : 0;
+  if (series.length === 0 || rawMaxLen === 0) {
+    return <EmptyChartSvg w={w} h={h} />;
+  }
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
+  const groupCount = Math.max(1, (chart.labels || []).length, rawMaxLen);
+  const N = Math.max(groupCount, 3);
+  const labels = (chart.labels || []).slice(0, N);
+  const cx = safeW / 2;
+  const cy = safeH / 2;
+  const r = Math.max(1, Math.min(cx, cy) - 30);
   const allVals = series.flatMap(s => s.values);
   const maxVal = Math.max(...allVals, 1);
 
   const getPoint = (angle: number, val: number) => {
     const rad = (angle - 90) * (Math.PI / 180);
-    const rr = (val / maxVal) * r;
+    const rr = (toFiniteNumber(val) / maxVal) * r;
     return [cx + rr * Math.cos(rad), cy + rr * Math.sin(rad)];
   };
 
   const angles = Array.from({ length: N }, (_, i) => (360 / N) * i);
 
   return (
-    <svg width={w} height={h}>
+    <svg width={safeW} height={safeH}>
       {/* Grid rings */}
       {[0.25, 0.5, 0.75, 1].map(frac => (
         <polygon key={frac}
@@ -281,11 +347,18 @@ function RadarChart({ chart, w, h }: { chart: ChartData, w: number, h: number })
 
 function WaterfallChart({ chart, w, h }: { chart: ChartData, w: number, h: number }) {
   const series = chart.series?.[0];
-  const vals = series?.values || [];
-  const labels = chart.labels || vals.map((_, i) => `${i + 1}`);
+  const rawVals = series?.values || [];
+  if (!series || rawVals.length === 0) {
+    return <EmptyChartSvg w={w} h={h} />;
+  }
+  const vals = rawVals.map(toFiniteNumber);
+  const groupCount = Math.max(1, vals.length);
+  const labels = (chart.labels || vals.map((_, i) => `${i + 1}`)).slice(0, groupCount);
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
   const pad = { top: 30, right: 20, bottom: 40, left: 55 };
-  const cw = w - pad.left - pad.right;
-  const ch = h - pad.top - pad.bottom;
+  const cw = Math.max(1, safeW - pad.left - pad.right);
+  const ch = Math.max(1, safeH - pad.top - pad.bottom);
 
   let running = 0;
   const bars = vals.map((v, i) => {
@@ -300,22 +373,22 @@ function WaterfallChart({ chart, w, h }: { chart: ChartData, w: number, h: numbe
   const range = maxY - minY || 1;
 
   const toY = (v: number) => pad.top + ch - ((v - minY) / range) * ch;
-  const barW = (cw / vals.length) - 4;
+  const barW = Math.max(1, (cw / groupCount) - 4);
 
   return (
-    <svg width={w} height={h}>
+    <svg width={safeW} height={safeH}>
       {[0, 0.25, 0.5, 0.75, 1].map(frac => {
         const yy = pad.top + ch * (1 - frac);
         const val = Math.round(minY + range * frac);
         return (
           <g key={frac}>
-            {chart.showGrid !== false && <line x1={pad.left} y1={yy} x2={w - pad.right} y2={yy} stroke="#e2e8f0" strokeWidth={1} />}
+            {chart.showGrid !== false && <line x1={pad.left} y1={yy} x2={safeW - pad.right} y2={yy} stroke="#e2e8f0" strokeWidth={1} />}
             <text x={pad.left - 6} y={yy + 4} fontSize={9} fill="#64748b" textAnchor="end">{val}</text>
           </g>
         );
       })}
       {bars.map((b, i) => {
-        const x = pad.left + (cw / vals.length) * i + 2;
+        const x = pad.left + (cw / groupCount) * i + 2;
         const y1 = toY(Math.max(b.base, b.end));
         const y2 = toY(Math.min(b.base, b.end));
         const bh = Math.max(y2 - y1, 2);
@@ -335,14 +408,14 @@ function WaterfallChart({ chart, w, h }: { chart: ChartData, w: number, h: numbe
         );
       })}
       {labels.map((lbl, i) => {
-        const x = pad.left + (cw / vals.length) * i + (cw / vals.length) / 2;
-        return <text key={i} x={x} y={h - pad.bottom + 14} fontSize={9} fill="#64748b" textAnchor="middle">{lbl}</text>;
+        const x = pad.left + (cw / groupCount) * i + (cw / groupCount) / 2;
+        return <text key={i} x={x} y={safeH - pad.bottom + 14} fontSize={9} fill="#64748b" textAnchor="middle">{lbl}</text>;
       })}
       <line x1={pad.left} y1={pad.top} x2={pad.left} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
-      <line x1={pad.left} y1={pad.top + ch} x2={w - pad.right} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
+      <line x1={pad.left} y1={pad.top + ch} x2={safeW - pad.right} y2={pad.top + ch} stroke="#94a3b8" strokeWidth={1} />
       {/* Zero line */}
       {minY < 0 && (
-        <line x1={pad.left} y1={toY(0)} x2={w - pad.right} y2={toY(0)} stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="4 2" />
+        <line x1={pad.left} y1={toY(0)} x2={safeW - pad.right} y2={toY(0)} stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="4 2" />
       )}
     </svg>
   );
@@ -363,8 +436,8 @@ function Legend({ series, w }: { series: ChartData['series'], w: number }) {
 }
 
 function ChartRenderer({ chart }: { chart: ChartData }) {
-  const w = chart.width - 4;
-  const h = chart.height - (chart.showLegend !== false ? 52 : 32);
+  const w = Math.max(1, chart.width - 4);
+  const h = Math.max(1, chart.height - (chart.showLegend !== false ? 52 : 32));
 
   return (
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'white', borderRadius: 4, overflow: 'hidden' }}>
@@ -399,9 +472,10 @@ export interface FloatingChartLayerProps {
   zoom: number;
   onUpdateChart: (id: string, updates: Partial<ChartData>) => void;
   onDeleteChart: (id: string) => void;
+  onCommit?: () => void;
 }
 
-export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart }: FloatingChartLayerProps) {
+export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart, onCommit }: FloatingChartLayerProps) {
   const [activeChartId, setActiveChartId] = useState<string | null>(null);
   const [editingChartId, setEditingChartId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -411,6 +485,14 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
   const [dragStart, setDragStart] = useState<{ mx: number, my: number, ix: number, iy: number } | null>(null);
   const [isResizing, setIsResizing] = useState<string | null>(null);
   const [resizeStart, setResizeStart] = useState<{ mx: number, my: number, iw: number, ih: number, ix: number, iy: number } | null>(null);
+  const didMutateRef = useRef(false);
+
+  const blurActiveCellInput = () => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl?.id?.startsWith('cell-input-')) {
+      activeEl.blur();
+    }
+  };
 
   const openEditor = (chart: ChartData) => {
     setEditingChartId(chart.id);
@@ -433,7 +515,7 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
         .split(/[,;\s]+/)
         .map((v) => v.trim())
         .filter(Boolean)
-        .map((v) => Number(v) || 0),
+        .map((v) => toFiniteNumber(v)),
       color: s.color || CHART_COLORS[idx % CHART_COLORS.length],
     }));
     const cleanedLabels = editLabels.map((l) => l.trim());
@@ -442,14 +524,21 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
       labels: cleanedLabels,
       series: parsedSeries,
     });
+    onCommit?.();
     setEditingChartId(null);
   };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.key === 'Delete' || e.key === 'Backspace') && activeChartId && !editingChartId) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        const target = e.target as HTMLElement | null;
+        const isFloatingEditor = Boolean(
+          target?.closest('.floating-chart') &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+        );
+        if (isFloatingEditor) return;
+        e.preventDefault();
+        e.stopPropagation();
         onDeleteChart(activeChartId);
         setActiveChartId(null);
       }
@@ -460,26 +549,47 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
+      const scale = zoom || 1;
       if (isDragging && activeChartId && dragStart) {
-        const dx = (e.clientX - dragStart.mx) / zoom;
-        const dy = (e.clientY - dragStart.my) / zoom;
+        const dx = (e.clientX - dragStart.mx) / scale;
+        const dy = (e.clientY - dragStart.my) / scale;
+        didMutateRef.current = true;
         onUpdateChart(activeChartId, {
           x: Math.max(0, dragStart.ix + dx),
           y: Math.max(0, dragStart.iy + dy)
         });
       }
       if (isResizing && activeChartId && resizeStart) {
-        const dx = (e.clientX - resizeStart.mx) / zoom;
-        const dy = (e.clientY - resizeStart.my) / zoom;
-        const newW = Math.max(200, resizeStart.iw + (isResizing.includes('e') ? dx : -dx));
-        const newH = Math.max(150, resizeStart.ih + (isResizing.includes('s') ? dy : -dy));
-        const updates: Partial<ChartData> = { width: newW, height: newH };
-        if (isResizing.includes('w')) updates.x = resizeStart.ix + (resizeStart.iw - newW);
-        if (isResizing.includes('n')) updates.y = resizeStart.iy + (resizeStart.ih - newH);
-        onUpdateChart(activeChartId, updates);
+        const dx = (e.clientX - resizeStart.mx) / scale;
+        const dy = (e.clientY - resizeStart.my) / scale;
+        const updates: Partial<ChartData> = {};
+        if (isResizing.includes('e')) {
+          updates.width = Math.max(200, resizeStart.iw + dx);
+        } else if (isResizing.includes('w')) {
+          const newW = Math.max(200, resizeStart.iw - dx);
+          const nextX = Math.max(0, resizeStart.ix + (resizeStart.iw - newW));
+          updates.x = nextX;
+          updates.width = Math.max(200, resizeStart.iw + (resizeStart.ix - nextX));
+        }
+        if (isResizing.includes('s')) {
+          updates.height = Math.max(150, resizeStart.ih + dy);
+        } else if (isResizing.includes('n')) {
+          const newH = Math.max(150, resizeStart.ih - dy);
+          const nextY = Math.max(0, resizeStart.iy + (resizeStart.ih - newH));
+          updates.y = nextY;
+          updates.height = Math.max(150, resizeStart.ih + (resizeStart.iy - nextY));
+        }
+        if (Object.keys(updates).length > 0) {
+          didMutateRef.current = true;
+          onUpdateChart(activeChartId, updates);
+        }
       }
     };
     const handleMouseUp = () => {
+      if (didMutateRef.current) {
+        didMutateRef.current = false;
+        onCommit?.();
+      }
       setIsDragging(false);
       setIsResizing(null);
       setDragStart(null);
@@ -493,7 +603,7 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDragging, isResizing, activeChartId, dragStart, resizeStart, zoom, onUpdateChart]);
+  }, [isDragging, isResizing, activeChartId, dragStart, resizeStart, zoom, onUpdateChart, onCommit]);
 
   useEffect(() => {
     const deselect = (e: MouseEvent) => {
@@ -526,6 +636,7 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
             onMouseDown={(e) => {
               if ((e.target as HTMLElement).closest('.chart-resize-handle')) return;
               e.stopPropagation();
+              blurActiveCellInput();
               setActiveChartId(chart.id);
               setIsDragging(true);
               setDragStart({ mx: e.clientX, my: e.clientY, ix: chart.x, iy: chart.y });
@@ -591,6 +702,7 @@ export function FloatingChartLayer({ charts, zoom, onUpdateChart, onDeleteChart 
                   style={s}
                   onMouseDown={(e) => {
                     e.stopPropagation();
+                    blurActiveCellInput();
                     setIsResizing(handle);
                     setActiveChartId(chart.id);
                     setResizeStart({ mx: e.clientX, my: e.clientY, iw: chart.width, ih: chart.height, ix: chart.x, iy: chart.y });

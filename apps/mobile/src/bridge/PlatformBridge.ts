@@ -435,12 +435,27 @@ export const PlatformBridge = {
       await prefRemove(KEY_CACHED_LICENSE);
     },
 
-    evaluateOfflineLicense(cached: LicenseStatus): { status: LicenseStatus; usable: boolean } {
+    evaluateOfflineLicense(cached: LicenseStatus, cachedAt?: number): { status: LicenseStatus; usable: boolean } {
+      const OFFLINE_GRACE_MS = 7 * 86400000;
+      const CLOCK_ROLLBACK_TOLERANCE_MS = 60000;
       const now = Date.now();
+      const cacheTs = Number(cachedAt || 0);
+      const invalidCacheTime =
+        !cacheTs ||
+        !Number.isFinite(cacheTs) ||
+        cacheTs <= 0 ||
+        now - cacheTs > OFFLINE_GRACE_MS ||
+        now + CLOCK_ROLLBACK_TOLERANCE_MS < cacheTs;
+
       const expiresAt = Number(cached.user?.expiresAt || 0);
       const isExpiredNow = !cached.isAdmin && (cached.isExpired || (expiresAt > 0 && expiresAt <= now));
       const isUnlicensed = Boolean(cached.isUnlicensed || !cached.canAccessApps);
-      if (isUnlicensed || isExpiredNow) {
+      if (invalidCacheTime || isUnlicensed || isExpiredNow) {
+        const formatted = isExpiredNow
+          ? 'Đã hết hạn'
+          : invalidCacheTime
+            ? 'Cần kết nối mạng xác thực bản quyền'
+            : cached.timeRemaining;
         return {
           usable: false,
           status: {
@@ -448,9 +463,10 @@ export const PlatformBridge = {
             canAccessApps: false,
             isExpired: isExpiredNow || cached.isExpired,
             requiresPurchase: true,
-            timeRemaining: isExpiredNow
-              ? { totalMs: 0, days: 0, formatted: 'Đã hết hạn' }
-              : cached.timeRemaining,
+            timeRemaining:
+              typeof formatted === 'string'
+                ? { totalMs: 0, days: 0, formatted }
+                : formatted,
           },
         };
       }

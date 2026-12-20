@@ -136,6 +136,9 @@ export class MobileController {
     res.setHeader('Content-Disposition', `attachment; filename="${bundle.filename}"`);
     res.setHeader('Content-Length', String(bundle.sizeBytes));
     const stream = fs.createReadStream(bundle.filePath);
+    res.on('close', () => {
+      if (!stream.destroyed) stream.destroy();
+    });
     stream.on('error', () => {
       if (!res.headersSent) {
         res.status(500).json({ success: false, message: 'Failed to stream OTA bundle' });

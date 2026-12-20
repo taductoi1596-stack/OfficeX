@@ -19,6 +19,7 @@ import {
   exportToEpubBase64,
   renderDocumentToImageDataUrl,
 } from './DocumentExporters';
+import { escHtml } from '../utils/sanitize';
 
 export interface FileInfo {
   documentId: string;
@@ -122,7 +123,11 @@ class FileEngineImpl {
   // ── New Document ────────────────────────────────────────────────────
 
   newDocument(type: 'blank' | 'default' | 'empty' = 'blank') {
-    this._docId = `doc_${Date.now()}`;
+    if (this.currentFile) {
+      FileRecoveryEngine.markDocumentClosed(this.currentFile.documentId);
+    }
+    this._docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    FileRecoveryEngine.markDocumentOpen(this._docId);
     this.currentFile = {
       documentId: this._docId,
       name: 'Document 1',
@@ -181,34 +186,32 @@ class FileEngineImpl {
       return false;
     }
     if (this.currentFile) {
-      this.currentFile.name = result.file.name;
-      this.currentFile.path = path;
-      this.currentFile.modified = result.file.modified;
-      this.currentFile.isModified = false;
-    } else {
-      this.currentFile = {
-        documentId: `doc_${Date.now()}`,
-        name: result.file.name,
-        path: path,
-        title: result.file.name,
-        subject: '',
-        keywords: '',
-        company: '',
-        category: '',
-        tags: [],
-        size: result.file.size,
-        created: new Date(),
-        modified: result.file.modified,
-        author: 'Tới Tạ',
-        wordCount: 0,
-        charCount: 0,
-        pageCount: 1,
-        isModified: false,
-        isReadOnly: false,
-        isProtected: false,
-        provider: 'local',
-      };
+      FileRecoveryEngine.markDocumentClosed(this.currentFile.documentId);
     }
+    this._docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    FileRecoveryEngine.markDocumentOpen(this._docId);
+    this.currentFile = {
+      documentId: this._docId,
+      name: result.file.name,
+      path: path,
+      title: result.file.name,
+      subject: '',
+      keywords: '',
+      company: '',
+      category: '',
+      tags: [],
+      size: result.file.size,
+      created: result.file.created || new Date(),
+      modified: result.file.modified || new Date(),
+      author: 'User',
+      wordCount: 0,
+      charCount: 0,
+      pageCount: 1,
+      isModified: false,
+      isReadOnly: false,
+      isProtected: false,
+      provider: 'local',
+    };
     
     // Render content into editor canvas
     const legacy = EditorAPI.getLegacy();
@@ -338,7 +341,12 @@ class FileEngineImpl {
   async openExample(): Promise<boolean> {
     console.log(`[FileEngine] Opening Example Document...`);
     this.newDocument();
-    EditorAPI.getLegacy()?.insertTextAtSelection?.('This is a sample document.');
+    const legacy = EditorAPI.getLegacy();
+    if (legacy?.setContent) {
+      legacy.setContent('This is a sample document.');
+    } else {
+      legacy?.insertTextAtSelection?.('This is a sample document.');
+    }
     return true;
   }
 
@@ -389,14 +397,18 @@ class FileEngineImpl {
   }
 
 
+  private closeHandler: (() => void | Promise<void>) | null = null;
+
+  setCloseHandler(cb: (() => void | Promise<void>) | null): void {
+    this.closeHandler = cb;
+  }
+
   close(): boolean {
-    // Không tự động lưu — UI sẽ hỏi người dùng nếu có thay đổi
-    if (this.currentFile) {
-      FileRecoveryEngine.markDocumentClosed(this.currentFile.documentId);
-      this.emit('file:closed', this.currentFile);
+    if (this.closeHandler) {
+      void this.closeHandler();
+      return true;
     }
-    this.currentFile = null;
-    return true;
+    return this.closeWithoutSave();
   }
 
   closeAll(): boolean {
@@ -469,16 +481,7 @@ class FileEngineImpl {
         this.emit('file:error', 'Xuất PDF thất bại.');
         return false;
       }
-      if (this.currentFile) {
-        const fileName = path.split(/[\\/]/).pop() ?? path;
-        this.currentFile.path = path;
-        this.currentFile.name = fileName;
-        this.currentFile.title = fileName;
-        this.currentFile.isModified = false;
-        this.currentFile.modified = new Date();
-        this.emit('file:saved', this.currentFile);
-        this.emit('file:renamed', this.currentFile);
-      }
+      this.emit('file:exported', { path, format: 'pdf' });
       return true;
     }
 
@@ -565,11 +568,7 @@ class FileEngineImpl {
         this.emit('file:error', 'Xuất PDF thất bại.');
         return false;
       }
-      this.currentFile.path = path;
-      this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
-      this.currentFile.isModified = false;
-      this.currentFile.modified = new Date();
-      this.emit('file:saved', this.currentFile);
+      this.emit('file:exported', { path, format: 'pdf' });
       return true;
     }
 
@@ -628,7 +627,6 @@ class FileEngineImpl {
       png:      { name: 'PNG Image', ext: 'png' },
       jpg:      { name: 'JPEG Image', ext: 'jpg' },
       webp:     { name: 'WEBP Image', ext: 'webp' },
-      svg:      { name: 'SVG Image', ext: 'svg' },
       image:    { name: 'PNG Image', ext: 'png' },
     };
 
@@ -650,20 +648,15 @@ class FileEngineImpl {
         `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`,
         [{ name: filter.name, extensions: [filter.ext] }]
       );
-      if (path) {
-        const base64 = dataUrl.split(',')[1] || '';
-        const res = await FileStorageEngine.writeFile(path, { isBinary: true, base64, fileType: filter.ext }, 'local');
-        if (res.success) {
-          this.emit('file:exported', { path, format });
-          return true;
-        }
+      if (!path) return false;
+      const base64 = dataUrl.split(',')[1] || '';
+      const res = await FileStorageEngine.writeFile(path, { isBinary: true, base64, fileType: filter.ext }, 'local');
+      if (res.success) {
+        this.emit('file:exported', { path, format });
+        return true;
       }
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `${this.currentFile.name.replace(/\.[^/.]+$/, '')}.${filter.ext}`;
-      a.click();
-      this.emit('file:exported', { path: a.download, format });
-      return true;
+      this.emit('file:error', res.error || 'Không thể lưu file ảnh.');
+      return false;
     }
 
     const path = await FileStorageEngine.showSaveDialog(
@@ -721,16 +714,19 @@ class FileEngineImpl {
         const input = (raw && typeof raw === 'object' && raw.isBinary) ? (raw.base64 || raw.arrayBuffer) : raw;
         const docModel = await DocxParser.parse(input);
         const legacy = EditorAPI.getLegacy();
-        if (legacy) {
-          for (const para of docModel.paras) {
-            for (const run of para.runs) {
-              if (run.fmt?.inlineImage) {
-                legacy.insertImage?.(run.fmt.inlineImage, run.fmt.imageWidth || 400, run.fmt.imageHeight || 300);
-              } else if (run.text) {
-                legacy.insertTextAtSelection?.(run.text);
-              }
-            }
-            legacy.insertTextAtSelection?.('\n');
+        if (legacy && Array.isArray(docModel?.paras)) {
+          if (legacy.insertDocModel) {
+            legacy.insertDocModel(docModel);
+          } else if (legacy.getDocModel && legacy.commitDocModel) {
+            const cur = legacy.getDocModel();
+            const merged = {
+              ...cur,
+              paras: [...(cur?.paras || []), ...docModel.paras],
+              smartArts: { ...(cur?.smartArts || {}), ...(docModel.smartArts || {}) },
+            };
+            legacy.commitDocModel(merged, { paraIdx: Math.max(0, merged.paras.length - 1), charOffset: 0 }, null);
+          } else if (legacy.setDocModel) {
+            legacy.setDocModel(docModel);
           }
         }
         this.emit('file:imported', { path, format });
@@ -978,6 +974,8 @@ class FileEngineImpl {
     } else {
       legacy?.insertTextAtSelection?.(point.content);
     }
+    this.updateProperties({ title: `Recovered - ${point.documentName}` });
+    this.markModified();
     this.emit('file:recovery', point);
     return true;
   }
@@ -1033,7 +1031,9 @@ class FileEngineImpl {
   private async tryExportPdf(targetPath: string): Promise<boolean> {
     const legacy = EditorAPI.getLegacy();
     const model = legacy?.getDocModel?.();
-    const html = model ? DocxExporter.exportToHtml(model, this.currentFile?.name || 'Document') : `<pre>${this.getFullDocumentText()}</pre>`;
+    const html = model
+      ? DocxExporter.exportToHtml(model, this.currentFile?.name || 'Document')
+      : `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escHtml(this.currentFile?.name || 'Document')}</title></head><body><pre>${escHtml(this.getFullDocumentText())}</pre></body></html>`;
     const ipc = (window as any).ipc || (window as any).electronAPI;
     if (ipc?.invoke) {
       const res = await ipc.invoke('pdf:exportHtml', { outputPath: targetPath, html }).catch(() => null);

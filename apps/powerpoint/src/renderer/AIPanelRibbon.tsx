@@ -222,16 +222,102 @@ export const AI_DECK_PRESETS: Record<string, AIDeckTemplate> = {
   },
 };
 
+// ─── JSON Extraction Helper ───────────────────────────────────────────────────
+function extractBalancedJsonObject(raw: string): string | null {
+  // Strip ```json ... ``` or ``` ... ``` markdown fences
+  const stripped = String(raw || '')
+    .replace(/^\s*```(?:json)?\s*/i, '')
+    .replace(/\s*```\s*$/i, '')
+    .trim();
+
+  const start = stripped.indexOf('{');
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let end = -1;
+
+  for (let i = start; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+
+  if (end === -1) return null;
+  const candidate = stripped.slice(start, end + 1);
+
+  // Remove trailing commas before } or ] outside of string literals
+  let out = '';
+  let str = false;
+  let esc = false;
+  for (let i = 0; i < candidate.length; i++) {
+    const ch = candidate[i];
+    if (str) {
+      out += ch;
+      if (esc) {
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === '"') {
+        str = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      str = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < candidate.length && /\s/.test(candidate[j])) j++;
+      if (candidate[j] === '}' || candidate[j] === ']') {
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 // ─── AI Service Helper ────────────────────────────────────────────────────────
 export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: Presentation): Slide[] {
   const newSlides: Slide[] = [];
+  const slideW = presentation.slideWidth || 960;
+  const slideH = presentation.slideHeight || 540;
+  const padX = Math.min(60, Math.round(slideW * 0.055));
+  const innerW = Math.max(200, slideW - padX * 2);
 
   template.slides.forEach((sData, idx) => {
     const slide = new Slide(presentation.slides.length + idx + 1, 'titleAndContent');
     slide.background = template.theme.bg;
 
     if (sData.layout === 'title') {
-      const titleShape = new Shape('text', 80, 140, 800, 140, sData.title, {
+      const titleW = Math.min(800, innerW);
+      const titleX = Math.floor((slideW - titleW) / 2);
+      const subW = Math.min(720, innerW);
+      const subX = Math.floor((slideW - subW) / 2);
+      const titleShape = new Shape('text', titleX, Math.round(slideH * 0.26), titleW, Math.round(slideH * 0.26), sData.title, {
         fontFamily: template.theme.font,
         fontSize: 40,
         bold: true,
@@ -239,7 +325,7 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
         color: template.theme.primary,
         isTitle: true,
       });
-      const subShape = new Shape('text', 120, 300, 720, 100, sData.subtitle || '', {
+      const subShape = new Shape('text', subX, Math.round(slideH * 0.56), subW, Math.round(slideH * 0.19), sData.subtitle || '', {
         fontFamily: template.theme.font,
         fontSize: 20,
         textAlign: 'center',
@@ -247,8 +333,8 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
         lineHeight: 1.5,
       });
       slide.shapes = [titleShape, subShape];
-    } else if (sData.layout === 'cards' && sData.cards) {
-      const titleShape = new Shape('text', 60, 40, 840, 60, sData.title, {
+    } else if (sData.layout === 'cards' && sData.cards && sData.cards.length > 0) {
+      const titleShape = new Shape('text', padX, Math.round(slideH * 0.075), innerW, Math.round(slideH * 0.11), sData.title, {
         fontFamily: template.theme.font,
         fontSize: 32,
         bold: true,
@@ -258,33 +344,39 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
       });
       slide.shapes = [titleShape];
 
-      const cardWidth = 260;
-      const cardGap = 20;
-      const startX = 60;
+      const cardCount = Math.max(1, sData.cards.length);
+      const cardGap = cardCount >= 4 ? 16 : 20;
+      const maxCardW = 280;
+      const cardWidth = Math.max(120, Math.min(maxCardW, Math.floor((innerW - cardGap * (cardCount - 1)) / cardCount)));
+      const totalRowW = cardCount * cardWidth + (cardCount - 1) * cardGap;
+      const startX = Math.floor((slideW - totalRowW) / 2);
+      const cardY = Math.round(slideH * 0.24);
+      const cardH = Math.round(slideH * 0.63);
 
       sData.cards.forEach((c, cIdx) => {
         const x = startX + cIdx * (cardWidth + cardGap);
-        const cardBox = new Shape('rounded-rect', x, 130, cardWidth, 340, '', {
+        const cardBox = new Shape('rounded-rect', x, cardY, cardWidth, cardH, '', {
           fillColor: 'rgba(255,255,255,0.06)',
           borderColor: 'rgba(255,255,255,0.15)',
           borderWidth: 1,
         });
 
-        const iconBox = new Shape('text', x + 15, 145, 60, 60, c.icon || '📌', {
-          fontSize: 32,
+        const iconBox = new Shape('text', x + 15, cardY + 15, 60, 60, c.icon || '📌', {
+          fontSize: cardCount >= 4 ? 26 : 32,
           textAlign: 'left',
         });
 
-        const cardTitle = new Shape('text', x + 15, 215, cardWidth - 30, 50, c.title, {
+        const cardTitle = new Shape('text', x + 15, cardY + 80, cardWidth - 30, 50, c.title, {
           fontFamily: template.theme.font,
-          fontSize: 18,
+          fontSize: cardCount >= 4 ? 16 : 18,
           bold: true,
           color: '#ffffff',
         });
 
-        const cardDesc = new Shape('text', x + 15, 275, cardWidth - 30, 170, c.desc, {
+        const descText = c.desc ?? (c as any).body ?? '';
+        const cardDesc = new Shape('text', x + 15, cardY + 140, cardWidth - 30, Math.max(80, cardH - 155), descText, {
           fontFamily: template.theme.font,
-          fontSize: 14,
+          fontSize: cardCount >= 4 ? 13 : 14,
           color: '#cbd5e1',
           lineHeight: 1.5,
         });
@@ -292,7 +384,7 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
         slide.shapes.push(cardBox, iconBox, cardTitle, cardDesc);
       });
     } else if (sData.layout === 'twoContent' && sData.content) {
-      const titleShape = new Shape('text', 60, 40, 840, 60, sData.title, {
+      const titleShape = new Shape('text', padX, Math.round(slideH * 0.075), innerW, Math.round(slideH * 0.11), sData.title, {
         fontFamily: template.theme.font,
         fontSize: 32,
         bold: true,
@@ -301,23 +393,30 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
         isTitle: true,
       });
 
-      const col1 = new Shape('rounded-rect', 60, 130, 400, 340, '', {
+      const colGap = 24;
+      const colW = Math.floor((innerW - colGap) / 2);
+      const colY = Math.round(slideH * 0.24);
+      const colH = Math.round(slideH * 0.63);
+      const col1X = padX;
+      const col2X = padX + colW + colGap;
+
+      const col1 = new Shape('rounded-rect', col1X, colY, colW, colH, '', {
         fillColor: 'rgba(255,255,255,0.05)',
         borderColor: 'rgba(255,255,255,0.12)',
         borderWidth: 1,
       });
-      const text1 = new Shape('text', 80, 150, 360, 300, sData.content[0] || '', {
+      const text1 = new Shape('text', col1X + 20, colY + 20, colW - 40, colH - 40, sData.content[0] || '', {
         fontSize: 16,
         color: '#e2e8f0',
         lineHeight: 1.6,
       });
 
-      const col2 = new Shape('rounded-rect', 500, 130, 400, 340, '', {
+      const col2 = new Shape('rounded-rect', col2X, colY, colW, colH, '', {
         fillColor: 'rgba(255,255,255,0.05)',
         borderColor: 'rgba(255,255,255,0.12)',
         borderWidth: 1,
       });
-      const text2 = new Shape('text', 520, 150, 360, 300, sData.content[1] || '', {
+      const text2 = new Shape('text', col2X + 20, colY + 20, colW - 40, colH - 40, sData.content[1] || '', {
         fontSize: 16,
         color: '#e2e8f0',
         lineHeight: 1.6,
@@ -325,7 +424,7 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
 
       slide.shapes = [titleShape, col1, text1, col2, text2];
     } else if (sData.layout === 'chart') {
-      const titleShape = new Shape('text', 60, 40, 840, 60, sData.title, {
+      const titleShape = new Shape('text', padX, Math.round(slideH * 0.075), innerW, Math.round(slideH * 0.11), sData.title, {
         fontFamily: template.theme.font,
         fontSize: 32,
         bold: true,
@@ -333,13 +432,18 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
         isTitle: true,
       });
 
+      const chartW = Math.round(innerW * 0.55);
+      const chartH = Math.round(slideH * 0.63);
+      const chartY = Math.round(slideH * 0.22);
+      const textX = padX + chartW + 24;
+      const textW = Math.max(120, innerW - chartW - 24);
       const chartType = sData.chartType === 'pie' ? 'chart-pie' : (sData.chartType === 'line' ? 'chart-line' : 'chart-bar');
-      const chartShape = new Shape(chartType as any, 60, 120, 460, 340, '', {
+      const chartShape = new Shape(chartType as any, padX, chartY, chartW, chartH, '', {
         fillColor: '#ffffff',
         borderColor: 'transparent',
       });
 
-      const textBox = new Shape('text', 560, 140, 340, 300, (sData.content && sData.content.join('\n')) || '• Số liệu tăng trưởng vượt trội\n• Đạt 120% kế hoạch', {
+      const textBox = new Shape('text', textX, chartY + 20, textW, chartH - 40, (sData.content && sData.content.join('\n')) || '• Số liệu tăng trưởng vượt trội\n• Đạt 120% kế hoạch', {
         fontSize: 18,
         color: '#e2e8f0',
         lineHeight: 1.8,
@@ -348,7 +452,11 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
       slide.shapes = [titleShape, chartShape, textBox];
     } else {
       // conclusion
-      const titleShape = new Shape('text', 80, 160, 800, 100, sData.title, {
+      const titleW = Math.min(800, innerW);
+      const titleX = Math.floor((slideW - titleW) / 2);
+      const subW = Math.min(760, innerW);
+      const subX = Math.floor((slideW - subW) / 2);
+      const titleShape = new Shape('text', titleX, Math.round(slideH * 0.3), titleW, Math.round(slideH * 0.19), sData.title, {
         fontFamily: template.theme.font,
         fontSize: 42,
         bold: true,
@@ -356,7 +464,7 @@ export function buildSlidesFromTemplate(template: AIDeckTemplate, presentation: 
         color: template.theme.primary,
         isTitle: true,
       });
-      const subShape = new Shape('text', 100, 280, 760, 120, sData.subtitle || '', {
+      const subShape = new Shape('text', subX, Math.round(slideH * 0.52), subW, Math.round(slideH * 0.22), sData.subtitle || (sData.content && sData.content.join('\n')) || '', {
         fontFamily: template.theme.font,
         fontSize: 20,
         textAlign: 'center',
@@ -387,6 +495,29 @@ export function AIDeckGeneratorModal({
   const [slideCount, setSlideCount] = useState(5);
   const [isGenerating, setIsGenerating] = useState(false);
   const [aiStatusNote, setAiStatusNote] = useState<'idle' | 'online' | 'offline'>('idle');
+  const isMountedRef = useRef(true);
+  const isOpenRef = useRef(isOpen);
+  const closeTimerRef = useRef<number | null>(null);
+
+  isOpenRef.current = isOpen;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen && closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -409,6 +540,22 @@ export function AIDeckGeneratorModal({
     };
   };
 
+  const normalizeLayout = (rawLayout: unknown, idx: number, total: number): AIDeckTemplate['slides'][number]['layout'] => {
+    const val = String(rawLayout || '').trim();
+    if (val === 'title' || val === 'cards' || val === 'twoContent' || val === 'chart' || val === 'conclusion') {
+      return val;
+    }
+    if (val === 'cover') return 'title';
+    if (val === 'split') return 'twoContent';
+    if (val === 'cta' || val === 'quote') return 'conclusion';
+    if (val === 'content' || val === 'titleAndContent' || val === 'timeline' || val === 'process' || val === 'big-number') {
+      return 'cards';
+    }
+    if (idx === 0) return 'title';
+    if (idx === total - 1 && total >= 3) return 'conclusion';
+    return 'cards';
+  };
+
   const handleStart = async () => {
     setIsGenerating(true);
     setAiStatusNote('idle');
@@ -426,34 +573,98 @@ export function AIDeckGeneratorModal({
             {
               role: 'system',
               content:
-                'Bạn là chuyên gia thiết kế bài thuyết trình. Chỉ trả về JSON hợp lệ dạng mảng slides: {"slides":[{"layout":"cover"|"cards"|"content"|"chart","title":"...","subtitle":"...","bullets":["..."]}]}. Không giải thích thêm.',
+                'Bạn là chuyên gia thiết kế bài thuyết trình. Chỉ trả về JSON hợp lệ dạng: {"slides":[{"layout":"title"|"cards"|"twoContent"|"chart"|"conclusion","title":"...","subtitle":"...","cards":[{"title":"...","desc":"...","icon":"📌"}],"content":["..."],"chartType":"bar"|"pie"|"line"}]}. Không giải thích thêm.',
             },
             {
               role: 'user',
-              content: `Hãy tạo đúng ${slideCount} slide bằng tiếng Việt cho chủ đề: "${topicText}". Slide 1 dùng layout "cover", các slide sau dùng "content" hoặc "cards" với 3-4 gạch đầu dòng súc tích.`,
+              content: `Hãy tạo đúng ${slideCount} slide bằng tiếng Việt cho chủ đề: "${topicText}". Slide 1 dùng layout "title", các slide giữa dùng "cards" (3-4 thẻ với title và desc ngắn gọn), "twoContent" (2 phần trong mảng content), hoặc "chart" (có chartType và content), slide cuối dùng "conclusion".`,
             },
           ],
         });
-        const content = String(res?.content || '').trim();
-        const jsonMatch = content.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const parsed = JSON.parse(jsonMatch[0]);
+        if (!isMountedRef.current || !isOpenRef.current) return;
+        const jsonStr = extractBalancedJsonObject(String(res?.content || ''));
+        if (jsonStr) {
+          const parsed = JSON.parse(jsonStr);
           if (Array.isArray(parsed?.slides) && parsed.slides.length > 0) {
-            const generatedSlides = parsed.slides.slice(0, slideCount).map((s: any, idx: number) => ({
-              title: String(s?.title || `Slide ${idx + 1}`),
-              subtitle: s?.subtitle ? String(s.subtitle) : undefined,
-              layout: (['cover', 'cards', 'chart', 'timeline', 'split', 'quote', 'big-number', 'process', 'cta'].includes(s?.layout)
-                ? s.layout
-                : idx === 0
-                ? 'cover'
-                : 'cards') as any,
-              cards: Array.isArray(s?.bullets)
-                ? s.bullets.slice(0, 4).map((b: any, bi: number) => ({
-                    title: `Điểm ${bi + 1}`,
-                    body: String(b),
+            const rawSlice = parsed.slides.slice(0, slideCount);
+            const generatedSlides: AIDeckTemplate['slides'] = rawSlice.map((s: any, idx: number) => {
+              const layout = normalizeLayout(s?.layout, idx, rawSlice.length);
+              const bullets = Array.isArray(s?.bullets) ? s.bullets.map((b: any) => String(b)) : [];
+              const contentArr = Array.isArray(s?.content) ? s.content.map((c: any) => String(c)) : [];
+              const rawCards = Array.isArray(s?.cards) ? s.cards : null;
+              const chartType: 'bar' | 'pie' | 'line' =
+                s?.chartType === 'pie' || s?.chartType === 'line' ? s.chartType : 'bar';
+
+              if (layout === 'title' || layout === 'conclusion') {
+                return {
+                  layout,
+                  title: String(s?.title || `Slide ${idx + 1}`),
+                  subtitle: s?.subtitle
+                    ? String(s.subtitle)
+                    : bullets.length > 0
+                    ? bullets.join('\n')
+                    : contentArr.join('\n') || undefined,
+                };
+              }
+
+              if (layout === 'twoContent') {
+                let twoCols: string[];
+                if (contentArr.length >= 2) {
+                  twoCols = [contentArr[0], contentArr[1]];
+                } else if (bullets.length >= 2) {
+                  const mid = Math.ceil(bullets.length / 2);
+                  twoCols = [
+                    bullets.slice(0, mid).map(b => `• ${b.replace(/^[•\-\*]\s*/, '')}`).join('\n'),
+                    bullets.slice(mid).map(b => `• ${b.replace(/^[•\-\*]\s*/, '')}`).join('\n'),
+                  ];
+                } else {
+                  twoCols = [contentArr[0] || bullets[0] || '', ''];
+                }
+                return {
+                  layout: 'twoContent',
+                  title: String(s?.title || `Slide ${idx + 1}`),
+                  content: twoCols,
+                };
+              }
+
+              if (layout === 'chart') {
+                return {
+                  layout: 'chart',
+                  title: String(s?.title || `Slide ${idx + 1}`),
+                  chartType,
+                  content: contentArr.length > 0
+                    ? contentArr
+                    : bullets.length > 0
+                    ? [bullets.map(b => `• ${b.replace(/^[•\-\*]\s*/, '')}`).join('\n')]
+                    : undefined,
+                };
+              }
+
+              // 'cards'
+              const cards = rawCards && rawCards.length > 0
+                ? rawCards.slice(0, 4).map((c: any, ci: number) => ({
+                    title: String(c?.title || `Điểm ${ci + 1}`),
+                    desc: String(c?.desc ?? c?.body ?? ''),
+                    icon: c?.icon ? String(c.icon) : '📌',
                   }))
-                : undefined,
-            }));
+                : bullets.length > 0
+                ? bullets.slice(0, 4).map((b: string, bi: number) => ({
+                    title: `Điểm ${bi + 1}`,
+                    desc: b,
+                    icon: '📌',
+                  }))
+                : contentArr.slice(0, 4).map((b: string, bi: number) => ({
+                    title: `Điểm ${bi + 1}`,
+                    desc: b,
+                    icon: '📌',
+                  }));
+
+              return {
+                layout: 'cards',
+                title: String(s?.title || `Slide ${idx + 1}`),
+                cards: cards.length > 0 ? cards : [{ title: 'Điểm 1', desc: String(s?.subtitle || topicText), icon: '📌' }],
+              };
+            });
             setAiStatusNote('online');
             onGenerate({
               ...basePreset,
@@ -470,11 +681,18 @@ export function AIDeckGeneratorModal({
       // Fall through to graceful local preset fallback
     }
 
+    if (!isMountedRef.current || !isOpenRef.current) return;
     setAiStatusNote('offline');
     const fallbackTpl = buildFallbackDeck(basePreset, topicText, slideCount);
     onGenerate(fallbackTpl);
     setIsGenerating(false);
-    setTimeout(() => onClose(), 300);
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      if (isMountedRef.current && isOpenRef.current) {
+        onClose();
+      }
+    }, 300);
   };
 
   return (

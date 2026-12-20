@@ -96,8 +96,20 @@ public class MainActivity extends BridgeActivity {
         handleIncomingIntent(getIntent());
     }
 
+    private void cleanupPrintWebView() {
+        if (activePrintWebView != null) {
+            try {
+                activePrintWebView.stopLoading();
+                activePrintWebView.setWebViewClient(null);
+                activePrintWebView.destroy();
+            } catch (Exception ignored) {}
+            activePrintWebView = null;
+        }
+    }
+
     @Override
     public void onDestroy() {
+        cleanupPrintWebView();
         ioExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -289,7 +301,9 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void printHtml(String title, String html) {
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 try {
+                    cleanupPrintWebView();
                     String safeTitle = (title != null && !title.trim().isEmpty())
                         ? title.trim()
                         : "TalosDocument";
@@ -298,6 +312,7 @@ public class MainActivity extends BridgeActivity {
                     printView.getSettings().setJavaScriptEnabled(false);
                     printView.getSettings().setAllowFileAccess(false);
                     printView.getSettings().setAllowContentAccess(false);
+                    printView.getSettings().setBlockNetworkLoads(true);
                     printView.setWebViewClient(new WebViewClient() {
                         @Override
                         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -306,6 +321,7 @@ public class MainActivity extends BridgeActivity {
 
                         @Override
                         public void onPageFinished(WebView view, String url) {
+                            if (isFinishing() || isDestroyed()) return;
                             try {
                                 PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
                                 if (printManager != null) {

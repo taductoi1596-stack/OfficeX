@@ -74,6 +74,7 @@ type ReviewListener = (state: ReviewState) => void;
 class ReviewEngineImpl {
   private events: Record<string, Function[]> = {};
   private listeners = new Set<ReviewListener>();
+  private changesByDoc: Map<string, TrackedChange[]> = new Map();
   private state: ReviewState = {
     trackChanges: false,
     markupMode: 'ALL',
@@ -101,10 +102,20 @@ class ReviewEngineImpl {
   setDocumentKey(key: string) {
     const safeKey = (key || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
     if (safeKey === this.state.docKey) return;
+    this.changesByDoc.set(this.state.docKey, this.state.changes.map(ch => ({ ...ch })));
     this.state.docKey = safeKey;
     this.state.comments = loadComments(safeKey);
     this.state.selectedCommentId = this.state.comments[0]?.id ?? null;
+    this.state.changes = (this.changesByDoc.get(safeKey) || []).map(ch => ({ ...ch }));
+    this.state.selectedChangeId = this.state.changes[0]?.id ?? null;
     this.emit('CommentsLoaded', { docKey: safeKey });
+  }
+
+  resetChangesForCurrentDoc() {
+    this.state.changes = [];
+    this.state.selectedChangeId = null;
+    this.changesByDoc.delete(this.state.docKey);
+    this.emit('ChangesReset', { docKey: this.state.docKey });
   }
 
   getState(): ReviewState {
@@ -217,13 +228,20 @@ class ReviewEngineImpl {
     };
     this.state.changes = [change, ...this.state.changes].slice(0, 100);
     this.state.selectedChangeId = change.id;
+    this.changesByDoc.set(this.state.docKey, this.state.changes.map(ch => ({ ...ch })));
     this.emit('ChangeRecorded', change);
+  }
+
+  selectChange(changeId: string | null) {
+    this.state.selectedChangeId = changeId;
+    this.emit('ChangeSelected', { changeId });
   }
 
   setChangeStatus(changeId: string, status: 'accepted' | 'rejected') {
     this.state.changes = this.state.changes.map(ch =>
       ch.id === changeId ? { ...ch, status } : ch
     );
+    this.changesByDoc.set(this.state.docKey, this.state.changes.map(ch => ({ ...ch })));
     this.emit(status === 'accepted' ? 'ChangeAccepted' : 'ChangeRejected', { changeId });
   }
 

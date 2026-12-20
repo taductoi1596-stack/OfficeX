@@ -222,6 +222,11 @@ export class UsersService {
       throw new ForbiddenException('Cannot delete an admin account');
     }
 
+    const ownedDocs = await this.prisma.document.count({ where: { ownerId: targetUserId } });
+    if (ownedDocs > 0) {
+      throw new ConflictException('Cannot delete user with dependent documents');
+    }
+
     try {
       await this.prisma.session.deleteMany({ where: { userId: targetUserId } });
       await this.prisma.collaboration.deleteMany({ where: { userId: targetUserId } });

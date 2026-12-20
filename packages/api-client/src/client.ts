@@ -125,8 +125,19 @@ export class OfficeXApiClient {
   private getUserIdFromToken(token: string | null | undefined): string | null {
     if (!token) return null;
     try {
-      const payload = JSON.parse(atob(token.split('.')[1]));
-      return payload.sub;
+      const part = token.split('.')[1];
+      if (!part) return null;
+      const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+      const nodeBuffer = (globalThis as any).Buffer;
+      const decoded = typeof atob === 'function'
+        ? atob(padded)
+        : nodeBuffer
+        ? nodeBuffer.from(padded, 'base64').toString('utf-8')
+        : '';
+      if (!decoded) return null;
+      const payload = JSON.parse(decoded);
+      return payload?.sub ?? null;
     } catch {
       return null;
     }

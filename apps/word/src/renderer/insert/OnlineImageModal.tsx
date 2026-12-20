@@ -1,26 +1,31 @@
 import React, { useState } from 'react';
 import { InsertPictureEngine } from './InsertPictureEngine';
+import { sanitizeImageUrl } from '../utils/sanitize';
 
 export function OnlineImageModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const [url, setUrl] = useState('');
-  const [width, setWidth] = useState(420);
-  const [height, setHeight] = useState(280);
+  const [width, setWidth] = useState('420');
+  const [height, setHeight] = useState('280');
   const [error, setError] = useState('');
 
   if (!isOpen) return null;
 
+  const safePreviewUrl = sanitizeImageUrl(url);
+
   const handleInsert = () => {
-    const trimmed = url.trim();
-    if (!trimmed) {
-      setError('Vui lòng nhập đường dẫn URL ảnh hợp lệ.');
+    const safeUrl = sanitizeImageUrl(url);
+    if (!safeUrl) {
+      setError('URL phải là http://, https:// hợp lệ hoặc data:image/(png|jpeg|gif|webp);base64,... (không chứa SVG, khoảng trắng hoặc ký tự đặc biệt).');
       return;
     }
-    if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith('data:image/')) {
-      setError('URL phải bắt đầu bằng http://, https:// hoặc data:image/');
-      return;
-    }
-    InsertPictureEngine.insertFromUrl(trimmed, width, height);
+    const rawW = Number(width);
+    const rawH = Number(height);
+    const clampedW = Math.min(700, Math.max(40, Number.isFinite(rawW) && rawW > 0 ? Math.round(rawW) : 420));
+    const clampedH = Math.min(900, Math.max(40, Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : 280));
+    InsertPictureEngine.insertFromUrl(safeUrl, clampedW, clampedH);
     setUrl('');
+    setWidth('420');
+    setHeight('280');
     setError('');
     onClose();
   };
@@ -52,7 +57,7 @@ export function OnlineImageModal({ isOpen, onClose }: { isOpen: boolean; onClose
                 min={40}
                 max={700}
                 value={width}
-                onChange={(e) => setWidth(Number(e.target.value) || 420)}
+                onChange={(e) => setWidth(e.target.value)}
                 className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
               />
             </div>
@@ -63,16 +68,16 @@ export function OnlineImageModal({ isOpen, onClose }: { isOpen: boolean; onClose
                 min={40}
                 max={900}
                 value={height}
-                onChange={(e) => setHeight(Number(e.target.value) || 280)}
+                onChange={(e) => setHeight(e.target.value)}
                 className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
               />
             </div>
           </div>
           {error && <div className="text-red-600 text-[11px]">{error}</div>}
-          {url.trim() && /^https?:\/\/|^data:image\//i.test(url.trim()) && (
+          {safePreviewUrl && (
             <div className="border border-slate-200 rounded p-2 bg-slate-50 flex justify-center">
               <img
-                src={url.trim()}
+                src={safePreviewUrl}
                 alt="Preview"
                 className="max-h-36 object-contain rounded"
                 onError={() => setError('Không tải được ảnh xem trước từ URL này.')}

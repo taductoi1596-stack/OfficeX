@@ -498,6 +498,11 @@ const I18nProvider = ({ children }: { children: React.ReactNode }) => {
 
 const PreferencesProvider = ({ children }: { children: React.ReactNode }) => {
   const [prefs, setPrefs] = useState<SharedPreferences>(() => readLocalSharedPreferences());
+  const prefsRef = React.useRef<SharedPreferences>(prefs);
+
+  useEffect(() => {
+    prefsRef.current = prefs;
+  }, [prefs]);
 
   useEffect(() => {
     let active = true;
@@ -508,6 +513,7 @@ const PreferencesProvider = ({ children }: { children: React.ReactNode }) => {
         .then((remote: any) => {
           if (!active || !remote || typeof remote !== 'object') return;
           const merged = mergeLocalPrefs(DEFAULT_SHARED_PREFERENCES, remote);
+          prefsRef.current = merged;
           setPrefs(merged);
           mirrorPrefsToLocalStorage(merged);
           applyUiPreferences(merged);
@@ -523,6 +529,7 @@ const PreferencesProvider = ({ children }: { children: React.ReactNode }) => {
       ? prefApi.onChange((updated: any) => {
           if (!active || !updated || typeof updated !== 'object') return;
           const merged = mergeLocalPrefs(DEFAULT_SHARED_PREFERENCES, updated);
+          prefsRef.current = merged;
           setPrefs(merged);
           mirrorPrefsToLocalStorage(merged);
           applyUiPreferences(merged);
@@ -535,14 +542,25 @@ const PreferencesProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, []);
 
+  // Re-apply theme automatically when OS color scheme changes and theme === 'system'
+  useEffect(() => {
+    if (prefs.theme !== 'system' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = () => applyThemeClass('system');
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener?.(handleChange);
+    return () => mq.removeListener?.(handleChange);
+  }, [prefs.theme]);
+
   const updatePrefs = useCallback(async (patch: SharedPreferencesPatch) => {
-    let nextSnapshot: SharedPreferences = DEFAULT_SHARED_PREFERENCES;
-    setPrefs((prev) => {
-      nextSnapshot = mergeLocalPrefs(prev, patch);
-      mirrorPrefsToLocalStorage(nextSnapshot);
-      applyUiPreferences(nextSnapshot);
-      return nextSnapshot;
-    });
+    const nextSnapshot = mergeLocalPrefs(prefsRef.current, patch);
+    prefsRef.current = nextSnapshot;
+    setPrefs(nextSnapshot);
+    mirrorPrefsToLocalStorage(nextSnapshot);
+    applyUiPreferences(nextSnapshot);
 
     const prefApi = (window as any).electronAPI?.preferences;
     try {
@@ -550,6 +568,7 @@ const PreferencesProvider = ({ children }: { children: React.ReactNode }) => {
         const saved = await prefApi.set(patch);
         if (saved && typeof saved === 'object') {
           const merged = mergeLocalPrefs(DEFAULT_SHARED_PREFERENCES, saved);
+          prefsRef.current = merged;
           setPrefs(merged);
           mirrorPrefsToLocalStorage(merged);
           applyUiPreferences(merged);
@@ -571,6 +590,7 @@ const PreferencesProvider = ({ children }: { children: React.ReactNode }) => {
         const saved = await prefApi.set(prefs);
         if (saved && typeof saved === 'object') {
           const merged = mergeLocalPrefs(DEFAULT_SHARED_PREFERENCES, saved);
+          prefsRef.current = merged;
           setPrefs(merged);
           mirrorPrefsToLocalStorage(merged);
           applyUiPreferences(merged);
@@ -604,25 +624,6 @@ const hexToRgb = (hex: string): string => {
   if (!/^[0-9a-fA-F]{6}$/.test(full)) return '59, 130, 246';
   const n = parseInt(full, 16);
   return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
-};
-
-const syncPreferencesSnapshot = () => {
-  try {
-    const keys = [
-      'autoSave', 'autoSaveInterval', 'spellCheck',
-      'theme', 'accent', 'compact', 'animations', 'fontSize',
-      'notif.updates', 'notif.reminders', 'notif.sound', 'notif.desktop',
-      'privacy.analytics', 'privacy.crash',
-    ];
-    const snapshot: Record<string, unknown> = {};
-    for (const k of keys) {
-      const raw = localStorage.getItem(`officex.${k}`);
-      if (raw !== null) {
-        try { snapshot[k] = JSON.parse(raw); } catch { snapshot[k] = raw; }
-      }
-    }
-    localStorage.setItem('officex.preferences', JSON.stringify(snapshot));
-  } catch {}
 };
 
 const applyUiPreferences = (override?: SharedPreferences) => {
@@ -669,7 +670,6 @@ const applyUiPreferences = (override?: SharedPreferences) => {
       .focus\\:ring-blue-500:focus { --tw-ring-color: ${accent} !important; }
     ` : ''}
   `;
-  syncPreferencesSnapshot();
 };
 
 const playNotificationChime = () => {
@@ -697,7 +697,6 @@ const useSetting = <T,>(key: string, def: T) => {
   const save = (v: T) => {
     setVal(v);
     try { localStorage.setItem(`officex.${key}`, JSON.stringify(v)); } catch {}
-    syncPreferencesSnapshot();
     window.dispatchEvent(new CustomEvent('officex:prefs-changed', { detail: { key, value: v } }));
   };
   return [val, save] as const;
@@ -1028,20 +1027,6 @@ async function saveCredentials(remember: boolean, email: string, password: strin
   } catch {}
 }
 
-const CLOUD_API_BASE = 'https://office-api.downloadtainguyen.com/api/v1';
-
-const getStoredAuthToken = (): string | null => {
-  try {
-    return (
-      localStorage.getItem('officex.accessToken') ||
-      localStorage.getItem('accessToken') ||
-      null
-    );
-  } catch {
-    return null;
-  }
-};
-
 const AccountPanel = () => {
   const { t } = useI18n();
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot'>('login');
@@ -1352,7 +1337,7 @@ const AccountPanel = () => {
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
-  // ── Handle Edit Display Name ─────────────────────────────────────────────
+  // ── Handle Edit Display Name (via Desktop License IPC / MongoDB) ─────────
   const handleSaveDisplayName = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = editDisplayName.trim();
@@ -1360,45 +1345,28 @@ const AccountPanel = () => {
       setProfileMsg({ type: 'error', text: 'Tên hiển thị phải có ít nhất 2 ký tự.' });
       return;
     }
-    const token = getStoredAuthToken();
-    if (!token) {
-      setProfileMsg({
-        type: 'info',
-        text: 'Phiên đăng nhập Cloud API (JWT) chưa khả dụng và MongoLicenseService chưa hỗ trợ sửa tên trực tiếp. Vui lòng cập nhật qua cổng web hoặc khi đã đăng nhập Cloud API.',
-      });
-      return;
-    }
     setProfileSaving(true);
     setProfileMsg(null);
     try {
-      const resp = await fetch(`${CLOUD_API_BASE}/users/me`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ displayName: trimmed }),
-      });
-      if (!resp.ok) {
-        let msg = `Không thể cập nhật tên hiển thị (HTTP ${resp.status}).`;
-        try {
-          const data = await resp.json();
-          if (data?.message) msg = Array.isArray(data.message) ? data.message.join(', ') : String(data.message);
-        } catch {}
-        setProfileMsg({ type: 'error', text: msg });
+      const licenseApi = (window as any).electronAPI?.license;
+      const res = typeof licenseApi?.updateProfile === 'function'
+        ? await licenseApi.updateProfile(trimmed)
+        : await invoke('license:updateProfile', { displayName: trimmed });
+      if (!res?.success) {
+        setProfileMsg({ type: 'error', text: res?.message || 'Không thể cập nhật tên hiển thị.' });
         return;
       }
-      setProfileMsg({ type: 'success', text: 'Đã cập nhật tên hiển thị thành công!' });
+      setProfileMsg({ type: 'success', text: res.message || 'Đã cập nhật tên hiển thị thành công!' });
       setAccountAction('none');
       await fetchAccountStatus();
     } catch (err: any) {
-      setProfileMsg({ type: 'error', text: err?.message || 'Lỗi kết nối máy chủ khi cập nhật tên hiển thị.' });
+      setProfileMsg({ type: 'error', text: err?.message || 'Lỗi kết nối khi cập nhật tên hiển thị.' });
     } finally {
       setProfileSaving(false);
     }
   };
 
-  // ── Handle Change Password (via Cloud API token or real Email OTP IPC) ──
+  // ── Handle Change Password (via Desktop License IPC or Email OTP) ────────
   const handleSendPasswordCode = async () => {
     if (!user?.email) return;
     setPwSaving(true);
@@ -1435,12 +1403,12 @@ const AccountPanel = () => {
     setPwSaving(true);
     setProfileMsg(null);
     try {
+      const licenseApi = (window as any).electronAPI?.license;
       if (pwStep === 'verify') {
         if (!/^\d{6}$/.test(pwCode.trim())) {
           setProfileMsg({ type: 'error', text: 'Vui lòng nhập mã xác nhận gồm 6 chữ số.' });
           return;
         }
-        const licenseApi = (window as any).electronAPI?.license;
         const res = licenseApi?.resetPassword
           ? await licenseApi.resetPassword({ email: user.email, code: pwCode.trim(), newPassword: pwNew })
           : await invoke('license:resetPassword', { email: user.email, code: pwCode.trim(), newPassword: pwNew });
@@ -1458,36 +1426,18 @@ const AccountPanel = () => {
         return;
       }
 
-      const token = getStoredAuthToken();
-      if (!token) {
-        setProfileMsg({
-          type: 'info',
-          text: 'Hãy bấm "Gửi mã xác nhận qua Email" bên trên để đổi mật khẩu an toàn trực tiếp qua hệ thống Talos Office.',
-        });
-        return;
-      }
       if (!pwCurrent) {
-        setProfileMsg({ type: 'error', text: 'Vui lòng nhập mật khẩu hiện tại.' });
+        setProfileMsg({ type: 'error', text: 'Vui lòng nhập mật khẩu hiện tại (hoặc dùng "Gửi mã xác nhận qua Email").' });
         return;
       }
-      const resp = await fetch(`${CLOUD_API_BASE}/users/me/password`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ currentPassword: pwCurrent, newPassword: pwNew }),
-      });
-      if (!resp.ok) {
-        let msg = `Không thể đổi mật khẩu qua Cloud API (HTTP ${resp.status}). Bạn có thể dùng mã xác nhận Email.`;
-        try {
-          const data = await resp.json();
-          if (data?.message) msg = Array.isArray(data.message) ? data.message.join(', ') : String(data.message);
-        } catch {}
-        setProfileMsg({ type: 'error', text: msg });
+      const res = typeof licenseApi?.changePassword === 'function'
+        ? await licenseApi.changePassword(pwCurrent, pwNew)
+        : await invoke('license:changePassword', { currentPassword: pwCurrent, newPassword: pwNew });
+      if (!res?.success) {
+        setProfileMsg({ type: 'error', text: res?.message || 'Không thể đổi mật khẩu.' });
         return;
       }
-      setProfileMsg({ type: 'success', text: 'Đã đổi mật khẩu thành công!' });
+      setProfileMsg({ type: 'success', text: res.message || 'Đã đổi mật khẩu thành công!' });
       setPwCurrent('');
       setPwNew('');
       setPwConfirm('');
@@ -1659,7 +1609,7 @@ const AccountPanel = () => {
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Mật khẩu hiện tại (khi dùng Cloud API)</label>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Mật khẩu hiện tại</label>
                     <input
                       type="password"
                       value={pwCurrent}

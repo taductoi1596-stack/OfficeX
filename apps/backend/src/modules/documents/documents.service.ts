@@ -9,7 +9,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
 import { ShareDocumentDto } from './dto/share-document.dto';
-import { Permission } from '@prisma/client';
+import { Permission, WorkspaceRole } from '@prisma/client';
 
 function permissionToShareRole(permission: Permission): 'OWNER' | 'EDITOR' | 'VIEWER' {
   if (permission === Permission.OWNER) return 'OWNER';
@@ -33,6 +33,9 @@ export class DocumentsService {
       });
       if (!member) {
         throw new ForbiddenException('You are not a member of this workspace');
+      }
+      if (member.role === WorkspaceRole.VIEWER) {
+        throw new ForbiddenException('Viewers cannot create documents in this workspace');
       }
     }
     const doc = await this.prisma.document.create({
@@ -92,7 +95,22 @@ export class DocumentsService {
     }
 
     if (dto.fileKey !== undefined && dto.fileKey !== null) {
-      if (typeof dto.fileKey !== 'string' || dto.fileKey.includes('..') || !dto.fileKey.startsWith(`user-${doc.ownerId}/`)) {
+      if (typeof dto.fileKey !== 'string') {
+        throw new ForbiddenException('Invalid fileKey for this document');
+      }
+      const ownerPrefix = `user-${doc.ownerId}/`;
+      const editorPrefix = `user-${userId}/`;
+      const matchedPrefix = dto.fileKey.startsWith(ownerPrefix)
+        ? ownerPrefix
+        : dto.fileKey.startsWith(editorPrefix)
+          ? editorPrefix
+          : null;
+      if (
+        !matchedPrefix ||
+        dto.fileKey.length <= matchedPrefix.length ||
+        dto.fileKey.includes('..') ||
+        dto.fileKey.includes('\\')
+      ) {
         throw new ForbiddenException('Invalid fileKey for this document');
       }
     }
