@@ -1071,11 +1071,11 @@ export class MobileService {
 
   getMobileVersionInfo() {
     return {
-      version: process.env.MOBILE_APP_VERSION || '1.0.3',
+      version: process.env.MOBILE_APP_VERSION || '1.0.4',
       minVersion: process.env.MOBILE_MIN_VERSION || '1.0.0',
       releasedAt: process.env.MOBILE_RELEASED_AT || DEFAULT_RELEASED_AT,
       downloadUrl: process.env.MOBILE_DOWNLOAD_URL || 'https://github.com/taductoi1596-stack/OfficeX/releases/latest',
-      notes: 'Talos Office Android v1.0.3 — Vá XSS sanitize, khôi phục Heading1/2 mẫu Word, sửa polling gia hạn & cold-start Intent.',
+      notes: 'Talos Office Android v1.0.4 — Kích hoạt đăng nhập Google native (GOOGLE_WEB_CLIENT_ID) trên APK Android.',
     };
   }
 }
