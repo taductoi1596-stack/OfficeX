@@ -3,6 +3,29 @@ import { ipcMain } from 'electron';
 import { ApiGatewayService } from './api-gateway.service';
 import { ILogger } from '../../interfaces/ILogger';
 
+const FORBIDDEN_PAYLOAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const CREATE_DOC_ALLOWED_KEYS = ['title', 'type', 'content', 'workspaceId'] as const;
+const UPDATE_DOC_ALLOWED_KEYS = ['title', 'content', 'fileKey'] as const;
+
+function sanitizePayload(source: any, allowedKeys: readonly string[]): Record<string, any> | null {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return null;
+  }
+  for (const key of Object.keys(source)) {
+    if (FORBIDDEN_PAYLOAD_KEYS.has(key)) {
+      return null;
+    }
+  }
+  const clean: Record<string, any> = {};
+  for (const key of allowedKeys) {
+    if (FORBIDDEN_PAYLOAD_KEYS.has(key)) continue;
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
+      clean[key] = source[key];
+    }
+  }
+  return clean;
+}
+
 function unwrapApiData(result: any): any {
   if (result && typeof result === 'object' && 'success' in result && 'data' in result) {
     return result.data;
@@ -70,8 +93,12 @@ export class ApiIpcHandler {
     });
 
     ipcMain.handle('api:documents:create', async (_, payload: any) => {
+      const cleanData = sanitizePayload(payload, CREATE_DOC_ALLOWED_KEYS);
+      if (!cleanData) {
+        return { success: false, message: 'Invalid document payload' };
+      }
       try {
-        const result = await this.apiGateway.api.documents.create(payload);
+        const result = await this.apiGateway.api.documents.create(cleanData);
         return { success: true, data: unwrapApiData(result) };
       } catch (error: any) {
         this.logger.error('Create document failed via IPC', error);
@@ -116,6 +143,7 @@ export class ApiIpcHandler {
 
     ipcMain.handle('api:auth:logout', async () => {
       const rt = this.apiGateway.getRefreshToken();
+      this.apiGateway.bumpAuthEpoch();
       if (rt) {
         try {
           await this.apiGateway.api.auth.logout(rt);
@@ -132,8 +160,11 @@ export class ApiIpcHandler {
       if (!id) {
         return { success: false, message: 'Invalid document ID' };
       }
+      const data = sanitizePayload(payload, UPDATE_DOC_ALLOWED_KEYS);
+      if (!data) {
+        return { success: false, message: 'Invalid document update payload' };
+      }
       try {
-        const { id: _id, ...data } = payload || {};
         const result = await this.apiGateway.api.documents.update(id, data);
         return { success: true, data: unwrapApiData(result) };
       } catch (error: any) {

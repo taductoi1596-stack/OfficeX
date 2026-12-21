@@ -16,10 +16,11 @@ function drawStrokeOnCtx(ctx: CanvasRenderingContext2D, stroke: InkStroke) {
   ctx.lineWidth = stroke.width;
 
   if (stroke.tool === 'eraser') {
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = 'rgba(0,0,0,1)';
-    ctx.fillStyle = 'rgba(0,0,0,1)';
+    // Draft preview for hit-test eraser (removed on pointer-up, never accumulated)
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 0.28;
+    ctx.strokeStyle = '#ef4444';
+    ctx.fillStyle = '#ef4444';
   } else if (stroke.tool === 'highlighter') {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 0.35;
@@ -52,17 +53,33 @@ function drawStrokeOnCtx(ctx: CanvasRenderingContext2D, stroke: InkStroke) {
   ctx.restore();
 }
 
-export function DrawOverlay() {
+export function DrawOverlay({
+  pageIdx = 0,
+  pageWidth,
+  pageHeight,
+}: {
+  pageIdx?: number;
+  pageWidth?: number;
+  pageHeight?: number;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [drawState, setDrawState] = useState<DrawState>(() => DrawStore.getState());
-  const [size, setSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [measuredSize, setMeasuredSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const isDrawingRef = useRef(false);
 
+  const size = {
+    width: typeof pageWidth === 'number' && pageWidth > 0 ? pageWidth : measuredSize.width,
+    height: typeof pageHeight === 'number' && pageHeight > 0 ? pageHeight : measuredSize.height,
+  };
+
   useEffect(() => DrawStore.subscribe(setDrawState), []);
 
-  // Track parent (#pages-container) unscaled dimensions
+  // Track parent dimensions when explicit page dimensions are not provided
   useEffect(() => {
+    if (typeof pageWidth === 'number' && pageWidth > 0 && typeof pageHeight === 'number' && pageHeight > 0) {
+      return;
+    }
     const canvas = canvasRef.current;
     const parent = canvas?.parentElement;
     if (!parent) return;
@@ -70,14 +87,16 @@ export function DrawOverlay() {
     const updateSize = () => {
       const w = parent.offsetWidth;
       const h = parent.offsetHeight;
-      setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      setMeasuredSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
     };
 
     updateSize();
     const ro = new ResizeObserver(updateSize);
     ro.observe(parent);
     return () => ro.disconnect();
-  }, []);
+  }, [pageWidth, pageHeight]);
+
+  const pageStrokes = drawState.strokes.filter((s) => (s.pageIdx ?? 0) === pageIdx);
 
   const renderAll = useCallback((strokes: InkStroke[], draft: InkStroke | null) => {
     const canvas = canvasRef.current;
@@ -90,6 +109,7 @@ export function DrawOverlay() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.scale(dpr, dpr);
     for (const s of strokes) {
+      if (s.tool === 'eraser') continue; // Legacy eraser entries ignored in hit-test mode
       drawStrokeOnCtx(ctx, s);
     }
     if (draft) {
@@ -109,8 +129,8 @@ export function DrawOverlay() {
       canvas.width = targetW;
       canvas.height = targetH;
     }
-    renderAll(drawState.strokes, activeStrokeRef.current);
-  }, [drawState.strokes, size, renderAll]);
+    renderAll(pageStrokes, activeStrokeRef.current);
+  }, [drawState.strokes, pageIdx, size.width, size.height, renderAll]);
 
   const getLocalPoint = (e: React.PointerEvent<HTMLCanvasElement>): InkPoint => {
     const canvas = canvasRef.current!;
@@ -142,11 +162,12 @@ export function DrawOverlay() {
       color: drawState.color,
       width,
       points: [pt],
+      pageIdx,
     };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {}
-    renderAll(drawState.strokes, activeStrokeRef.current);
+    renderAll(pageStrokes, activeStrokeRef.current);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -158,7 +179,7 @@ export function DrawOverlay() {
     const prev = pts[pts.length - 1];
     if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 1.2) return;
     pts.push(pt);
-    renderAll(drawState.strokes, activeStrokeRef.current);
+    renderAll(pageStrokes, activeStrokeRef.current);
   };
 
   const finishStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -171,11 +192,17 @@ export function DrawOverlay() {
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {}
+    if (finished.tool === 'eraser') {
+      DrawStore.eraseAtPoints(pageIdx, finished.points, finished.width);
+      renderAll(DrawStore.getState().strokes.filter((s) => (s.pageIdx ?? 0) === pageIdx), null);
+      return;
+    }
     DrawStore.addStroke({
       tool: finished.tool,
       color: finished.color,
       width: finished.width,
       points: finished.points,
+      pageIdx,
     });
   };
 
@@ -192,6 +219,7 @@ export function DrawOverlay() {
       ref={canvasRef}
       className="no-print"
       data-draw-tool={drawState.tool}
+      data-page-idx={pageIdx}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={finishStroke}

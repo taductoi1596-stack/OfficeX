@@ -25,6 +25,7 @@ export interface FilePermissionContext {
   isReadOnly?: boolean;
   isProtected?: boolean;
   isEncrypted?: boolean;
+  isPasswordProtected?: boolean;
   ownerOnly?: boolean;
 }
 
@@ -88,6 +89,16 @@ class FilePermissionEngineImpl {
   setProtected(documentId: string, isProtected: boolean) {
     const ctx = this.documentContext.get(documentId) ?? {};
     this.documentContext.set(documentId, { ...ctx, isProtected });
+  }
+
+  /**
+   * Track save-time password encryption separately from read-only / edit-lock
+   * protection (`isProtected` / `isReadOnly`) so decrypted `.oxdoc` documents
+   * remain editable and saveable via Ctrl+S.
+   */
+  setPasswordProtected(documentId: string, isPasswordProtected: boolean) {
+    const ctx = this.documentContext.get(documentId) ?? {};
+    this.documentContext.set(documentId, { ...ctx, isPasswordProtected });
   }
 }
 

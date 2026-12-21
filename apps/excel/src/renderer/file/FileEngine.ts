@@ -193,6 +193,8 @@ class FileEngineImpl {
       this.currentFile.path = path;
       this.currentFile.modified = result.file.modified;
       this.currentFile.isModified = false;
+      this.currentFile.cloudDocId = null;
+      this.currentFile.cloudUpdatedAt = null;
     } else {
       this.currentFile = {
         WorkbookId: `doc_${Date.now()}`,

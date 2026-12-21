@@ -37,6 +37,8 @@ export interface TrackedChange {
   afterText?: string;
   rangeStart?: number;
   rangeEnd?: number;
+  contextBefore?: string;
+  contextAfter?: string;
 }
 
 export interface TrackedChangeMeta {
@@ -44,6 +46,30 @@ export interface TrackedChangeMeta {
   afterText?: string;
   rangeStart?: number;
   rangeEnd?: number;
+  contextBefore?: string;
+  contextAfter?: string;
+}
+
+function fnv1aHash(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36).padStart(7, '0');
+}
+
+function stripObjectFmt(fmt: any): any {
+  if (!fmt || typeof fmt !== 'object') return {};
+  const copy = { ...fmt };
+  delete copy.inlineImage;
+  delete copy.imageWidth;
+  delete copy.imageHeight;
+  delete copy.imageRotation;
+  delete copy.imageFlipH;
+  delete copy.imageFlipV;
+  delete copy.inlineSmartArtId;
+  return copy;
 }
 
 /**
@@ -109,10 +135,10 @@ function replaceDocModelTextRange(doc: any, start: number, end: number, replacem
     let pos = 0;
     for (const r of runs) {
       const t = r.text || '';
-      if (offset <= pos + t.length) return { ...(r.fmt || {}) };
+      if (offset <= pos + t.length) return stripObjectFmt(r.fmt);
       pos += t.length;
     }
-    return runs.length > 0 ? { ...(runs[runs.length - 1].fmt || {}) } : {};
+    return runs.length > 0 ? stripObjectFmt(runs[runs.length - 1].fmt) : {};
   };
 
   const startPara = paras[s.paraIdx];
@@ -238,7 +264,9 @@ class ReviewEngineImpl {
   }
 
   setDocumentKey(key: string) {
-    const safeKey = (key || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+    const raw = key || 'default';
+    const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56);
+    const safeKey = `${clean}_${fnv1aHash(raw)}`;
     if (safeKey === this.state.docKey) return;
     this.changesByDoc.set(this.state.docKey, this.state.changes.map(ch => ({ ...ch })));
     this.state.docKey = safeKey;
@@ -378,11 +406,39 @@ class ReviewEngineImpl {
       afterText: meta?.afterText !== undefined ? meta.afterText : (type === 'insert' ? raw : ''),
       rangeStart: meta?.rangeStart,
       rangeEnd: meta?.rangeEnd,
+      contextBefore: meta?.contextBefore !== undefined ? meta.contextBefore.slice(-16) : undefined,
+      contextAfter: meta?.contextAfter !== undefined ? meta.contextAfter.slice(0, 16) : undefined,
     };
     this.state.changes = [change, ...this.state.changes].slice(0, 100);
     this.state.selectedChangeId = change.id;
     this.changesByDoc.set(this.state.docKey, this.state.changes.map(ch => ({ ...ch })));
     this.emit('ChangeRecorded', change);
+  }
+
+  /**
+   * Shift pending tracked change offsets when an edit occurs strictly before them
+   * (including whitespace-only edits) so deletion anchors do not drift needlessly.
+   */
+  shiftOffsetsForEdit(editStart: number, deletedLen: number, insertedLen: number) {
+    const delta = insertedLen - deletedLen;
+    if (delta === 0) return;
+    const editEnd = editStart + deletedLen;
+    let changed = false;
+    this.state.changes = this.state.changes.map((ch) => {
+      if (ch.status !== 'pending' || typeof ch.rangeStart !== 'number') return ch;
+      if (editEnd <= ch.rangeStart) {
+        changed = true;
+        return {
+          ...ch,
+          rangeStart: ch.rangeStart + delta,
+          rangeEnd: typeof ch.rangeEnd === 'number' ? ch.rangeEnd + delta : undefined,
+        };
+      }
+      return ch;
+    });
+    if (changed) {
+      this.changesByDoc.set(this.state.docKey, this.state.changes.map(ch => ({ ...ch })));
+    }
   }
 
   selectChange(changeId: string | null) {
@@ -446,8 +502,32 @@ class ReviewEngineImpl {
         expectedEnd <= currentText.length &&
         currentText.slice(ch.rangeStart, expectedEnd) === afterText
       ) {
-        matchStart = ch.rangeStart;
-        matchEnd = expectedEnd;
+        let contextOk = true;
+        if (ch.type === 'delete') {
+          if (ch.contextBefore !== undefined && ch.contextBefore.length > 0) {
+            const actualBefore = currentText.slice(Math.max(0, ch.rangeStart - ch.contextBefore.length), ch.rangeStart);
+            if (actualBefore !== ch.contextBefore) contextOk = false;
+          }
+          if (contextOk && ch.contextAfter !== undefined && ch.contextAfter.length > 0) {
+            const actualAfter = currentText.slice(expectedEnd, expectedEnd + ch.contextAfter.length);
+            if (actualAfter !== ch.contextAfter) contextOk = false;
+          }
+          // If both anchors were explicitly recorded as empty, only allow restoring into an empty document
+          if (
+            contextOk &&
+            ch.contextBefore !== undefined &&
+            ch.contextAfter !== undefined &&
+            ch.contextBefore.length === 0 &&
+            ch.contextAfter.length === 0 &&
+            currentText.length !== 0
+          ) {
+            contextOk = false;
+          }
+        }
+        if (contextOk) {
+          matchStart = ch.rangeStart;
+          matchEnd = expectedEnd;
+        }
       }
     }
 

@@ -585,10 +585,10 @@ const ExcelApp = () => {
           const trimmed = content.trim();
           // 2. OfficeX Workbook JSON
           if (trimmed.startsWith('{') && (trimmed.includes('"sheets"') || trimmed.includes('"activeSheetId"'))) {
-            try {
-              loadedWb = Workbook.deserialize(trimmed);
-            } catch {
-              loadedWb = null;
+            loadedWb = Workbook.tryDeserialize(trimmed);
+            if (!loadedWb) {
+              showToast('⛔ File bảng tính JSON không hợp lệ hoặc bị hỏng. Bảng tính hiện tại được giữ nguyên.');
+              return;
             }
           }
 
@@ -775,14 +775,17 @@ const ExcelApp = () => {
         return clean && !/url\s*\(|expression\s*\(|javascript:/i.test(clean) ? clean : '';
       };
       let html = '<table style="border-collapse: collapse; font-family: Calibri, sans-serif; font-size: 11pt; table-layout: fixed;">';
-      let headerConsumed = false;
+      const row1Eligible = printTitles && minR === 1 && !activeSheet.hiddenRows?.has(1) && rowHeights[1] !== 0;
+      const row1HasCrossingSpan = row1Eligible && (activeSheet.mergedCells || []).some(
+        m => m.start.row === 1 && m.end.row > 1 && m.end.col >= minC && m.start.col <= maxC
+      );
+      const useTheadForRow1 = row1Eligible && !row1HasCrossingSpan;
       let tbodyOpen = false;
       for (let r = minR; r <= maxR; r++) {
         if (activeSheet.hiddenRows?.has(r) || rowHeights[r] === 0) continue;
-        const isHeaderRow = printTitles && !headerConsumed;
+        const isHeaderRow = useTheadForRow1 && r === 1;
         if (isHeaderRow) {
           html += '<thead>';
-          headerConsumed = true;
         } else if (!tbodyOpen) {
           html += '<tbody>';
           tbodyOpen = true;
@@ -848,8 +851,8 @@ const ExcelApp = () => {
       const footerHtml = printFooter.trim()
         ? `<div class="ox-print-footer" style="font-size: 9pt; color: #64748b; border-top: 1px solid #cbd5e1; padding-top: 6px; margin-top: 12px; display: flex; justify-content: space-between;"><span>${escPrint(printFooter.trim())}</span><span>${escPrint(new Date().toLocaleDateString('vi-VN'))}</span></div>`
         : '';
-      const pageCss = `<style>@page { size: ${pageOrientation}; } @media print { thead { display: table-header-group; } } ${fitToPage ? 'table { width: 100% !important; }' : ''}</style>`;
-      container.innerHTML = `${pageCss}<div class="ox-page-box" style="padding: 40px; background: white; color: black;">${headerHtml}${html}${footerHtml}</div>`;
+      const pageCss = `<style>@page { size: ${pageOrientation}; } @media print { thead { display: table-header-group; } ${fitToPage ? '.ox-page-box table { width: 100% !important; }' : ''} } ${fitToPage ? '.ox-page-box table { width: 100% !important; }' : ''}</style>`;
+      container.innerHTML = `<div class="ox-page-box" style="padding: 40px; background: white; color: black;">${pageCss}${headerHtml}${html}${footerHtml}</div>`;
     };
 
     const onFinishPrint = () => {
@@ -948,7 +951,7 @@ const ExcelApp = () => {
         for (const r of data.cfRules) cfEngine.addRule(r);
       }
     }
-    engineRef.current.setWorkbook(workbook);
+    engineRef.current.setWorkbook(workbookRef.current);
     engineRef.current.rebuildAndRecalculate(sheet);
     const ac = activeCellRef.current;
     setFormulaBarText(getCellEditText(sheet.getCell(ac.row, ac.col)));
@@ -1277,8 +1280,9 @@ const ExcelApp = () => {
       return { valid: true };
     }
     if (effRule.type === 'number') {
-      const num = Number(valStr.replace(/,/g, '').trim());
-      if (!Number.isFinite(num)) {
+      const cleaned = valStr.replace(/,/g, '').trim();
+      const num = Number(cleaned);
+      if (cleaned === '' || !Number.isFinite(num)) {
         const msg = effRule.errorMessage?.trim() || 'Giá trị phải là một số hợp lệ.';
         return { valid: false, message: effRule.errorTitle ? `${effRule.errorTitle}: ${msg}` : msg };
       }
@@ -1335,7 +1339,8 @@ const ExcelApp = () => {
   };
 
   const renderPivotTable = useCallback((targetSheet: any, def: PivotTableDefinition): boolean => {
-    const srcSheet = workbook.sheets.find(s => s.id === def.sourceSheet || s.name === def.sourceSheet);
+    const wb = workbookRef.current;
+    const srcSheet = wb.sheets.find(s => s.id === def.sourceSheet || s.name === def.sourceSheet);
     if (!srcSheet) {
       showToast(`Không tìm thấy sheet nguồn "${def.sourceSheet}" của PivotTable.`);
       return false;
@@ -1370,21 +1375,31 @@ const ExcelApp = () => {
     const valHeader = String(srcSheet.getCell(sr, valCol).value ?? getColName(valCol));
     const aggLabel = def.agg === 'sum' ? 'Sum' : def.agg === 'avg' ? 'Average' : 'Count';
     const round2 = (n: number) => Math.round(n * 100) / 100;
-    const evalAgg = (entry: { sum: number; count: number }) =>
-      def.agg === 'sum' ? round2(entry.sum) : def.agg === 'count' ? entry.count : (entry.count ? round2(entry.sum / entry.count) : 0);
+    const evalAgg = (entry: { sum: number; count: number; sumCount: number }) =>
+      def.agg === 'sum' ? round2(entry.sum) : def.agg === 'count' ? entry.count : (entry.sumCount ? round2(entry.sum / entry.sumCount) : 0);
+
+    const normalizeKey = (rawKey: any): string => {
+      if (rawKey === null || rawKey === undefined) return '(Trống)';
+      const s = String(rawKey).trim();
+      return s === '' ? '(Trống)' : s;
+    };
 
     let outRows = 0;
     let outCols = 0;
 
     if (!hasColField) {
-      const groups = new Map<string, { sum: number; count: number }>();
+      const groups = new Map<string, { sum: number; count: number; sumCount: number }>();
       for (let r = sr + 1; r <= er; r++) {
-        const key = String(srcSheet.getCell(r, rowCol).value ?? '(Trống)');
+        const key = normalizeKey(srcSheet.getCell(r, rowCol).value);
         const rawV = srcSheet.getCell(r, valCol).value;
-        const numV = typeof rawV === 'number' ? rawV : parseFloat(String(rawV ?? '').replace(/,/g, ''));
-        const entry = groups.get(key) || { sum: 0, count: 0 };
+        const trimmed = rawV === null || rawV === undefined ? '' : String(rawV).trim();
+        const numV = Number(trimmed);
+        const entry = groups.get(key) || { sum: 0, count: 0, sumCount: 0 };
         entry.count += 1;
-        if (Number.isFinite(numV)) entry.sum += numV;
+        if (trimmed !== '' && Number.isFinite(numV)) {
+          entry.sum += numV;
+          entry.sumCount += 1;
+        }
         groups.set(key, entry);
       }
       const h1 = targetSheet.getCell(def.targetRow, def.targetCol);
@@ -1393,7 +1408,7 @@ const ExcelApp = () => {
       h2.value = `${aggLabel} of ${valHeader}`; h2.formula = null; h2.format = { ...(h2.format || {}), fontWeight: 'bold', backgroundColor: '#dbeafe' };
 
       let outR = def.targetRow + 1;
-      let grandSum = 0, grandCount = 0;
+      let grandSum = 0, grandCount = 0, grandSumCount = 0;
       for (const [k, aggVal] of groups.entries()) {
         const cKey = targetSheet.getCell(outR, def.targetCol);
         cKey.value = k; cKey.formula = null;
@@ -1401,32 +1416,37 @@ const ExcelApp = () => {
         cVal.value = evalAgg(aggVal); cVal.formula = null;
         grandSum += aggVal.sum;
         grandCount += aggVal.count;
+        grandSumCount += aggVal.sumCount;
         outR++;
       }
       const t1 = targetSheet.getCell(outR, def.targetCol);
       t1.value = 'Tổng cộng'; t1.formula = null; t1.format = { ...(t1.format || {}), fontWeight: 'bold', backgroundColor: '#f1f5f9' };
       const t2 = targetSheet.getCell(outR, def.targetCol + 1);
-      t2.value = evalAgg({ sum: grandSum, count: grandCount }); t2.formula = null; t2.format = { ...(t2.format || {}), fontWeight: 'bold', backgroundColor: '#f1f5f9' };
+      t2.value = evalAgg({ sum: grandSum, count: grandCount, sumCount: grandSumCount }); t2.formula = null; t2.format = { ...(t2.format || {}), fontWeight: 'bold', backgroundColor: '#f1f5f9' };
       outRows = outR - def.targetRow + 1;
       outCols = 2;
     } else {
       const colKeysSet = new Set<string>();
-      const matrix = new Map<string, Map<string, { sum: number; count: number }>>();
+      const matrix = new Map<string, Map<string, { sum: number; count: number; sumCount: number }>>();
       for (let r = sr + 1; r <= er; r++) {
-        const rKey = String(srcSheet.getCell(r, rowCol).value ?? '(Trống)');
-        const cKey = String(srcSheet.getCell(r, colFieldCol).value ?? '(Trống)');
+        const rKey = normalizeKey(srcSheet.getCell(r, rowCol).value);
+        const cKey = normalizeKey(srcSheet.getCell(r, colFieldCol).value);
         const rawV = srcSheet.getCell(r, valCol).value;
-        const numV = typeof rawV === 'number' ? rawV : parseFloat(String(rawV ?? '').replace(/,/g, ''));
+        const trimmed = rawV === null || rawV === undefined ? '' : String(rawV).trim();
+        const numV = Number(trimmed);
         colKeysSet.add(cKey);
         if (!matrix.has(rKey)) matrix.set(rKey, new Map());
         const rMap = matrix.get(rKey)!;
-        const entry = rMap.get(cKey) || { sum: 0, count: 0 };
+        const entry = rMap.get(cKey) || { sum: 0, count: 0, sumCount: 0 };
         entry.count += 1;
-        if (Number.isFinite(numV)) entry.sum += numV;
+        if (trimmed !== '' && Number.isFinite(numV)) {
+          entry.sum += numV;
+          entry.sumCount += 1;
+        }
         rMap.set(cKey, entry);
       }
       const colKeys = Array.from(colKeysSet);
-      const colTotals = new Map<string, { sum: number; count: number }>();
+      const colTotals = new Map<string, { sum: number; count: number; sumCount: number }>();
       const h0 = targetSheet.getCell(def.targetRow, def.targetCol);
       h0.value = `${rowHeader} (${aggLabel} ${valHeader})`; h0.formula = null; h0.format = { fontWeight: 'bold', backgroundColor: '#dbeafe' };
       colKeys.forEach((ck, ci) => {
@@ -1437,33 +1457,33 @@ const ExcelApp = () => {
       hTot.value = 'Tổng cộng'; hTot.formula = null; hTot.format = { fontWeight: 'bold', backgroundColor: '#bfdbfe' };
 
       let outR = def.targetRow + 1;
-      let grandSum = 0, grandCount = 0;
+      let grandSum = 0, grandCount = 0, grandSumCount = 0;
       for (const [rk, rMap] of matrix.entries()) {
         const cRowLbl = targetSheet.getCell(outR, def.targetCol);
         cRowLbl.value = rk; cRowLbl.formula = null;
-        let rowSum = 0, rowCount = 0;
+        let rowSum = 0, rowCount = 0, rowSumCount = 0;
         colKeys.forEach((ck, ci) => {
-          const entry = rMap.get(ck) || { sum: 0, count: 0 };
+          const entry = rMap.get(ck) || { sum: 0, count: 0, sumCount: 0 };
           const cellOut = targetSheet.getCell(outR, def.targetCol + 1 + ci);
           cellOut.value = entry.count ? evalAgg(entry) : 0; cellOut.formula = null;
-          rowSum += entry.sum; rowCount += entry.count;
-          const ct = colTotals.get(ck) || { sum: 0, count: 0 };
-          ct.sum += entry.sum; ct.count += entry.count;
+          rowSum += entry.sum; rowCount += entry.count; rowSumCount += entry.sumCount;
+          const ct = colTotals.get(ck) || { sum: 0, count: 0, sumCount: 0 };
+          ct.sum += entry.sum; ct.count += entry.count; ct.sumCount += entry.sumCount;
           colTotals.set(ck, ct);
         });
         const cRowTot = targetSheet.getCell(outR, def.targetCol + 1 + colKeys.length);
-        cRowTot.value = evalAgg({ sum: rowSum, count: rowCount }); cRowTot.formula = null; cRowTot.format = { fontWeight: 'bold', backgroundColor: '#f8fafc' };
-        grandSum += rowSum; grandCount += rowCount;
+        cRowTot.value = evalAgg({ sum: rowSum, count: rowCount, sumCount: rowSumCount }); cRowTot.formula = null; cRowTot.format = { fontWeight: 'bold', backgroundColor: '#f8fafc' };
+        grandSum += rowSum; grandCount += rowCount; grandSumCount += rowSumCount;
         outR++;
       }
       const f0 = targetSheet.getCell(outR, def.targetCol);
       f0.value = 'Tổng cộng'; f0.formula = null; f0.format = { fontWeight: 'bold', backgroundColor: '#f1f5f9' };
       colKeys.forEach((ck, ci) => {
         const fc = targetSheet.getCell(outR, def.targetCol + 1 + ci);
-        fc.value = evalAgg(colTotals.get(ck) || { sum: 0, count: 0 }); fc.formula = null; fc.format = { fontWeight: 'bold', backgroundColor: '#f1f5f9' };
+        fc.value = evalAgg(colTotals.get(ck) || { sum: 0, count: 0, sumCount: 0 }); fc.formula = null; fc.format = { fontWeight: 'bold', backgroundColor: '#f1f5f9' };
       });
       const fTot = targetSheet.getCell(outR, def.targetCol + 1 + colKeys.length);
-      fTot.value = evalAgg({ sum: grandSum, count: grandCount }); fTot.formula = null; fTot.format = { fontWeight: 'bold', backgroundColor: '#e2e8f0' };
+      fTot.value = evalAgg({ sum: grandSum, count: grandCount, sumCount: grandSumCount }); fTot.formula = null; fTot.format = { fontWeight: 'bold', backgroundColor: '#e2e8f0' };
       outRows = outR - def.targetRow + 1;
       outCols = colKeys.length + 2;
     }
@@ -1472,7 +1492,7 @@ const ExcelApp = () => {
     def.lastColCount = outCols;
     def.updatedAt = new Date().toISOString();
     return true;
-  }, [showToast, workbook]);
+  }, [showToast]);
 
   const refreshActiveSheetPivots = useCallback(() => {
     if (!canEditSheet()) return;
@@ -1485,14 +1505,14 @@ const ExcelApp = () => {
     for (const def of pivots) {
       if (renderPivotTable(activeSheet, def)) okCount++;
     }
-    calcEngine.setWorkbook(workbook);
+    calcEngine.setWorkbook(workbookRef.current);
     calcEngine.rebuildAndRecalculate(activeSheet);
     saveSnapshot();
     setIsModifiedIndicator(true);
     FileEngine.markModified();
     setVersion(v => v + 1);
     showToast(`Đã làm mới ${okCount}/${pivots.length} PivotTable từ dữ liệu nguồn mới nhất.`);
-  }, [activeSheet, calcEngine, canEditSheet, renderPivotTable, saveSnapshot, showToast, workbook]);
+  }, [activeSheet, calcEngine, canEditSheet, renderPivotTable, saveSnapshot, showToast]);
 
   const updateCell = (row: number, col: number, rawInput: string, commitSnapshot: boolean = true) => {
     if (!canEditSheet()) return;
@@ -1763,10 +1783,7 @@ const ExcelApp = () => {
 
   // Sync fontState from active cell on click
   const handleCellClickWithFont = (row: number, col: number, isMouseAction = false) => {
-    if (editingInitialValRef.current !== null) {
-      editingInitialValRef.current = null;
-      saveSnapshot();
-    }
+    if (!commitCellEdit(activeCellRef.current.row, activeCellRef.current.col)) return;
     setIsEditing(false);
     setContextMenuPos(null);
     
@@ -1806,10 +1823,7 @@ const ExcelApp = () => {
   };
 
   const handleCellNavigation = (dR: number, dC: number, shiftKey: boolean, ctrlKey: boolean) => {
-    if (editingInitialValRef.current !== null) {
-      editingInitialValRef.current = null;
-      saveSnapshot();
-    }
+    if (!commitCellEdit(activeCellRef.current.row, activeCellRef.current.col)) return;
     setIsEditing(false);
     setContextMenuPos(null);
     
@@ -3886,7 +3900,15 @@ const ExcelApp = () => {
             defaultValue: sheet.name,
             onConfirm: (newName) => {
               if (newName && newName.trim() !== '') {
-                sheet.name = newName.trim();
+                const oldName = sheet.name;
+                const trimmedName = newName.trim();
+                sheet.name = trimmedName;
+                workbookRef.current.sheets.forEach(s => {
+                  if (!Array.isArray(s.pivotTables)) return;
+                  s.pivotTables.forEach(p => {
+                    if (p.sourceSheet === oldName) p.sourceSheet = sheet.id;
+                  });
+                });
                 saveSnapshot();
                 setIsModifiedIndicator(true);
                 FileEngine.markModified();
@@ -4135,18 +4157,17 @@ const ExcelApp = () => {
                   reader.onload = () => {
                     const text = typeof reader.result === 'string' ? reader.result : '';
                     if (!text) return;
-                    const delim = file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',';
-                    const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').filter(l => l.length > 0);
-                    calcEngine.setWorkbook(workbook);
-                    lines.forEach((line, rIdx) => {
-                      const cols = line.split(delim).map(c => c.replace(/^"|"$/g, '').trim());
+                    const delim = file.name.toLowerCase().endsWith('.tsv') ? '\t' : CsvParser.detectDelimiter(text);
+                    const rows = CsvParser.parseToRows(text, delim);
+                    calcEngine.setWorkbook(workbookRef.current);
+                    rows.forEach((cols, rIdx) => {
                       cols.forEach((val, cIdx) => {
                         calcEngine.updateCell(activeSheet, activeCell.row + rIdx, activeCell.col + cIdx, val);
                       });
                     });
                     saveSnapshot();
                     setVersion(v => v + 1);
-                    showToast(`Đã nhập ${lines.length} dòng từ ${file.name}`);
+                    showToast(`Đã nhập ${rows.length} dòng từ ${file.name}`);
                   };
                   reader.readAsText(file, 'utf-8');
                 };
@@ -4334,7 +4355,7 @@ const ExcelApp = () => {
           <div className="flex items-center gap-2 truncate">
             <span className="font-semibold">📊 PivotTable động ({activeSheet.pivotTables.length})</span>
             <span className="text-blue-700 truncate">
-              Nguồn: {activeSheet.pivotTables.map(p => `${p.sourceSheet}!${p.sourceRange}`).join(', ')}
+              Nguồn: {activeSheet.pivotTables.map(p => `${workbook.sheets.find(s => s.id === p.sourceSheet || s.name === p.sourceSheet)?.name || p.sourceSheet}!${p.sourceRange}`).join(', ')}
             </span>
           </div>
           <button
@@ -4491,6 +4512,7 @@ const ExcelApp = () => {
                   key={r}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    if (!commitCellEdit(activeCellRef.current.row, activeCellRef.current.col)) return;
                     setIsEditing(false);
                     if (e.shiftKey) {
                       setSelectionRange(prev => ({ start: prev?.start || { row: activeCell.row, col: 1 }, end: { row: r, col: colCount } }));
@@ -4543,6 +4565,7 @@ const ExcelApp = () => {
                         key={i}
                         onMouseDown={(e) => {
                           e.preventDefault();
+                          if (!commitCellEdit(activeCellRef.current.row, activeCellRef.current.col)) return;
                           setIsEditing(false);
                           if (e.shiftKey) {
                             setSelectionRange(prev => ({ start: prev?.start || { row: 1, col: activeCell.col }, end: { row: rowCount, col: c } }));
@@ -5439,20 +5462,48 @@ const ExcelApp = () => {
             headers={headers}
             onClose={() => setIsPivotTableOpen(false)}
             onCreate={(cfg) => {
-              if (cfg.locationType === 'existing' && !canEditSheet()) return;
+              if (cfg.locationType === 'existing' && !canEditSheet()) return false;
               const parts = cfg.range.replace(/.*!/, '').split(':');
               const sRef = parseRef(parts[0] || '');
               const eRef = parseRef(parts[1] || parts[0] || '');
-              if (!sRef || !eRef) return;
-              const targetSheet = cfg.locationType === 'new'
-                ? workbook.addSheet(`Pivot_${workbook.sheets.length + 1}`)
-                : activeSheet;
+              if (!sRef || !eRef) return false;
+              const sr = Math.min(sRef.row, eRef.row), er = Math.max(sRef.row, eRef.row);
+              const sc = Math.min(sRef.col, eRef.col), ec = Math.max(sRef.col, eRef.col);
               const dest = cfg.locationType === 'new'
                 ? { row: 1, col: 1 }
                 : (parseRef(cfg.location.replace(/.*!/, '')) || { row: 1, col: maxC + 2 });
+
+              if (cfg.locationType === 'existing') {
+                const rowColIdx = Math.min(ec, sc + Math.max(0, cfg.rowColIndex));
+                const rowKeySet = new Set<string>();
+                const colKeySet = new Set<string>();
+                const hasCol = typeof cfg.colColIndex === 'number' && cfg.colColIndex >= 0;
+                const colFieldIdx = hasCol ? Math.min(ec, sc + cfg.colColIndex!) : -1;
+                for (let r = sr + 1; r <= er; r++) {
+                  const rv = activeSheet.getCell(r, rowColIdx).value;
+                  rowKeySet.add(rv === null || rv === undefined || String(rv).trim() === '' ? '(Trống)' : String(rv).trim());
+                  if (hasCol) {
+                    const cv = activeSheet.getCell(r, colFieldIdx).value;
+                    colKeySet.add(cv === null || cv === undefined || String(cv).trim() === '' ? '(Trống)' : String(cv).trim());
+                  }
+                }
+                const estRows = Math.max(2, rowKeySet.size + 2);
+                const estCols = hasCol ? Math.max(2, colKeySet.size + 2) : 2;
+                const tr1 = dest.row, tr2 = dest.row + estRows - 1;
+                const tc1 = dest.col, tc2 = dest.col + estCols - 1;
+                const overlaps = !(tr2 < sr || tr1 > er || tc2 < sc || tc1 > ec);
+                if (overlaps) {
+                  showToast('⛔ Vị trí đặt PivotTable không được chồng lấn lên vùng dữ liệu nguồn.');
+                  return false;
+                }
+              }
+
+              const targetSheet = cfg.locationType === 'new'
+                ? workbookRef.current.addSheet(`Pivot_${workbookRef.current.sheets.length + 1}`)
+                : activeSheet;
               const def: PivotTableDefinition = {
                 id: `pivot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                sourceSheet: activeSheet.name,
+                sourceSheet: activeSheet.id,
                 sourceRange: cfg.range.replace(/.*!/, '').trim(),
                 rowField: cfg.rowColIndex,
                 colField: cfg.colColIndex ?? null,
@@ -5464,15 +5515,18 @@ const ExcelApp = () => {
               if (!Array.isArray(targetSheet.pivotTables)) targetSheet.pivotTables = [];
               targetSheet.pivotTables.push(def);
               renderPivotTable(targetSheet, def);
+              calcEngine.setWorkbook(workbookRef.current);
+              calcEngine.rebuildAndRecalculate(targetSheet);
               if (cfg.locationType === 'new') {
                 setActiveSheetId(targetSheet.id);
                 setSheetsVersion(v => v + 1);
+              } else {
+                saveSnapshot();
               }
-              saveSnapshot();
               setIsModifiedIndicator(true);
               FileEngine.markModified();
               setVersion(v => v + 1);
-              showToast(`Đã tạo PivotTable từ ${def.sourceSheet}!${def.sourceRange}. Bấm "Làm mới Pivot" bất cứ lúc nào để cập nhật.`);
+              showToast(`Đã tạo PivotTable từ ${activeSheet.name}!${def.sourceRange}. Bấm "Làm mới Pivot" bất cứ lúc nào để cập nhật.`);
             }}
           />
         );

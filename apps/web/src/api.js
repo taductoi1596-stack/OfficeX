@@ -4,22 +4,40 @@ const API_BASE =
 
 const KEY_ACCESS = 'talos_web_access';
 const KEY_REFRESH = 'talos_web_refresh';
+const KEY_USER_ID = 'talos_web_user_id';
 
-export function getTokens() {
-  return {
-    access: localStorage.getItem(KEY_ACCESS) || '',
-    refresh: localStorage.getItem(KEY_REFRESH) || '',
-  };
+function decodeJwtSub(token) {
+  if (!token || typeof token !== 'string') return '';
+  const parts = token.split('.');
+  if (parts.length < 2) return '';
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
+    return typeof payload?.sub === 'string' ? payload.sub : '';
+  } catch {
+    return '';
+  }
 }
 
-export function setTokens(access, refresh) {
+export function getTokens() {
+  const access = localStorage.getItem(KEY_ACCESS) || '';
+  const refresh = localStorage.getItem(KEY_REFRESH) || '';
+  const userId = localStorage.getItem(KEY_USER_ID) || decodeJwtSub(access);
+  return { access, refresh, userId };
+}
+
+export function setTokens(access, refresh, userId) {
   if (access) localStorage.setItem(KEY_ACCESS, access);
   if (refresh) localStorage.setItem(KEY_REFRESH, refresh);
+  const resolvedUserId = userId || decodeJwtSub(access);
+  if (resolvedUserId) localStorage.setItem(KEY_USER_ID, String(resolvedUserId));
 }
 
 export function clearTokens() {
   localStorage.removeItem(KEY_ACCESS);
   localStorage.removeItem(KEY_REFRESH);
+  localStorage.removeItem(KEY_USER_ID);
 }
 
 function unwrap(json) {
@@ -37,7 +55,7 @@ function errMsg(json, status) {
 }
 
 async function rawRequest(path, opts = {}, retry = true) {
-  const { access, refresh } = getTokens();
+  const { access, refresh, userId } = getTokens();
   const headers = {
     'Content-Type': 'application/json',
     ...(opts.headers || {}),
@@ -51,21 +69,24 @@ async function rawRequest(path, opts = {}, retry = true) {
   });
 
   if (res.status === 401 && retry && refresh) {
-    try {
-      const r = await fetch(`${API_BASE}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: refresh }),
-      });
-      if (r.ok) {
-        const d = unwrap(await r.json());
-        if (d?.accessToken && d?.refreshToken) {
-          setTokens(d.accessToken, d.refreshToken);
-          return rawRequest(path, opts, false);
+    const resolvedUserId = userId || decodeJwtSub(access);
+    if (resolvedUserId) {
+      try {
+        const r = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: resolvedUserId, refreshToken: refresh }),
+        });
+        if (r.ok) {
+          const d = unwrap(await r.json());
+          if (d?.accessToken && d?.refreshToken) {
+            setTokens(d.accessToken, d.refreshToken, d?.user?.id || resolvedUserId);
+            return rawRequest(path, opts, false);
+          }
         }
+      } catch {
+        // fall through
       }
-    } catch {
-      // fall through
     }
     clearTokens();
   }
@@ -89,12 +110,12 @@ export const WebApi = {
   health: () => rawRequest('/health'),
   login: async (email, password) => {
     const d = await rawRequest('/auth/login', { method: 'POST', body: { email, password } }, false);
-    if (d?.accessToken) setTokens(d.accessToken, d.refreshToken);
+    if (d?.accessToken) setTokens(d.accessToken, d.refreshToken, d?.user?.id);
     return d;
   },
   register: async (displayName, email, password) => {
     const d = await rawRequest('/auth/register', { method: 'POST', body: { displayName, email, password } }, false);
-    if (d?.accessToken) setTokens(d.accessToken, d.refreshToken);
+    if (d?.accessToken) setTokens(d.accessToken, d.refreshToken, d?.user?.id);
     return d;
   },
   forgotPassword: (email) =>
@@ -110,7 +131,10 @@ export const WebApi = {
   },
   me: () => rawRequest('/users/me'),
   licenseStatus: () => rawRequest('/license/status'),
-  plans: () => rawRequest('/license/plans'),
+  plans: async () => {
+    const res = await rawRequest('/license/status');
+    return Array.isArray(res?.plans) ? res.plans : [];
+  },
   createPayment: (planId) => rawRequest('/payments', { method: 'POST', body: { planId } }),
   confirmPayment: (id) => rawRequest(`/payments/${encodeURIComponent(id)}/confirm-sent`, { method: 'POST' }),
   listDocs: () => rawRequest('/documents'),

@@ -163,6 +163,10 @@ export class Worksheet {
         end: { row: t.range.end.row >= atRow ? t.range.end.row + 1 : t.range.end.row, col: t.range.end.col },
       },
     }));
+    this.pivotTables = this.pivotTables.map(p => ({
+      ...p,
+      targetRow: p.targetRow >= atRow ? p.targetRow + 1 : p.targetRow,
+    }));
   }
 
   /** Shift all rows > atRow up by 1 (delete row atRow) */
@@ -198,6 +202,12 @@ export class Worksheet {
           end: { row: t.range.end.row > atRow ? t.range.end.row - 1 : (t.range.end.row === atRow ? atRow - 1 : t.range.end.row), col: t.range.end.col },
         },
       }));
+    this.pivotTables = this.pivotTables
+      .filter(p => !(p.targetRow === atRow && (p.lastRowCount || 1) <= 1))
+      .map(p => ({
+        ...p,
+        targetRow: p.targetRow > atRow ? p.targetRow - 1 : p.targetRow,
+      }));
   }
 
   /** Shift all cols >= atCol right by 1 (insert empty column before atCol) */
@@ -224,6 +234,10 @@ export class Worksheet {
         start: { row: t.range.start.row, col: t.range.start.col >= atCol ? t.range.start.col + 1 : t.range.start.col },
         end: { row: t.range.end.row, col: t.range.end.col >= atCol ? t.range.end.col + 1 : t.range.end.col },
       },
+    }));
+    this.pivotTables = this.pivotTables.map(p => ({
+      ...p,
+      targetCol: p.targetCol >= atCol ? p.targetCol + 1 : p.targetCol,
     }));
   }
 
@@ -256,6 +270,12 @@ export class Worksheet {
           start: { row: t.range.start.row, col: t.range.start.col > atCol ? t.range.start.col - 1 : t.range.start.col },
           end: { row: t.range.end.row, col: t.range.end.col > atCol ? t.range.end.col - 1 : (t.range.end.col === atCol ? atCol - 1 : t.range.end.col) },
         },
+      }));
+    this.pivotTables = this.pivotTables
+      .filter(p => !(p.targetCol === atCol && (p.lastColCount || 1) <= 1))
+      .map(p => ({
+        ...p,
+        targetCol: p.targetCol > atCol ? p.targetCol - 1 : p.targetCol,
       }));
   }
 
@@ -319,40 +339,74 @@ export class Workbook {
     return JSON.stringify(data);
   }
 
-  public static deserialize(json: string): Workbook {
-    const wb = new Workbook();
+  public static tryDeserialize(json: string): Workbook | null {
     try {
-      const data = JSON.parse(json);
-      wb.id = data.id || wb.id;
-      wb.activeSheetId = data.activeSheetId;
-      if (data.sheets && data.sheets.length > 0) {
-        wb.sheets = data.sheets.map((sData: any) => {
-          const sheet = new Worksheet(sData.name);
-          sheet.id = sData.id;
-          sheet.mergedCells = sData.mergedCells || [];
-          sheet.tables = sData.tables || [];
-          sheet.pivotTables = sData.pivotTables || [];
-          sheet.shapes = sData.shapes || [];
-          sheet.charts = sData.charts || [];
-          sheet.hiddenRows = new Set(sData.hiddenRows || []);
-          
-          const cellsMap = new Map<string, Cell>();
-          if (sData.cells) {
-            sData.cells.forEach(([key, cellData]: [string, any]) => {
-              const cell = new Cell(cellData.row, cellData.col);
-              cell.value = cellData.value;
-              cell.formula = cellData.formula;
-              cell.format = cellData.format || {};
-              cellsMap.set(key, cell);
-            });
-          }
-          sheet.setCellsMap(cellsMap);
-          return sheet;
-        });
-      }
+      return Workbook.deserialize(json);
     } catch (e) {
       console.error('Failed to deserialize workbook', e);
+      return null;
     }
+  }
+
+  public static deserialize(json: string): Workbook {
+    const data = JSON.parse(json);
+    if (!data || typeof data !== 'object' || !Array.isArray(data.sheets) || data.sheets.length === 0) {
+      throw new Error('Invalid workbook JSON: missing non-empty sheets array');
+    }
+
+    const parsedSheets: Worksheet[] = data.sheets.map((sData: any) => {
+      if (!sData || typeof sData !== 'object' || typeof sData.name !== 'string') {
+        throw new Error('Invalid workbook JSON: malformed sheet entry');
+      }
+      const sheetName = sData.name.trim() || 'Sheet1';
+      const sheet = new Worksheet(sheetName);
+      sheet.id = typeof sData.id === 'string' && sData.id.trim() ? sData.id : uuidv4();
+      sheet.mergedCells = Array.isArray(sData.mergedCells) ? sData.mergedCells : [];
+      sheet.tables = Array.isArray(sData.tables) ? sData.tables : [];
+      sheet.pivotTables = Array.isArray(sData.pivotTables) ? sData.pivotTables : [];
+      sheet.shapes = Array.isArray(sData.shapes) ? sData.shapes : [];
+      sheet.charts = Array.isArray(sData.charts) ? sData.charts : [];
+      sheet.hiddenRows = new Set(Array.isArray(sData.hiddenRows) ? sData.hiddenRows : []);
+
+      const cellsMap = new Map<string, Cell>();
+      if (sData.cells !== undefined) {
+        if (!Array.isArray(sData.cells)) {
+          throw new Error('Invalid workbook JSON: sheet.cells must be an array');
+        }
+        for (const entry of sData.cells) {
+          if (!Array.isArray(entry) || entry.length < 2) {
+            throw new Error('Invalid workbook JSON: malformed cell entry');
+          }
+          const [key, cellData] = entry;
+          if (
+            typeof key !== 'string' ||
+            !cellData ||
+            typeof cellData !== 'object' ||
+            typeof cellData.row !== 'number' ||
+            typeof cellData.col !== 'number' ||
+            !Number.isFinite(cellData.row) ||
+            !Number.isFinite(cellData.col)
+          ) {
+            throw new Error('Invalid workbook JSON: malformed cell data');
+          }
+          const cell = new Cell(cellData.row, cellData.col);
+          cell.value = cellData.value;
+          cell.formula = cellData.formula ?? null;
+          cell.format = cellData.format && typeof cellData.format === 'object' ? cellData.format : {};
+          cellsMap.set(key, cell);
+        }
+      }
+      sheet.setCellsMap(cellsMap);
+      return sheet;
+    });
+
+    const wb = new Workbook();
+    wb.id = typeof data.id === 'string' && data.id.trim() ? data.id : wb.id;
+    wb.sheets = parsedSheets;
+    const requestedActive = typeof data.activeSheetId === 'string' ? data.activeSheetId : null;
+    wb.activeSheetId = parsedSheets.some(s => s.id === requestedActive)
+      ? requestedActive
+      : parsedSheets[0].id;
     return wb;
   }
 }

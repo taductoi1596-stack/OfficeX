@@ -18,6 +18,7 @@ export interface InkStroke {
   color: string;
   width: number;
   points: InkPoint[];
+  pageIdx?: number;
 }
 
 export interface DrawState {
@@ -32,8 +33,52 @@ export interface DrawState {
 
 const STORAGE_PREFIX = 'officex_word_ink_';
 
+function fnv1aHash(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36).padStart(7, '0');
+}
+
 function sanitizeDocKey(key: string): string {
-  return (key || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  const raw = key || 'default';
+  const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56);
+  return `${clean}_${fnv1aHash(raw)}`;
+}
+
+function distToSegment(p: InkPoint, a: InkPoint, b: InkPoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function strokeIntersectsEraser(stroke: InkStroke, eraserPoints: InkPoint[], eraserWidth: number): boolean {
+  if (!stroke.points.length || !eraserPoints.length) return false;
+  const threshold = (eraserWidth + stroke.width) / 2;
+
+  for (const ep of eraserPoints) {
+    if (stroke.points.length === 1) {
+      if (Math.hypot(ep.x - stroke.points[0].x, ep.y - stroke.points[0].y) <= threshold) return true;
+      continue;
+    }
+    for (let i = 0; i < stroke.points.length - 1; i++) {
+      if (distToSegment(ep, stroke.points[i], stroke.points[i + 1]) <= threshold) return true;
+    }
+  }
+  // Also check stroke points against eraser segments (handles fast eraser swipes)
+  for (let i = 0; i < eraserPoints.length - 1; i++) {
+    const a = eraserPoints[i];
+    const b = eraserPoints[i + 1];
+    for (const sp of stroke.points) {
+      if (distToSegment(sp, a, b) <= threshold) return true;
+    }
+  }
+  return false;
 }
 
 function loadStrokes(docKey: string): InkStroke[] {
@@ -42,14 +87,19 @@ function loadStrokes(docKey: string): InkStroke[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (s: any) =>
-        s &&
-        (s.tool === 'pen' || s.tool === 'highlighter' || s.tool === 'eraser') &&
-        typeof s.color === 'string' &&
-        typeof s.width === 'number' &&
-        Array.isArray(s.points)
-    );
+    return parsed
+      .filter(
+        (s: any) =>
+          s &&
+          (s.tool === 'pen' || s.tool === 'highlighter' || s.tool === 'eraser') &&
+          typeof s.color === 'string' &&
+          typeof s.width === 'number' &&
+          Array.isArray(s.points)
+      )
+      .map((s: any) => ({
+        ...s,
+        pageIdx: typeof s.pageIdx === 'number' && Number.isFinite(s.pageIdx) && s.pageIdx >= 0 ? Math.floor(s.pageIdx) : 0,
+      }));
   } catch {
     return [];
   }
@@ -62,8 +112,18 @@ function saveStrokes(docKey: string, strokes: InkStroke[]) {
     } else {
       localStorage.setItem(STORAGE_PREFIX + docKey, JSON.stringify(strokes));
     }
-  } catch {
-    // Ignore storage quota errors cleanly
+  } catch (err: any) {
+    const isQuota = err?.name === 'QuotaExceededError' || err?.code === 22 || err?.code === 1014;
+    if (isQuota) {
+      console.warn('[DrawStore] localStorage quota exceeded while saving ink strokes.', err);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('officex:draw-warning', {
+          detail: { code: 'QUOTA_EXCEEDED', message: 'Bộ nhớ cục bộ đã đầy — không thể lưu thêm nét vẽ mới.' },
+        }));
+      }
+    } else {
+      console.warn('[DrawStore] Failed to save ink strokes:', err);
+    }
   }
 }
 
@@ -138,8 +198,13 @@ class DrawStoreImpl {
 
   addStroke(stroke: Omit<InkStroke, 'id'>) {
     if (!stroke.points.length) return;
+    if (stroke.tool === 'eraser') {
+      this.eraseAtPoints(stroke.pageIdx ?? 0, stroke.points, stroke.width);
+      return;
+    }
     const item: InkStroke = {
       ...stroke,
+      pageIdx: typeof stroke.pageIdx === 'number' && stroke.pageIdx >= 0 ? Math.floor(stroke.pageIdx) : 0,
       id: `ink_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     };
     this.state.strokes = [...this.state.strokes, item];
@@ -147,9 +212,37 @@ class DrawStoreImpl {
     this.emit();
   }
 
-  undo() {
+  eraseAtPoints(pageIdx: number, eraserPoints: InkPoint[], eraserWidth: number): number {
+    if (!eraserPoints.length || this.state.strokes.length === 0) return 0;
+    const before = this.state.strokes.length;
+    const next = this.state.strokes.filter((s) => {
+      if ((s.pageIdx ?? 0) !== pageIdx) return true;
+      return !strokeIntersectsEraser(s, eraserPoints, eraserWidth);
+    });
+    const removed = before - next.length;
+    if (removed > 0) {
+      this.state.strokes = next;
+      saveStrokes(this.state.docKey, this.state.strokes);
+      this.emit();
+    }
+    return removed;
+  }
+
+  undo(pageIdx?: number) {
     if (this.state.strokes.length === 0) return;
-    this.state.strokes = this.state.strokes.slice(0, -1);
+    if (typeof pageIdx === 'number') {
+      let removeIdx = -1;
+      for (let i = this.state.strokes.length - 1; i >= 0; i--) {
+        if ((this.state.strokes[i].pageIdx ?? 0) === pageIdx) {
+          removeIdx = i;
+          break;
+        }
+      }
+      if (removeIdx === -1) return;
+      this.state.strokes = this.state.strokes.filter((_, i) => i !== removeIdx);
+    } else {
+      this.state.strokes = this.state.strokes.slice(0, -1);
+    }
     saveStrokes(this.state.docKey, this.state.strokes);
     this.emit();
   }

@@ -8,6 +8,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { FileEngine } from './FileEngine';
 import { EditorAPI } from '../editorApi';
+import { ReviewEngine } from '../review/ReviewEngine';
+import { parseEncryptedEnvelope } from '../utils/cryptoDoc';
 
 interface CloudDoc {
   id: string;
@@ -45,7 +47,12 @@ function isUnauthenticated(res: any): boolean {
   if (!res) return false;
   if (res.statusCode === 401) return true;
   const msg = String(res.message || res.error || '').toLowerCase();
-  return msg.includes('401') || msg.includes('unauthorized') || msg.includes('unauthenticated');
+  return (
+    msg.includes('401') ||
+    msg.includes('unauthorized') ||
+    msg.includes('unauthenticated') ||
+    msg.includes('no refresh token')
+  );
 }
 
 function normalizeDocList(raw: any): CloudDoc[] {
@@ -68,6 +75,7 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
   const authApi = getAuthApi();
 
   const [authRequired, setAuthRequired] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
@@ -100,9 +108,12 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
         const st = await authApi.status();
         if (st && st.authenticated === false) {
           setAuthRequired(true);
+          setCurrentUserId(null);
           setDocs([]);
           return;
         }
+        const uid = st?.user?.id || st?.userId || st?.data?.user?.id || null;
+        if (uid) setCurrentUserId(String(uid));
       }
       const res = await docsApi.list();
       if (!res?.success) {
@@ -156,12 +167,16 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
   const handleLogout = async () => {
     try {
       await authApi?.logout?.();
-      setAuthRequired(true);
-      setDocs([]);
-      setShareTarget(null);
-      setCollaborators([]);
-      setStatusMsg({ type: 'ok', text: 'Đã đăng xuất khỏi Cloud.' });
     } catch {}
+    setAuthRequired(true);
+    setCurrentUserId(null);
+    setDocs([]);
+    setShareTarget(null);
+    setCollaborators([]);
+    setCloudDocId(null);
+    setCloudUpdatedAt(null);
+    FileEngine.setCloudMeta(null, null);
+    setStatusMsg({ type: 'ok', text: 'Đã đăng xuất khỏi Cloud.' });
   };
 
   const buildCloudPayloadContent = () => {
@@ -218,6 +233,19 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
 
   const handleOpenCloudDoc = async (doc: CloudDoc) => {
     if (!docsApi) return;
+    if (doc.type && String(doc.type).toUpperCase() !== 'WORD') {
+      setStatusMsg({
+        type: 'err',
+        text: `Không thể mở tài liệu loại "${doc.type}" trong Word. Chỉ hỗ trợ tài liệu WORD.`,
+      });
+      return;
+    }
+    if (FileEngine.isModified()) {
+      const confirmed = window.confirm(
+        'Tài liệu hiện tại có thay đổi chưa lưu. Bỏ các thay đổi này và mở tài liệu Cloud?'
+      );
+      if (!confirmed) return;
+    }
     setLoading(true);
     setStatusMsg(null);
     try {
@@ -231,8 +259,26 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
         return;
       }
       const fetched = res.data || doc;
-      const legacy = EditorAPI.getLegacy();
+      if (fetched.type && String(fetched.type).toUpperCase() !== 'WORD') {
+        setStatusMsg({
+          type: 'err',
+          text: `Không thể mở tài liệu loại "${fetched.type}" trong Word. Chỉ hỗ trợ tài liệu WORD.`,
+        });
+        return;
+      }
       const content = fetched.content;
+      const isEncrypted =
+        Boolean(parseEncryptedEnvelope(content)) ||
+        (content && typeof content === 'object' && typeof content.text === 'string' && Boolean(parseEncryptedEnvelope(content.text)));
+      if (isEncrypted) {
+        setStatusMsg({
+          type: 'err',
+          text: 'Tài liệu Cloud này đang được mã hóa (.oxdoc). Vui lòng tải tệp về và mở cục bộ để giải mã bằng mật khẩu.',
+        });
+        return;
+      }
+
+      const legacy = EditorAPI.getLegacy();
       if (content && typeof content === 'object' && Array.isArray(content.paras)) {
         if (legacy?.setDocModel) legacy.setDocModel(content);
         else legacy?.setContent?.(JSON.stringify(content));
@@ -244,11 +290,16 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
         legacy?.setContent?.('');
       }
       const nextTitle = fetched.title || doc.title || 'Cloud Document';
-      FileEngine.updateProperties({ title: nextTitle, name: nextTitle, path: null });
-      FileEngine.setCloudMeta(fetched.id || doc.id, fetched.updatedAt || null);
-      FileEngine.resetModified();
-      setCloudDocId(fetched.id || doc.id);
-      setCloudUpdatedAt(fetched.updatedAt || null);
+      const nextCloudId = fetched.id || doc.id;
+      const nextUpdatedAt = fetched.updatedAt || null;
+      ReviewEngine.setReadOnly(false);
+      FileEngine.markCloudDocumentOpened({
+        cloudDocId: nextCloudId,
+        title: nextTitle,
+        updatedAt: nextUpdatedAt,
+      });
+      setCloudDocId(nextCloudId);
+      setCloudUpdatedAt(nextUpdatedAt);
       setDocTitle(nextTitle);
       onClose();
     } catch (err: any) {
@@ -427,9 +478,30 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
     );
   }
 
-  const filteredDocs = docs.filter((d) =>
-    !search.trim() || String(d.title || '').toLowerCase().includes(search.trim().toLowerCase())
-  );
+  const filteredDocs = docs.filter((d) => {
+    const isWordDoc = !d.type || String(d.type).toUpperCase() === 'WORD';
+    if (!isWordDoc) return false;
+    return !search.trim() || String(d.title || '').toLowerCase().includes(search.trim().toLowerCase());
+  });
+
+  const explicitShareRole =
+    (shareTarget as any)?.role ||
+    (shareTarget as any)?.userRole ||
+    (shareTarget as any)?.permission ||
+    null;
+  const myCollabEntry = currentUserId
+    ? collaborators.find((c) => c.userId === currentUserId || c.user?.id === currentUserId)
+    : undefined;
+  const resolvedShareRole =
+    explicitShareRole ||
+    myCollabEntry?.role ||
+    (currentUserId && shareTarget?.ownerId
+      ? shareTarget.ownerId === currentUserId
+        ? 'OWNER'
+        : 'VIEWER'
+      : null);
+  const canManageShares =
+    resolvedShareRole === null ? true : String(resolvedShareRole).toUpperCase() === 'OWNER';
 
   return (
     <div style={{ display: 'flex', gap: 24, flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -589,33 +661,39 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
               <div style={{ fontSize: 13, fontWeight: 700, color: '#1E293B', marginTop: 2 }}>{shareTarget.title}</div>
             </div>
 
-            <form onSubmit={handleShare} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <input
-                type="email"
-                required
-                value={shareEmail}
-                onChange={(e) => setShareEmail(e.target.value)}
-                placeholder="Email người nhận..."
-                style={{ padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, outline: 'none' }}
-              />
-              <div style={{ display: 'flex', gap: 8 }}>
-                <select
-                  value={shareRole}
-                  onChange={(e) => setShareRole(e.target.value as 'VIEWER' | 'EDITOR')}
-                  style={{ flex: 1, padding: '6px 8px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, background: '#fff' }}
-                >
-                  <option value="VIEWER">VIEWER (Chỉ xem)</option>
-                  <option value="EDITOR">EDITOR (Chỉnh sửa)</option>
-                </select>
-                <button
-                  type="submit"
-                  disabled={shareBusy}
-                  style={{ padding: '6px 14px', borderRadius: 6, border: 'none', background: '#107C41', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', opacity: shareBusy ? 0.6 : 1 }}
-                >
-                  {shareBusy ? '...' : 'Chia sẻ'}
-                </button>
+            {canManageShares ? (
+              <form onSubmit={handleShare} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <input
+                  type="email"
+                  required
+                  value={shareEmail}
+                  onChange={(e) => setShareEmail(e.target.value)}
+                  placeholder="Email người nhận..."
+                  style={{ padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, outline: 'none' }}
+                />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <select
+                    value={shareRole}
+                    onChange={(e) => setShareRole(e.target.value as 'VIEWER' | 'EDITOR')}
+                    style={{ flex: 1, padding: '6px 8px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, background: '#fff' }}
+                  >
+                    <option value="VIEWER">VIEWER (Chỉ xem)</option>
+                    <option value="EDITOR">EDITOR (Chỉnh sửa)</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={shareBusy}
+                    style={{ padding: '6px 14px', borderRadius: 6, border: 'none', background: '#107C41', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', opacity: shareBusy ? 0.6 : 1 }}
+                  >
+                    {shareBusy ? '...' : 'Chia sẻ'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div style={{ padding: '8px 10px', borderRadius: 8, background: '#FFFBEB', border: '1px solid #FDE68A', fontSize: 11, color: '#92400E' }}>
+                Chỉ chủ sở hữu (OWNER) mới có quyền mời hoặc gỡ cộng tác viên.
               </div>
-            </form>
+            )}
 
             <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase', marginTop: 4 }}>
               Danh sách quyền ({collaborators.length})
@@ -655,7 +733,7 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
                         }}>
                           {c.role}
                         </span>
-                        {c.role !== 'OWNER' && (
+                        {canManageShares && c.role !== 'OWNER' && (
                           <button
                             onClick={() => handleRemoveCollaborator(c.userId, label)}
                             title="Gỡ quyền"

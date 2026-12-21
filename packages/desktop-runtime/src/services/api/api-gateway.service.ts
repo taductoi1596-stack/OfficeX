@@ -8,6 +8,7 @@ export class ApiGatewayService {
   private client: OfficeXApiClient;
   private accessToken: string | null = null;
   private refreshToken: string | null = null;
+  private authEpoch = 0;
 
   constructor(private readonly logger: ILogger) {
     this.client = new OfficeXApiClient({
@@ -30,9 +31,28 @@ export class ApiGatewayService {
     return this.client;
   }
 
+  public getAuthEpoch(): number {
+    return this.authEpoch;
+  }
+
+  public bumpAuthEpoch(): number {
+    this.authEpoch += 1;
+    return this.authEpoch;
+  }
+
   public setTokens(accessToken: string, refreshToken: string) {
+    this.authEpoch += 1;
     this.accessToken = accessToken;
     this.refreshToken = refreshToken;
+  }
+
+  public setTokensIfEpoch(accessToken: string, refreshToken: string, expectedEpoch: number): boolean {
+    if (expectedEpoch !== this.authEpoch) {
+      return false;
+    }
+    this.accessToken = accessToken;
+    this.refreshToken = refreshToken;
+    return true;
   }
 
   public getAccessToken(): string | null {
@@ -48,6 +68,7 @@ export class ApiGatewayService {
   }
 
   public clearTokens() {
+    this.authEpoch += 1;
     this.accessToken = null;
     this.refreshToken = null;
   }

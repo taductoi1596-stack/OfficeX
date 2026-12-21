@@ -214,6 +214,7 @@ function WordEditor() {
   const [decryptPrompt, setDecryptPrompt] = useState<{
     fileName: string;
     errorMessage?: string;
+    mode?: 'decrypt' | 'encrypt';
     resolve: (pwd: string | null) => void;
   } | null>(null);
   const [decryptInput, setDecryptInput] = useState('');
@@ -378,20 +379,35 @@ function WordEditor() {
 
     RibbonController.refresh();
 
-    const unsubFileSaved = FileEngine.on('file:saved', () => setIsDirty(false));
-    const unsubFileNew = FileEngine.on('file:new', () => {
+    const unsubFileSaved = FileEngine.on('file:saved', (file: any) => {
+      setIsDirty(false);
+      if (file?.path) {
+        ReviewEngine.setDocumentKey(file.path);
+        DrawStore.setDocKey(file.path);
+      } else if (file?.cloudDocId) {
+        const ck = `cloud:${file.cloudDocId}`;
+        ReviewEngine.setDocumentKey(ck);
+        DrawStore.setDocKey(ck);
+      }
+    });
+    const unsubFileNew = FileEngine.on('file:new', (file: any) => {
       setIsDirty(false);
       lastTrackedTextRef.current = '';
-      ReviewEngine.setDocumentKey('Document 1');
+      const freshKey = file?.documentId || `new_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      ReviewEngine.setDocumentKey(freshKey);
       ReviewEngine.resetChangesForCurrentDoc();
+      DrawStore.setDocKey(freshKey);
+      DrawStore.clear();
     });
     const unsubFileModified = FileEngine.on('file:modified', () => setIsDirty(true));
     const unsubFileOpened = FileEngine.on('file:opened', (ev: any) => {
       setIsDirty(false);
       lastTrackedTextRef.current = FileEngine.getFullDocumentText();
-      const file = ev?.file || FileEngine.getCurrentFile?.();
-      ReviewEngine.setDocumentKey(file?.path || file?.name || 'default');
+      const file = ev?.file || ev || FileEngine.getCurrentFile?.();
+      const openKey = file?.path || (file?.cloudDocId ? `cloud:${file.cloudDocId}` : file?.documentId || file?.name || 'default');
+      ReviewEngine.setDocumentKey(openKey);
       ReviewEngine.resetChangesForCurrentDoc();
+      DrawStore.setDocKey(openKey);
     });
 
     AIProviderManager.initialize().then(() => {
@@ -761,10 +777,10 @@ function WordEditor() {
         lastTrackedTextRef.current = e.text;
       }
     });
-    FileEngine.setDecryptPasswordPrompter(({ fileName, errorMessage }) => {
+    FileEngine.setDecryptPasswordPrompter(({ fileName, errorMessage, mode }) => {
       return new Promise<string | null>((resolve) => {
         setDecryptInput('');
-        setDecryptPrompt({ fileName, errorMessage, resolve });
+        setDecryptPrompt({ fileName, errorMessage, mode, resolve });
       });
     });
     const unsubAiView = ViewEngine.on('AIViewOpened', () => {
@@ -959,12 +975,17 @@ function WordEditor() {
           }
           const deleted = prevText.slice(start, prevEnd);
           const inserted = nowText.slice(start, nowEnd);
+          // Shift pending change offsets when an edit (including whitespace-only edits)
+          // occurs strictly before existing tracked changes.
+          ReviewEngine.shiftOffsetsForEdit(start, deleted.length, inserted.length);
           if (deleted.trim()) {
             ReviewEngine.recordChange('delete', deleted, 'Talos User', {
               beforeText: deleted,
               afterText: '',
               rangeStart: start,
               rangeEnd: start,
+              contextBefore: prevText.slice(Math.max(0, start - 16), start),
+              contextAfter: prevText.slice(prevEnd, prevEnd + 16),
             });
           }
           if (inserted.trim()) {
@@ -973,6 +994,8 @@ function WordEditor() {
               afterText: inserted,
               rangeStart: start,
               rangeEnd: nowEnd,
+              contextBefore: nowText.slice(Math.max(0, start - 16), start),
+              contextAfter: nowText.slice(nowEnd, nowEnd + 16),
             });
           }
           lastTrackedTextRef.current = nowText;
@@ -996,10 +1019,20 @@ function WordEditor() {
   }, [showToast]);
 
   useEffect(() => {
-    const key = docPath || docName || 'default';
-    ReviewEngine.setDocumentKey(key);
-    DrawStore.setDocKey(key);
-  }, [docPath, docName]);
+    const onDrawWarn = (e: Event) => {
+      const msg = (e as CustomEvent)?.detail?.message;
+      if (msg) showToast(String(msg));
+    };
+    window.addEventListener('officex:draw-warning', onDrawWarn);
+    return () => window.removeEventListener('officex:draw-warning', onDrawWarn);
+  }, [showToast]);
+
+  useEffect(() => {
+    const cur = FileEngine.getCurrentFile();
+    const initialKey = cur?.path || (cur?.cloudDocId ? `cloud:${cur.cloudDocId}` : cur?.documentId || 'default');
+    ReviewEngine.setDocumentKey(initialKey);
+    DrawStore.setDocKey(initialKey);
+  }, []);
 
   useEffect(() => {
     if (activeTab !== 'draw' && DrawStore.getState().tool !== 'select') {
@@ -1018,7 +1051,7 @@ function WordEditor() {
         <div className="flex items-center gap-2">
           <IconWord size={20} />
           <button
-            onClick={() => promptFolderSave()}
+            onClick={() => exec('WORD.FILE.SAVE_AS')}
             className="flex items-center gap-2 hover:bg-white/20 px-2 py-0.5 rounded transition-colors text-left"
             title="Nhấn để đổi tên hoặc chọn thư mục lưu khác"
           >
@@ -1124,11 +1157,9 @@ function WordEditor() {
         subtitle={folderDialogConfig.subtitle}
         initialFileName={folderDialogConfig.initialFileName}
         initialFolder={folderDialogConfig.initialFolder}
-        onSave={(fullPath, fileName) => {
+        onSave={(fullPath, _fileName) => {
           setShowFolderDialog(false);
           folderDialogConfig.resolve?.(fullPath);
-          setDocPath(fullPath);
-          setDocName(fileName);
         }}
         onDismiss={() => {
           setShowFolderDialog(false);
@@ -1413,10 +1444,14 @@ function WordEditor() {
         <div className="fixed inset-0 z-[10001] bg-black/50 flex items-center justify-center p-4 no-print">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl w-full max-w-md p-5">
             <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 mb-1">
-              🔒 Mở tệp được mã hóa
+              {decryptPrompt.mode === 'encrypt' ? '🔒 Đặt mật khẩu mã hóa (.oxdoc)' : '🔒 Mở tệp được mã hóa'}
             </h3>
             <p className="text-xs text-slate-500 mb-3">
-              Tệp <b>{decryptPrompt.fileName}</b> được bảo vệ bằng mật khẩu (AES-GCM 256-bit). Nhập mật khẩu để giải mã:
+              {decryptPrompt.mode === 'encrypt' ? (
+                <>Đặt mật khẩu (tối thiểu 4 ký tự) để mã hóa tệp <b>{decryptPrompt.fileName}</b> bằng AES-GCM 256-bit:</>
+              ) : (
+                <>Tệp <b>{decryptPrompt.fileName}</b> được bảo vệ bằng mật khẩu (AES-GCM 256-bit). Nhập mật khẩu để giải mã:</>
+              )}
             </p>
             {decryptPrompt.errorMessage && (
               <div className="mb-3 px-3 py-2 rounded border border-red-200 bg-red-50 text-red-700 text-xs">
@@ -1426,6 +1461,12 @@ function WordEditor() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (decryptPrompt.mode === 'encrypt' && decryptInput.length < 4) {
+                  setDecryptPrompt((prev) =>
+                    prev ? { ...prev, errorMessage: 'Mật khẩu phải có ít nhất 4 ký tự.' } : prev
+                  );
+                  return;
+                }
                 const res = decryptPrompt.resolve;
                 const val = decryptInput;
                 setDecryptPrompt(null);
@@ -1438,7 +1479,7 @@ function WordEditor() {
                 type="password"
                 value={decryptInput}
                 onChange={(e) => setDecryptInput(e.target.value)}
-                placeholder="Nhập mật khẩu..."
+                placeholder={decryptPrompt.mode === 'encrypt' ? 'Nhập mật khẩu bảo vệ (≥ 4 ký tự)...' : 'Nhập mật khẩu...'}
                 className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 mb-4"
               />
               <div className="flex justify-end gap-2">
@@ -1458,7 +1499,7 @@ function WordEditor() {
                   type="submit"
                   className="px-4 py-1.5 text-xs rounded bg-blue-600 text-white font-semibold hover:bg-blue-700"
                 >
-                  Giải mã & Mở
+                  {decryptPrompt.mode === 'encrypt' ? 'Mã hóa & Lưu' : 'Giải mã & Mở'}
                 </button>
               </div>
             </form>

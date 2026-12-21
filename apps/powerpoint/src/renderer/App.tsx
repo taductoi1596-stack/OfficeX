@@ -275,16 +275,16 @@ function buildAudienceSlideHtml(slide: Slide, slideW: number, slideH: number): s
               .map(c => {
                 const text = typeof c === 'object' ? (c as any)?.text ?? '' : c ?? '';
                 const bg = ri === 0 ? '#f1f5f9' : '#ffffff';
-                return `<td style="border:1px solid ${safeCssValue(f.borderColor, '#cbd5e1')};padding:6px;text-align:center;background:${bg};font-weight:${ri === 0 ? 'bold' : 'normal'};color:${safeCssValue(f.color, '#0f172a')};">${escSafeHtml(text)}</td>`;
+                return `<td style="border:1px solid ${escSafeHtml(safeCssValue(f.borderColor, '#cbd5e1'))};padding:6px;text-align:center;background:${bg};font-weight:${ri === 0 ? 'bold' : 'normal'};color:${escSafeHtml(safeCssValue(f.color, '#0f172a'))};">${escSafeHtml(text)}</td>`;
               })
               .join('')}</tr>`;
           })
           .join('');
-        return `<table style="${basePos}border-collapse:collapse;font-family:${safeCssValue(f.fontFamily, 'Inter')},sans-serif;font-size:${Number(f.fontSize) || 13}px;background:${safeCssValue(f.fillColor, '#fff')};"><tbody>${rowsHtml}</tbody></table>`;
+        return `<table style="${basePos}border-collapse:collapse;font-family:${escSafeHtml(safeCssValue(f.fontFamily, 'Inter'))},sans-serif;font-size:${Number(f.fontSize) || 13}px;background:${escSafeHtml(safeCssValue(f.fillColor, '#fff'))};"><tbody>${rowsHtml}</tbody></table>`;
       }
 
-      const fill = safeCssValue(f.fillGradient || f.fillColor, 'transparent');
-      const stroke = safeCssValue(f.borderColor, 'transparent');
+      const fill = escSafeHtml(safeCssValue(f.fillGradient || f.fillColor, 'transparent'));
+      const stroke = escSafeHtml(safeCssValue(f.borderColor, 'transparent'));
       const strokeW = Math.max(0, Number(f.borderWidth) || 0);
       const radius =
         s.type === 'circle' || s.type === 'ellipse'
@@ -298,12 +298,12 @@ function buildAudienceSlideHtml(slide: Slide, slideW: number, slideH: number): s
         const vb = safeCssValue(f.customSvgViewBox, '0 0 100 100');
         const safePath = String(f.customSvgPath).replace(/[^MmLlHhVvCcSsQqTtAaZz0-9.,+\-\s]/g, '');
         if (safePath) {
-          svgBg = `<svg viewBox="${escSafeHtml(vb)}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><path d="${escSafeHtml(safePath)}" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${escSafeHtml(stroke)}" stroke-width="${strokeW}" /></svg>`;
+          svgBg = `<svg viewBox="${escSafeHtml(vb)}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><path d="${escSafeHtml(safePath)}" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${stroke}" stroke-width="${strokeW}" /></svg>`;
         }
       } else if (s.type === 'triangle') {
-        svgBg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><polygon points="50,2 98,98 2,98" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${escSafeHtml(stroke)}" stroke-width="${strokeW}" /></svg>`;
+        svgBg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><polygon points="50,2 98,98 2,98" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${stroke}" stroke-width="${strokeW}" /></svg>`;
       } else if (s.type === 'diamond') {
-        svgBg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><polygon points="50,2 98,50 50,98 2,50" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${escSafeHtml(stroke)}" stroke-width="${strokeW}" /></svg>`;
+        svgBg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><polygon points="50,2 98,50 50,98 2,50" fill="${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))}" stroke="${stroke}" stroke-width="${strokeW}" /></svg>`;
       } else if (s.type === 'line' || s.type === 'arrow-line' || s.type === 'double-arrow-line') {
         svgBg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><line x1="0" y1="50" x2="100" y2="50" stroke="${escSafeHtml(safeCssValue(f.borderColor, '#0f172a'))}" stroke-width="${Math.max(2, strokeW)}" /></svg>`;
       }
@@ -314,7 +314,7 @@ function buildAudienceSlideHtml(slide: Slide, slideW: number, slideH: number): s
               .map((r, ri) => {
                 const br = r.isParagraphStart && ri > 0 ? '<br/>' : '';
                 const dec = r.underline ? 'underline' : r.strikethrough ? 'line-through' : 'none';
-                return `${br}<span style="font-family:${safeCssValue(r.fontFamily || f.fontFamily, 'Inter')},sans-serif;font-size:${Number(r.fontSize || f.fontSize || 18)}px;font-weight:${r.bold ?? f.bold ? 'bold' : 'normal'};font-style:${r.italic ?? f.italic ? 'italic' : 'normal'};text-decoration:${dec};color:${safeCssValue(r.color || f.color, '#0f172a')};background:${safeCssValue(r.highlightColor, 'transparent')};">${escSafeHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`;
+                return `${br}<span style="font-family:${escSafeHtml(safeCssValue(r.fontFamily || f.fontFamily, 'Inter'))},sans-serif;font-size:${Number(r.fontSize || f.fontSize || 18)}px;font-weight:${r.bold ?? f.bold ? 'bold' : 'normal'};font-style:${r.italic ?? f.italic ? 'italic' : 'normal'};text-decoration:${dec};color:${escSafeHtml(safeCssValue(r.color || f.color, '#0f172a'))};background:${escSafeHtml(safeCssValue(r.highlightColor, 'transparent'))};">${escSafeHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`;
               })
               .join('')
           : escSafeHtml(s.content || '');
@@ -324,21 +324,21 @@ function buildAudienceSlideHtml(slide: Slide, slideW: number, slideH: number): s
         f.verticalAlign === 'top' ? 'flex-start' : f.verticalAlign === 'bottom' ? 'flex-end' : 'center';
       const useBoxBg = !svgBg;
       const boxStyle = useBoxBg
-        ? `background:${fill};border:${strokeW}px ${safeCssValue(f.dashStyle, 'solid')} ${stroke};${radius}`
+        ? `background:${fill};border:${strokeW}px ${escSafeHtml(safeCssValue(f.dashStyle, 'solid'))} ${stroke};${radius}`
         : '';
 
       return `<div style="${basePos}${boxStyle}overflow:hidden;">
         ${svgBg}
         ${
           textHtml
-            ? `<div style="position:relative;width:100%;height:100%;display:flex;flex-direction:column;justify-content:${vJustify};padding:8px;box-sizing:border-box;font-family:${safeCssValue(f.fontFamily, 'Inter')},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-decoration:${boxDec};color:${safeCssValue(f.color, '#0f172a')};text-align:${safeCssValue(f.textAlign, 'left')};line-height:${Number(f.lineHeight) || 1.25};white-space:pre-wrap;word-break:break-word;"><div>${textHtml}</div></div>`
+            ? `<div style="position:relative;width:100%;height:100%;display:flex;flex-direction:column;justify-content:${vJustify};padding:8px;box-sizing:border-box;font-family:${escSafeHtml(safeCssValue(f.fontFamily, 'Inter'))},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-decoration:${boxDec};color:${escSafeHtml(safeCssValue(f.color, '#0f172a'))};text-align:${escSafeHtml(safeCssValue(f.textAlign, 'left'))};line-height:${Number(f.lineHeight) || 1.25};white-space:pre-wrap;word-break:break-word;"><div>${textHtml}</div></div>`
             : ''
         }
       </div>`;
     })
     .join('');
 
-  return `<div style="position:relative;width:${safeW}px;height:${safeH}px;background:${safeCssValue(slide.background, '#ffffff')};overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,0.65);">${shapesHtml}</div>`;
+  return `<div style="position:relative;width:${safeW}px;height:${safeH}px;background:${escSafeHtml(safeCssValue(slide.background, '#ffffff'))};overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,0.65);">${shapesHtml}</div>`;
 }
 
 const SlideLivePreview: React.FC<SlideLivePreviewProps & {
@@ -493,6 +493,8 @@ export const PPTApp = () => {
   const [isAIDeckModalOpen, setIsAIDeckModalOpen] = useState(false);
   const [isCommentsPaneOpen, setIsCommentsPaneOpen] = useState(false);
   const [commentsBySlide, setCommentsBySlide] = useState<SlideCommentsMap>(() => loadCommentsFromStorage());
+  const commentsBySlideRef = useRef(commentsBySlide);
+  commentsBySlideRef.current = commentsBySlide;
   const [isAudienceWindowOpen, setIsAudienceWindowOpen] = useState(false);
   const audienceWindowRef = useRef<Window | null>(null);
   const presenterChannelRef = useRef<BroadcastChannel | null>(null);
@@ -657,21 +659,7 @@ export const PPTApp = () => {
       const pres = presentationRef.current;
       const w = pres.slideWidth || 960;
       const h = pres.slideHeight || 540;
-      const escHtml = (s: string) =>
-        String(s || '')
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#39;');
-      const safeCss = (s: string | undefined, fallback: string) => {
-        const clean = String(s || '').replace(/[;"'<>\\]/g, '').trim();
-        return clean && !/url\s*\(|expression\s*\(/i.test(clean) ? clean : fallback;
-      };
-      const safeImgSrc = (url: string) => {
-        const u = String(url || '').trim();
-        return /^(data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,|https?:\/\/)/i.test(u) ? escHtml(u) : '';
-      };
+      const safeCss = (s: string | undefined, fallback: string) => escSafeHtml(safeCssValue(s, fallback));
       container.innerHTML = pres.slides.map(slide => {
         const shapesHtml = [...slide.shapes]
           .sort((a, b) => (a.format?.zIndex || 0) - (b.format?.zIndex || 0))
@@ -679,20 +667,20 @@ export const PPTApp = () => {
             const f = s.format || {};
             const rot = Number.isFinite(Number(f.rotation)) && f.rotation ? `transform:rotate(${Number(f.rotation)}deg);` : '';
             if (s.type === 'image' && s.imageUrl) {
-              const src = safeImgSrc(s.imageUrl);
+              const src = sanitizeMediaUrl(s.imageUrl, 'image');
               if (!src) return '';
-              return `<img src="${src}" style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;object-fit:contain;${rot}" />`;
+              return `<img src="${escSafeHtml(src)}" style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;object-fit:contain;${rot}" />`;
             }
             if (s.type === 'table' && Array.isArray(s.tableData)) {
               const rowsHtml = s.tableData.map(row =>
-                `<tr>${row.map(c => `<td style="border:1px solid ${safeCss(f.borderColor, '#cbd5e1')};padding:4px;text-align:center;">${escHtml(String(c ?? ''))}</td>`).join('')}</tr>`
+                `<tr>${row.map(c => `<td style="border:1px solid ${safeCss(f.borderColor, '#cbd5e1')};padding:4px;text-align:center;">${escSafeHtml(String(c ?? ''))}</td>`).join('')}</tr>`
               ).join('');
               return `<table style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;border-collapse:collapse;font-size:12px;background:${safeCss(f.fillColor, '#fff')};${rot}"><tbody>${rowsHtml}</tbody></table>`;
             }
             const radius = s.type === 'circle' || s.type === 'ellipse' ? 'border-radius:9999px;' : s.type === 'rounded-rect' ? 'border-radius:12px;' : '';
             const textHtml = Array.isArray(f.textRuns) && f.textRuns.length > 0
-              ? f.textRuns.map((r, ri) => `${r.isParagraphStart && ri > 0 ? '<br/>' : ''}<span style="font-family:${safeCss(r.fontFamily || f.fontFamily, 'Inter')};font-size:${Number(r.fontSize || f.fontSize || 18)}px;font-weight:${r.bold ? 'bold' : 'normal'};font-style:${r.italic ? 'italic' : 'normal'};color:${safeCss(r.color || f.color, '#0f172a')}">${escHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`).join('')
-              : escHtml(s.content || '');
+              ? f.textRuns.map((r, ri) => `${r.isParagraphStart && ri > 0 ? '<br/>' : ''}<span style="font-family:${safeCss(r.fontFamily || f.fontFamily, 'Inter')};font-size:${Number(r.fontSize || f.fontSize || 18)}px;font-weight:${r.bold ? 'bold' : 'normal'};font-style:${r.italic ? 'italic' : 'normal'};color:${safeCss(r.color || f.color, '#0f172a')}">${escSafeHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`).join('')
+              : escSafeHtml(s.content || '');
             return `<div style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;background:${safeCss(f.fillGradient || f.fillColor, 'transparent')};border:${Number(f.borderWidth) || 0}px solid ${safeCss(f.borderColor, 'transparent')};color:${safeCss(f.color, '#0f172a')};font-family:${safeCss(f.fontFamily, 'Inter')},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-align:${safeCss(f.textAlign, 'left')};white-space:pre-wrap;padding:8px;box-sizing:border-box;${radius}${rot}">${textHtml}</div>`;
           }).join('');
         return `<div class="ox-page-box" style="position:relative;width:${Number(w) || 960}px;height:${Number(h) || 540}px;background:${safeCss(slide.background, '#fff')};overflow:hidden;page-break-after:always;">${shapesHtml}</div>`;
@@ -704,31 +692,20 @@ export const PPTApp = () => {
     document.addEventListener('officex:preparing-print', unsubPrintPrep);
     document.addEventListener('officex:finish-print', unsubPrintFinish);
 
-    return () => {
-      document.removeEventListener('officex:preparing-print', unsubPrintPrep);
-      document.removeEventListener('officex:finish-print', unsubPrintFinish);
-      unsubFileNew();
-      unsubClose?.();
-      FileEngine.setExitHandler(null);
-      FileEngine.dispose();
-    };
-  }, []);
-
-
-  useEffect(() => {
     FileEngine.setDataProvider((targetPath?: string) => {
+      const pres = presentationRef.current;
       const lower = (targetPath || FileEngine.getCurrentFile()?.path || '').toLowerCase();
       if (lower.endsWith('.html') || lower.endsWith('.htm') || lower.endsWith('.pdf')) {
-        return PptxExporter.exportToHtml(presentation, presentation.title || 'Presentation');
+        return PptxExporter.exportToHtml(pres, pres.title || 'Presentation');
       }
       if (lower.endsWith('.md') || lower.endsWith('.txt')) {
-        return PptxExporter.exportToMarkdown(presentation);
+        return PptxExporter.exportToMarkdown(pres);
       }
-      (presentation as any).comments = commentsBySlide;
-      return presentation.serialize();
+      (pres as any).comments = commentsBySlideRef.current;
+      return pres.serialize();
     });
     FileEngine.setBinaryExporter(async () => {
-      const base64 = await PptxExporter.exportToBase64(presentation);
+      const base64 = await PptxExporter.exportToBase64(presentationRef.current);
       return { isBinary: true, base64, fileType: 'pptx' };
     });
     FileEngine.setOnLoad(async (content: any) => {
@@ -742,6 +719,7 @@ export const PPTApp = () => {
             ? loadedComments
             : loadCommentsFromStorage(p.id);
         (p as any).comments = resolvedComments;
+        commentsBySlideRef.current = resolvedComments;
         setCommentsBySlide(resolvedComments);
         saveCommentsToStorage(p.id, resolvedComments);
         presentationRef.current = p;
@@ -783,30 +761,119 @@ export const PPTApp = () => {
         }
       }
 
-      if (typeof content === 'string') {
-        const trimmed = content.trim();
-        if (trimmed.startsWith('{')) {
-          try {
-            const parsed = JSON.parse(trimmed);
-            if (parsed && Array.isArray(parsed.slides)) {
-              const p = Presentation.deserialize(trimmed);
-              const rawComments =
-                parsed.comments && typeof parsed.comments === 'object' && !Array.isArray(parsed.comments)
-                  ? (parsed.comments as SlideCommentsMap)
-                  : undefined;
-              applyPresentation(p, rawComments);
-              return;
-            }
-          } catch (e) {
-            console.error('Failed to parse JSON presentation', e);
-          }
-        }
+      const rawJsonObj =
+        content && typeof content === 'object' && !content.isBinary && Array.isArray(content.slides)
+          ? content
+          : null;
+      const trimmed = typeof content === 'string' ? content.trim() : '';
 
+      if (rawJsonObj || trimmed.startsWith('{')) {
+        try {
+          const parsed = rawJsonObj ? JSON.parse(JSON.stringify(rawJsonObj)) : JSON.parse(trimmed);
+          if (parsed && Array.isArray(parsed.slides)) {
+            const isWebDeck =
+              parsed.format === 'talos_web_v1' ||
+              parsed.slides.some(
+                (s: any) =>
+                  s &&
+                  !Array.isArray(s.shapes) &&
+                  (typeof s.title === 'string' || typeof s.body === 'string')
+              );
+            if (isWebDeck) {
+              const nowTs = Date.now();
+              parsed.slides = parsed.slides.map((s: any, idx: number) => {
+                if (Array.isArray(s?.shapes) && s.shapes.length > 0) return s;
+                const bg =
+                  typeof s?.bg === 'string'
+                    ? s.bg
+                    : typeof s?.background === 'string'
+                    ? s.background
+                    : '#1e3a8a';
+                const titleText = typeof s?.title === 'string' ? s.title : `Slide ${idx + 1}`;
+                const bodyText = typeof s?.body === 'string' ? s.body : '';
+                const isDark = /linear-gradient|#0|#1|#2|#3|#4|#5|#6|#7/i.test(bg);
+                const shapes: any[] = [
+                  {
+                    id: `shape_title_${s?.id || idx}_${nowTs}`,
+                    type: 'text',
+                    x: 60,
+                    y: 64,
+                    width: 840,
+                    height: 110,
+                    content: titleText,
+                    format: {
+                      fontFamily: 'Inter',
+                      fontSize: 38,
+                      bold: true,
+                      color: isDark ? '#ffffff' : '#0f172a',
+                      textAlign: 'left',
+                      fillColor: 'transparent',
+                      borderColor: 'transparent',
+                      borderWidth: 0,
+                      zIndex: 1,
+                    },
+                  },
+                ];
+                if (bodyText) {
+                  shapes.push({
+                    id: `shape_body_${s?.id || idx}_${nowTs}`,
+                    type: 'text',
+                    x: 60,
+                    y: 195,
+                    width: 840,
+                    height: 280,
+                    content: bodyText,
+                    format: {
+                      fontFamily: 'Inter',
+                      fontSize: 22,
+                      color: isDark ? '#e2e8f0' : '#334155',
+                      textAlign: 'left',
+                      lineHeight: 1.45,
+                      fillColor: 'transparent',
+                      borderColor: 'transparent',
+                      borderWidth: 0,
+                      zIndex: 2,
+                    },
+                  });
+                }
+                return {
+                  ...s,
+                  id: s?.id || `slide_${idx + 1}`,
+                  order: typeof s?.order === 'number' ? s.order : idx,
+                  background: bg,
+                  shapes,
+                  notes: s?.notes || '',
+                };
+              });
+            }
+            const p = Presentation.deserialize(JSON.stringify(parsed));
+            const rawComments =
+              parsed.comments && typeof parsed.comments === 'object' && !Array.isArray(parsed.comments)
+                ? (parsed.comments as SlideCommentsMap)
+                : undefined;
+            applyPresentation(p, rawComments);
+            return;
+          }
+        } catch (e) {
+          console.error('Failed to parse JSON presentation', e);
+        }
+      }
+
+      if (typeof content === 'string') {
         // Fallback for plain text / markdown / outline files
         applyPresentation(PptxParser.parseTextToPresentation(content, currentName));
       }
     });
-  }, [presentation, commentsBySlide]);
+
+    return () => {
+      document.removeEventListener('officex:preparing-print', unsubPrintPrep);
+      document.removeEventListener('officex:finish-print', unsubPrintFinish);
+      unsubFileNew();
+      unsubClose?.();
+      FileEngine.setExitHandler(null);
+      FileEngine.dispose();
+    };
+  }, [resetHistory]);
 
   const activeSlide = presentation.getActiveSlide();
   const activeIndex = presentation.slides.findIndex(s => s.id === presentation.activeSlideId);
@@ -1754,10 +1821,18 @@ export const PPTApp = () => {
 
   const handleInsertImage = (imageUrl: string) => {
     if (!activeSlide) return;
+    const safeUrl = sanitizeMediaUrl(imageUrl, 'image');
+    if (!safeUrl) {
+      showAiToast('⚠️ URL hình ảnh không hợp lệ hoặc không an toàn (chỉ hỗ trợ http/https/data:image/blob).');
+      return;
+    }
+    if (safeUrl.startsWith('blob:')) {
+      objectUrlsRef.current.add(safeUrl);
+    }
     const imgShape = new Shape('image', 140, 100, 420, 260, '', {
       borderColor: 'transparent',
       borderWidth: 0,
-    }, imageUrl);
+    }, safeUrl);
     activeSlide.addShape(imgShape);
     setSelectedShapeId(imgShape.id);
     pushHistory(presentation);
@@ -2965,18 +3040,19 @@ export const PPTApp = () => {
           window.close();
         }
       };
-      window.addEventListener('beforeunload', function() {
+      var closedNotified = false;
+      function notifyClosed() {
+        if (closedNotified) return;
+        closedNotified = true;
         try { ch.postMessage({ type: 'audience-closed' }); ch.close(); } catch (e) {}
-      });
+      }
+      window.addEventListener('beforeunload', notifyClosed);
+      window.addEventListener('unload', notifyClosed);
       ch.postMessage({ type: 'ready' });
     })();
   </script>
 </body>
 </html>`;
-
-    win.document.open();
-    win.document.write(popupHtml);
-    win.document.close();
 
     ch.onmessage = (ev: MessageEvent) => {
       const msg = ev?.data;
@@ -2988,10 +3064,26 @@ export const PPTApp = () => {
       }
     };
 
+    win.document.open();
+    win.document.write(popupHtml);
+    win.document.close();
+
     setTimeout(() => postAudienceSlide(), 120);
     setTimeout(() => postAudienceSlide(), 400);
     showAiToast('🖥️ Đã mở màn hình chiếu 2 cửa sổ đồng bộ thời gian thực.');
   }, [getPresenterChannel, postAudienceSlide, showAiToast]);
+
+  // Poll popup.closed so UI resets reliably when user closes the audience window
+  useEffect(() => {
+    if (!isAudienceWindowOpen) return;
+    const timer = setInterval(() => {
+      if (!audienceWindowRef.current || audienceWindowRef.current.closed) {
+        audienceWindowRef.current = null;
+        setIsAudienceWindowOpen(false);
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [isAudienceWindowOpen]);
 
   // Sync active slide and blackout state to audience popup
   useEffect(() => {
@@ -3639,7 +3731,9 @@ export const PPTApp = () => {
     const h = Math.max(1, shape.height);
     const fill = shape.format.fillColor || 'transparent';
     const fillGrad = shape.format.fillGradient;
-    const fillImg = shape.format.fillImage;
+    const rawFillImg = shape.format.fillImage;
+    const safeFillImgRaw = rawFillImg ? sanitizeMediaUrl(rawFillImg, 'image') : null;
+    const fillImg = safeFillImgRaw ? safeFillImgRaw.replace(/"/g, '%22').replace(/\)/g, '%29') : null;
     const stroke = shape.format.borderColor || 'transparent';
     const strokeWidth = shape.format.borderWidth || 0;
     const dashArray = shape.format.dashStyle === 'dotted' ? '2,4' : shape.format.dashStyle === 'dashed' ? '6,4' : undefined;
@@ -5403,9 +5497,21 @@ export const PPTApp = () => {
                               onClick={() => {
                                 const newUrl = prompt('Nhập đường dẫn URL Video mới (YouTube / MP4):', shape.videoUrl || '');
                                 if (newUrl !== null) {
-                                  shape.videoUrl = newUrl.trim();
-                                  pushHistory(presentation);
-                                  setVersion(v => v + 1);
+                                  const trimmed = newUrl.trim();
+                                  if (!trimmed) {
+                                    shape.videoUrl = '';
+                                    pushHistory(presentation);
+                                    setVersion(v => v + 1);
+                                  } else {
+                                    const safe = sanitizeMediaUrl(trimmed, 'video');
+                                    if (!safe) {
+                                      alert('URL video không hợp lệ hoặc không an toàn. Chỉ hỗ trợ http://, https://, data:video/* hoặc blob:.');
+                                      return;
+                                    }
+                                    shape.videoUrl = safe;
+                                    pushHistory(presentation);
+                                    setVersion(v => v + 1);
+                                  }
                                 }
                               }}
                             >
@@ -5737,23 +5843,29 @@ export const PPTApp = () => {
                     {isAudienceWindowOpen ? '✓ Đang chiếu 2 cửa sổ (Đóng)' : '🖥️ Mở màn hình chiếu (2 cửa sổ)'}
                   </button>
                 </div>
-                <div ref={presenterSlideBoxRef} className="flex-1 flex items-center justify-center min-h-0" onClick={handleSlideShowAdvance}>
-                  {activeSlide && (
-                    <SlideLivePreview
-                      slide={activeSlide}
-                      dim={{
-                        width: presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width,
-                        height: presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height,
-                        ratio: `${presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width} / ${presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height}`,
-                      }}
-                      renderShapeGraphic={renderShapeGraphic}
-                      animatingShapeId={animatingShapeId}
-                      shapeAnimClass={shapeAnimClass}
-                      hiddenShapeIds={hiddenShowShapeIds}
-                      interactiveMedia={true}
-                      className="w-full max-h-full rounded-xl shadow-2xl border border-slate-700"
-                    />
-                  )}
+                <div className="flex-1 flex items-center justify-center min-h-0" onClick={handleSlideShowAdvance}>
+                  {activeSlide && (() => {
+                    const sw = presentation.slideWidth || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).width;
+                    const sh = presentation.slideHeight || (SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen).height;
+                    return (
+                      <div
+                        ref={presenterSlideBoxRef}
+                        className="relative w-full max-h-full rounded-xl overflow-hidden shadow-2xl border border-slate-700"
+                        style={{ aspectRatio: `${sw} / ${sh}`, maxWidth: '100%', maxHeight: '100%' }}
+                      >
+                        <SlideLivePreview
+                          slide={activeSlide}
+                          dim={{ width: sw, height: sh, ratio: `${sw} / ${sh}` }}
+                          renderShapeGraphic={renderShapeGraphic}
+                          animatingShapeId={animatingShapeId}
+                          shapeAnimClass={shapeAnimClass}
+                          hiddenShapeIds={hiddenShowShapeIds}
+                          interactiveMedia={true}
+                          className="w-full h-full"
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -6077,6 +6189,11 @@ export const PPTApp = () => {
         <div
           className="fixed inset-0 z-[55]"
           style={{ cursor: laserEnabled ? 'none' : 'crosshair' }}
+          onClick={() => {
+            if (laserEnabled && !penEnabled) {
+              handleSlideShowAdvance();
+            }
+          }}
           onMouseMove={(e) => {
             if (laserEnabled) setLaserPos({ x: e.clientX, y: e.clientY });
             if (penEnabled && penDrawingRef.current && penCanvasRef.current) {

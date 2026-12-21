@@ -6,7 +6,7 @@ import {
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { CollaborationService, CrdtUpdatePayload } from './collaboration.service';
+import { CollaborationService, CrdtUpdatePayload, isForbiddenKey } from './collaboration.service';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../database/prisma.service';
 import { Permission } from '@prisma/client';
@@ -180,19 +180,39 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
     }
 
     // Merge into CRDT map when payload is a plain object so late joiners converge too
+    let sanitizedChanges: any = payload.changes;
     if (payload.changes && typeof payload.changes === 'object' && !Array.isArray(payload.changes)) {
-      const updates: CrdtUpdatePayload[] = Object.entries(payload.changes).map(([field, value]) => ({
-        field,
-        value,
-        clock: 0,
-        actor: userId,
-      }));
-      this.collaborationService.applyCrdtUpdates(payload.documentId, updates.slice(0, 100), userId);
+      const safeChanges: Record<string, any> = {};
+      const updates: CrdtUpdatePayload[] = [];
+      for (const [field, value] of Object.entries(payload.changes)) {
+        if (isForbiddenKey(field)) continue;
+        safeChanges[field] = value;
+        updates.push({
+          field,
+          value,
+          clock: 0,
+          actor: userId,
+        });
+      }
+      sanitizedChanges = safeChanges;
+      const { applied, state } = this.collaborationService.applyCrdtUpdates(
+        payload.documentId,
+        updates.slice(0, 100),
+        userId,
+      );
+      if (applied.length > 0) {
+        client.to(`doc-${payload.documentId}`).emit('crdt-changed', {
+          docId: payload.documentId,
+          socketId: client.id,
+          lamport: state.lamport,
+          updates: applied,
+        });
+      }
     }
 
     client.to(`doc-${payload.documentId}`).emit('document-changed', {
       socketId: client.id,
-      changes: payload.changes,
+      changes: sanitizedChanges,
     });
   }
 }

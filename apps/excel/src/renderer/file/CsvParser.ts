@@ -279,12 +279,18 @@ export class CsvParser {
       const rowValues: string[] = [];
       for (let c = 1; c <= maxC; c++) {
         const cell = sheet.getCell(r, c);
-        const val = cell.value !== null && cell.value !== undefined && cell.value !== ''
-          ? String(cell.value)
+        const rawCellVal = cell.value;
+        let val = rawCellVal !== null && rawCellVal !== undefined && rawCellVal !== ''
+          ? String(rawCellVal)
           : cell.formula ? cell.formula : '';
 
-        // Escape if contains delimiter, quote, or newline
-        if (val.includes(delimiter) || val.includes('"') || val.includes('\n')) {
+        // Neutralize CSV formula injection (=, +, -, @, \t, \r) for non-numeric string values
+        if (val.length > 0 && typeof rawCellVal !== 'number' && /^[=+\-@\t\r]/.test(val)) {
+          val = `'${val}`;
+        }
+
+        // Escape if contains delimiter, quote, or newline (\n or \r)
+        if (val.includes(delimiter) || val.includes('"') || val.includes('\n') || val.includes('\r')) {
           rowValues.push(`"${val.replace(/"/g, '""')}"`);
         } else {
           rowValues.push(val);

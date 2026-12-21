@@ -94,7 +94,11 @@ export function escHtml(value: unknown): string {
 }
 
 export function safeCssValue(value: unknown, fallback: string): string {
-  const clean = String(value ?? '').replace(/[;"'<>\\]/g, '').trim();
+  const raw = String(value ?? '');
+  if (/&/.test(raw)) {
+    return fallback;
+  }
+  const clean = raw.replace(/[;"'<>\\]/g, '').trim();
   if (!clean || /url\s*\(|expression\s*\(|javascript:|vbscript:/i.test(clean)) {
     return fallback;
   }

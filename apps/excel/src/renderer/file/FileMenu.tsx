@@ -8,6 +8,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { FileEngine, FileInfo } from './FileEngine';
+import { Workbook } from '@officex/spreadsheet-core';
 import { FileStorageEngine } from './FileStorageEngine';
 import { FileRecoveryEngine } from './FileRecoveryEngine';
 import { CommandDispatcher } from '../CommandDispatcher';
@@ -68,6 +69,17 @@ function getCloudDocsApi() {
 }
 
 function unwrapCloudRes(res: any): any {
+  if (res && typeof res === 'object' && res.success === false) {
+    const err: any = new Error(
+      Array.isArray(res.message)
+        ? res.message.join(', ')
+        : String(res.message || res.error || 'Yêu cầu Cloud thất bại.')
+    );
+    const code = res.statusCode ?? res.status ?? res.code;
+    if (code !== undefined) err.statusCode = code;
+    if (res.response !== undefined) err.response = res.response;
+    throw err;
+  }
   if (res && typeof res === 'object' && 'data' in res) return res.data;
   return res;
 }
@@ -1104,7 +1116,7 @@ function OpenPanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount?
       const raw = await docsApi.get(docId);
       const doc = unwrapCloudRes(raw);
       const wbJson = extractCloudWorkbookJson(doc);
-      if (!wbJson) {
+      if (!wbJson || !Workbook.tryDeserialize(wbJson)) {
         setCloudError({ kind: 'err', msg: 'Tài liệu Cloud này không chứa dữ liệu bảng tính hợp lệ.' });
         return;
       }
@@ -1766,6 +1778,7 @@ function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount
   const [shareEmail, setShareEmail] = useState('');
   const [shareRole, setShareRole] = useState<'VIEWER' | 'EDITOR'>('VIEWER');
   const [collaborators, setCollaborators] = useState<any[]>([]);
+  const [isCurrentUserOwner, setIsCurrentUserOwner] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'auth'; msg: string } | null>(null);
 
@@ -1774,10 +1787,31 @@ function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount
     if (!docsApi) return;
     setLoading(true);
     try {
-      const raw = await docsApi.collaborators(docId);
+      const [raw, authStatus] = await Promise.all([
+        docsApi.collaborators(docId),
+        (window as any).electronAPI?.license?.getStatus?.().catch(() => null),
+      ]);
       const list = unwrapCloudRes(raw);
-      setCollaborators(Array.isArray(list) ? list : []);
+      const arr = Array.isArray(list) ? list : [];
+      setCollaborators(arr);
+      const me = authStatus?.user;
+      const myId = me?.id || me?.userId || null;
+      const myEmail = typeof me?.email === 'string' ? me.email.trim().toLowerCase() : null;
+      if (myId || myEmail) {
+        const mine = arr.find((c: any) => {
+          const cid = c.userId || c.user?.id || null;
+          const cemail = typeof c.user?.email === 'string' ? c.user.email.trim().toLowerCase() : null;
+          return (myId && cid === myId) || (myEmail && cemail === myEmail);
+        });
+        const myRole = mine
+          ? (mine.role || (mine.permission === 'OWNER' ? 'OWNER' : mine.permission === 'WRITE' ? 'EDITOR' : 'VIEWER'))
+          : null;
+        setIsCurrentUserOwner(myRole === 'OWNER');
+      } else {
+        setIsCurrentUserOwner(false);
+      }
     } catch (err: any) {
+      setIsCurrentUserOwner(false);
       if (isCloudUnauthorized(err)) {
         setStatus({ kind: 'auth', msg: 'Cần đăng nhập Cloud (401).' });
       } else {
@@ -1809,6 +1843,7 @@ function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount
       FileEngine.setCloudMeta(nextId, nextUpdatedAt, title);
       setCloudDocId(nextId);
       setCloudUpdatedAt(nextUpdatedAt);
+      setIsCurrentUserOwner(true);
       setStatus({ kind: 'ok', msg: 'Đã lưu lên Cloud! Giờ bạn có thể chia sẻ qua email.' });
     } catch (err: any) {
       if (isCloudUnauthorized(err)) {
@@ -1822,7 +1857,7 @@ function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount
   };
 
   const handleShare = async () => {
-    if (!cloudDocId) return;
+    if (!cloudDocId || !isCurrentUserOwner) return;
     const email = shareEmail.trim();
     if (!email) return;
     const docsApi = getCloudDocsApi();
@@ -1830,7 +1865,8 @@ function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount
     setLoading(true);
     setStatus(null);
     try {
-      await docsApi.share(cloudDocId, email, shareRole);
+      const rawRes = await docsApi.share(cloudDocId, email, shareRole);
+      unwrapCloudRes(rawRes);
       setShareEmail('');
       setStatus({ kind: 'ok', msg: `Đã chia sẻ cho ${email} với quyền ${shareRole}.` });
       await loadCollaborators(cloudDocId);
@@ -1846,13 +1882,14 @@ function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount
   };
 
   const handleRemoveCollaborator = async (targetUserId: string) => {
-    if (!cloudDocId) return;
+    if (!cloudDocId || !isCurrentUserOwner) return;
     const docsApi = getCloudDocsApi();
     if (!docsApi) return;
     setLoading(true);
     setStatus(null);
     try {
-      await docsApi.removeCollaborator(cloudDocId, targetUserId);
+      const rawRes = await docsApi.removeCollaborator(cloudDocId, targetUserId);
+      unwrapCloudRes(rawRes);
       setStatus({ kind: 'ok', msg: 'Đã thu hồi quyền truy cập.' });
       await loadCollaborators(cloudDocId);
     } catch (err: any) {
@@ -1918,30 +1955,36 @@ function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount
               Cloud ID: <b>{cloudDocId}</b>
               {cloudUpdatedAt ? ` • Cập nhật: ${new Date(cloudUpdatedAt).toLocaleString('vi-VN')}` : ''}
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <input
-                type="email"
-                value={shareEmail}
-                onChange={e => setShareEmail(e.target.value)}
-                placeholder="email@congty.com"
-                style={{ flex: 1, minWidth: 200, padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, outline: 'none' }}
-              />
-              <select
-                value={shareRole}
-                onChange={e => setShareRole(e.target.value as 'VIEWER' | 'EDITOR')}
-                style={{ padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, background: '#fff', outline: 'none' }}
-              >
-                <option value="VIEWER">VIEWER (Chỉ xem)</option>
-                <option value="EDITOR">EDITOR (Chỉnh sửa)</option>
-              </select>
-              <button
-                onClick={handleShare}
-                disabled={loading || !shareEmail.trim()}
-                style={{ padding: '7px 16px', borderRadius: 6, border: 'none', background: '#1D4ED8', color: '#fff', fontSize: 12, fontWeight: 600, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading || !shareEmail.trim() ? 0.65 : 1 }}
-              >
-                Chia sẻ
-              </button>
-            </div>
+            {isCurrentUserOwner ? (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="email"
+                  value={shareEmail}
+                  onChange={e => setShareEmail(e.target.value)}
+                  placeholder="email@congty.com"
+                  style={{ flex: 1, minWidth: 200, padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, outline: 'none' }}
+                />
+                <select
+                  value={shareRole}
+                  onChange={e => setShareRole(e.target.value as 'VIEWER' | 'EDITOR')}
+                  style={{ padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, background: '#fff', outline: 'none' }}
+                >
+                  <option value="VIEWER">VIEWER (Chỉ xem)</option>
+                  <option value="EDITOR">EDITOR (Chỉnh sửa)</option>
+                </select>
+                <button
+                  onClick={handleShare}
+                  disabled={loading || !shareEmail.trim()}
+                  style={{ padding: '7px 16px', borderRadius: 6, border: 'none', background: '#1D4ED8', color: '#fff', fontSize: 12, fontWeight: 600, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading || !shareEmail.trim() ? 0.65 : 1 }}
+                >
+                  Chia sẻ
+                </button>
+              </div>
+            ) : (
+              <div style={{ fontSize: 11, color: '#64748B', background: '#F8FAFC', border: '1px solid #E2E8F0', padding: '7px 10px', borderRadius: 6 }}>
+                Chỉ chủ sở hữu (<b>OWNER</b>) mới có quyền mời hoặc xóa cộng tác viên.
+              </div>
+            )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
@@ -1972,7 +2015,7 @@ function SharePanel({ onClose, onGoAccount }: { onClose: () => void; onGoAccount
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                       <span style={S.tag(isOwner ? '#065F46' : '#1E40AF', isOwner ? '#D1FAE5' : '#DBEAFE')}>{role}</span>
-                      {!isOwner && uid && (
+                      {!isOwner && uid && isCurrentUserOwner && (
                         <button
                           onClick={() => handleRemoveCollaborator(uid)}
                           disabled={loading}

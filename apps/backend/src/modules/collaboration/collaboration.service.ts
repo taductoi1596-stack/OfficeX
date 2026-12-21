@@ -30,6 +30,23 @@ export interface CrdtUpdatePayload {
 }
 
 const PRESENCE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4'];
+export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+export const MAX_FIELDS_PER_DOC = 500;
+export const MAX_UPDATE_VALUE_BYTES = 128 * 1024; // 128 KB
+
+export function isForbiddenKey(key: string): boolean {
+  return FORBIDDEN_KEYS.has(key);
+}
+
+function getSerializedByteSize(value: unknown): number | null {
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) return 0;
+    return Buffer.byteLength(serialized, 'utf8');
+  } catch {
+    return null;
+  }
+}
 
 @Injectable()
 export class CollaborationService {
@@ -68,6 +85,7 @@ export class CollaborationService {
       if (sockets.size === 0) {
         this.documentRooms.delete(docId);
         this.docPresence.delete(docId);
+        this.crdtDocs.delete(docId);
       }
     }
     return leftDocs;
@@ -112,6 +130,7 @@ export class CollaborationService {
       if (room.size === 0) {
         this.documentRooms.delete(documentId);
         this.docPresence.delete(documentId);
+        this.crdtDocs.delete(documentId);
       }
     }
   }
@@ -138,10 +157,14 @@ export class CollaborationService {
   getOrCreateCrdtDoc(documentId: string): CrdtDocumentState {
     let state = this.crdtDocs.get(documentId);
     if (!state) {
-      state = { docId: documentId, lamport: 0, fields: {} };
+      state = { docId: documentId, lamport: 0, fields: Object.create(null) as Record<string, CrdtFieldEntry> };
       this.crdtDocs.set(documentId, state);
     }
     return state;
+  }
+
+  hasCrdtDoc(documentId: string): boolean {
+    return this.crdtDocs.has(documentId);
   }
 
   applyCrdtUpdates(
@@ -151,14 +174,25 @@ export class CollaborationService {
   ): { applied: CrdtUpdatePayload[]; state: CrdtDocumentState } {
     const state = this.getOrCreateCrdtDoc(documentId);
     const applied: CrdtUpdatePayload[] = [];
+    let fieldCount = Object.keys(state.fields).length;
 
     for (const upd of updates) {
-      if (!upd || typeof upd.field !== 'string' || !upd.field.trim() || upd.field.length > 200) {
+      if (!upd || typeof upd.field !== 'string') continue;
+      const field = upd.field;
+      if (!field.trim() || field.length > 200 || isForbiddenKey(field)) {
+        continue;
+      }
+      const byteSize = getSerializedByteSize(upd.value);
+      if (byteSize === null || byteSize > MAX_UPDATE_VALUE_BYTES) {
+        continue;
+      }
+      const hasExisting = Object.prototype.hasOwnProperty.call(state.fields, field);
+      if (!hasExisting && fieldCount >= MAX_FIELDS_PER_DOC) {
         continue;
       }
       const actor = typeof upd.actor === 'string' && upd.actor.trim() ? upd.actor.trim() : fallbackActor;
       const incomingClock = Number.isFinite(upd.clock) && upd.clock > 0 ? Math.floor(upd.clock) : state.lamport + 1;
-      const existing = state.fields[upd.field];
+      const existing = hasExisting ? state.fields[field] : undefined;
       const wins =
         !existing ||
         incomingClock > existing.clock ||
@@ -166,13 +200,14 @@ export class CollaborationService {
 
       if (wins) {
         state.lamport = Math.max(state.lamport, incomingClock);
-        state.fields[upd.field] = {
+        state.fields[field] = {
           value: upd.value,
           clock: incomingClock,
           actor,
           updatedAt: Date.now(),
         };
-        applied.push({ field: upd.field, value: upd.value, clock: incomingClock, actor });
+        if (!hasExisting) fieldCount++;
+        applied.push({ field, value: upd.value, clock: incomingClock, actor });
       }
     }
 

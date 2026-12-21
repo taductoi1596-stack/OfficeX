@@ -1306,18 +1306,20 @@ lifecycle.bootstrap(async () => {
         });
 
         registerBoth('license:login', async (payload: any) => {
+          const myEpoch = apiGatewayService.bumpAuthEpoch();
           const result = await licenseService.login(payload?.email, payload?.password);
           if (result.success) {
             notificationService.show('Đăng nhập thành công', result.message);
             broadcastLicenseChanged();
             // Best-effort sync Cloud API JWT session without blocking offline desktop login
-            if (payload?.email && payload?.password) {
+            if (payload?.email && payload?.password && myEpoch === apiGatewayService.getAuthEpoch()) {
               apiGatewayService.api.auth
                 .login(String(payload.email).trim(), String(payload.password))
                 .then((res: any) => {
+                  if (myEpoch !== apiGatewayService.getAuthEpoch()) return;
                   const data = res && typeof res === 'object' && 'data' in res ? res.data : res;
                   if (data?.accessToken && data?.refreshToken) {
-                    apiGatewayService.setTokens(data.accessToken, data.refreshToken);
+                    apiGatewayService.setTokensIfEpoch(data.accessToken, data.refreshToken, myEpoch);
                   }
                 })
                 .catch(() => {});
@@ -1395,6 +1397,7 @@ lifecycle.bootstrap(async () => {
         });
 
         registerBoth('license:logout', async () => {
+          apiGatewayService.bumpAuthEpoch();
           const rt = apiGatewayService.getRefreshToken();
           if (rt) {
             apiGatewayService.api.auth.logout(rt).catch(() => {});

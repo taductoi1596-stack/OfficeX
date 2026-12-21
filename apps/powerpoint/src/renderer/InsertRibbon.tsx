@@ -539,7 +539,12 @@ export const InsertRibbon: React.FC<InsertRibbonProps> = ({
             onClick={() => {
               const url = prompt('Nhập đường dẫn hình ảnh (URL) hoặc ảnh minh họa trực tuyến:');
               if (url && url.trim()) {
-                onInsertImage(url.trim());
+                const safe = sanitizeMediaUrl(url.trim(), 'image');
+                if (!safe) {
+                  alert('URL hình ảnh không hợp lệ hoặc không an toàn. Chỉ hỗ trợ http://, https://, data:image/* hoặc blob:.');
+                  return;
+                }
+                onInsertImage(safe);
               }
             }}
             title="Chèn ảnh từ đường dẫn trực tuyến URL"

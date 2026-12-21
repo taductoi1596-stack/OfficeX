@@ -54,6 +54,7 @@ export interface FileInfo {
 export type DecryptPasswordPrompter = (opts: {
   fileName: string;
   errorMessage?: string;
+  mode?: 'decrypt' | 'encrypt';
 }) => Promise<string | null>;
 
 export type FileEvent =
@@ -76,11 +77,56 @@ class FileEngineImpl {
   setProtectionPassword(password: string | null) {
     const clean = password && password.length > 0 ? password : null;
     this._protectionPassword = clean;
-    this.setProtected(Boolean(clean));
+    if (this.currentFile) {
+      FilePermissionEngine.setPasswordProtected(this.currentFile.documentId, Boolean(clean));
+      this.emit('file:renamed', this.currentFile);
+    }
   }
 
   hasProtectionPassword(): boolean {
     return Boolean(this._protectionPassword);
+  }
+
+  /**
+   * Transition current file metadata when a Cloud document is opened so
+   * protection/read-only state is reset and listeners (`file:opened`) sync cleanly.
+   */
+  markCloudDocumentOpened(meta: { cloudDocId: string; title: string; updatedAt?: string | null }) {
+    if (this.currentFile) {
+      FileRecoveryEngine.markDocumentClosed(this.currentFile.documentId);
+    }
+    this._docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    this._protectionPassword = null;
+    FileRecoveryEngine.markDocumentOpen(this._docId);
+    FilePermissionEngine.setReadOnly(this._docId, false);
+    FilePermissionEngine.setProtected(this._docId, false);
+    FilePermissionEngine.setPasswordProtected(this._docId, false);
+    this.currentFile = {
+      documentId: this._docId,
+      name: meta.title,
+      path: null,
+      provider: 'local',
+      isModified: false,
+      isReadOnly: false,
+      isProtected: false,
+      wordCount: 0,
+      pageCount: 1,
+      charCount: 0,
+      size: 0,
+      created: new Date(),
+      modified: meta.updatedAt ? new Date(meta.updatedAt) : new Date(),
+      author: 'User',
+      title: meta.title,
+      subject: '',
+      keywords: '',
+      company: '',
+      category: '',
+      tags: [],
+      cloudDocId: meta.cloudDocId,
+      cloudUpdatedAt: meta.updatedAt ?? null,
+    };
+    this.emit('file:opened', this.currentFile);
+    this.emit('file:renamed', this.currentFile);
   }
 
   setCloudMeta(cloudDocId: string | null, cloudUpdatedAt?: string | null) {
@@ -223,40 +269,12 @@ class FileEngineImpl {
       this.emit('file:error', result.error);
       return false;
     }
-    if (this.currentFile) {
-      FileRecoveryEngine.markDocumentClosed(this.currentFile.documentId);
-    }
-    this._docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    FileRecoveryEngine.markDocumentOpen(this._docId);
-    this.currentFile = {
-      documentId: this._docId,
-      name: result.file.name,
-      path: path,
-      title: result.file.name,
-      subject: '',
-      keywords: '',
-      company: '',
-      category: '',
-      tags: [],
-      size: result.file.size,
-      created: result.file.created || new Date(),
-      modified: result.file.modified || new Date(),
-      author: 'User',
-      wordCount: 0,
-      charCount: 0,
-      pageCount: 1,
-      isModified: false,
-      isReadOnly: false,
-      isProtected: false,
-      provider: 'local',
-    };
-    
-    // Render content into editor canvas
-    const legacy = EditorAPI.getLegacy();
-    let fileData = result.data;
-    this._protectionPassword = null;
 
-    // Handle encrypted .oxdoc JSON envelope
+    // Decrypt BEFORE mutating currentFile / _docId / recovery tracking so
+    // cancel or failed decryption leaves the previous document completely intact.
+    let fileData = result.data;
+    let nextProtectionPassword: string | null = null;
+
     if (typeof fileData === 'string') {
       const envelope = parseEncryptedEnvelope(fileData);
       if (envelope) {
@@ -270,6 +288,7 @@ class FileEngineImpl {
             pwd = await this._decryptPrompter({
               fileName: result.file.name,
               errorMessage: lastErr,
+              mode: 'decrypt',
             });
           } else {
             const promptMsg = lastErr
@@ -295,13 +314,46 @@ class FileEngineImpl {
           return false;
         }
         fileData = decrypted;
-        this._protectionPassword = usedPassword;
-        if (this.currentFile) {
-          this.currentFile.isProtected = true;
-          FilePermissionEngine.setProtected(this.currentFile.documentId, true);
-        }
+        nextProtectionPassword = usedPassword;
       }
     }
+
+    if (this.currentFile) {
+      FileRecoveryEngine.markDocumentClosed(this.currentFile.documentId);
+    }
+    this._docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    this._protectionPassword = nextProtectionPassword;
+    FileRecoveryEngine.markDocumentOpen(this._docId);
+    FilePermissionEngine.setReadOnly(this._docId, false);
+    FilePermissionEngine.setProtected(this._docId, false);
+    FilePermissionEngine.setPasswordProtected(this._docId, Boolean(nextProtectionPassword));
+    this.currentFile = {
+      documentId: this._docId,
+      name: result.file.name,
+      path: path,
+      title: result.file.name,
+      subject: '',
+      keywords: '',
+      company: '',
+      category: '',
+      tags: [],
+      size: result.file.size,
+      created: result.file.created || new Date(),
+      modified: result.file.modified || new Date(),
+      author: 'User',
+      wordCount: 0,
+      charCount: 0,
+      pageCount: 1,
+      isModified: false,
+      isReadOnly: false,
+      isProtected: false,
+      provider: 'local',
+      cloudDocId: null,
+      cloudUpdatedAt: null,
+    };
+
+    // Render content into editor canvas
+    const legacy = EditorAPI.getLegacy();
 
     try {
       if (fileData && typeof fileData === 'object' && fileData.isBinary) {
@@ -530,7 +582,13 @@ class FileEngineImpl {
     FilePermissionEngine.require('write', this.currentFile!.documentId);
 
     const path = this.currentFile!.path!;
-    const content = await this.getExportContent(path);
+    let content: any;
+    try {
+      content = await this.getExportContent(path);
+    } catch (err: any) {
+      this.emit('file:error', err?.message || 'Không thể tạo nội dung tệp để lưu.');
+      return false;
+    }
 
     const result = await FileStorageEngine.writeFile(path, content, this.currentFile!.provider);
     if (!result.success) {
@@ -572,7 +630,17 @@ class FileEngineImpl {
       return true;
     }
 
-    const content = await this.getExportContent(path);
+    const isOxdoc = path.toLowerCase().endsWith('.oxdoc');
+    let content: any;
+    let chosenOxdocPassword: string | null = null;
+    try {
+      const exportRes = await this.getExportContentWithPassword(path);
+      content = exportRes.content;
+      chosenOxdocPassword = exportRes.oxdocPassword;
+    } catch (err: any) {
+      this.emit('file:error', err?.message || 'Không thể tạo nội dung tệp để lưu.');
+      return false;
+    }
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
       this.emit('file:error', result.error);
@@ -586,6 +654,13 @@ class FileEngineImpl {
       this.currentFile.title = fileName;
       this.currentFile.isModified = false;
       this.currentFile.modified = new Date();
+      if (isOxdoc && chosenOxdocPassword) {
+        this._protectionPassword = chosenOxdocPassword;
+        FilePermissionEngine.setPasswordProtected(this.currentFile.documentId, true);
+      } else if (!isOxdoc && this._protectionPassword) {
+        this._protectionPassword = null;
+        FilePermissionEngine.setPasswordProtected(this.currentFile.documentId, false);
+      }
       this.emit('file:saved', this.currentFile);
       this.emit('file:renamed', this.currentFile);
     }
@@ -599,7 +674,13 @@ class FileEngineImpl {
     const defaultName = `Copy_of_${this.currentFile?.name || 'Document_1.docx'}`;
     const path = await FileStorageEngine.showSaveDialog(defaultName);
     if (!path) return false;
-    const content = await this.getExportContent(path);
+    let content: any;
+    try {
+      content = await this.getExportContent(path);
+    } catch (err: any) {
+      this.emit('file:error', err?.message || 'Không thể tạo bản sao tệp.');
+      return false;
+    }
     await FileStorageEngine.writeFile(path, content, 'local');
     return true;
   }
@@ -660,18 +741,38 @@ class FileEngineImpl {
       return true;
     }
 
-    const content = await this.getExportContent(path);
+    const isOxdoc = path.toLowerCase().endsWith('.oxdoc');
+    let content: any;
+    let chosenOxdocPassword: string | null = null;
+    try {
+      const exportRes = await this.getExportContentWithPassword(path);
+      content = exportRes.content;
+      chosenOxdocPassword = exportRes.oxdocPassword;
+    } catch (err: any) {
+      this.emit('file:error', err?.message || 'Không thể tạo nội dung tệp để lưu.');
+      return false;
+    }
     const result = await FileStorageEngine.writeFile(path, content, 'local');
     if (!result.success) {
       this.emit('file:error', result.error);
       return false;
     }
 
+    const fileName = path.split(/[\\/]/).pop() ?? path;
     this.currentFile.path = path;
-    this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
+    this.currentFile.name = fileName;
+    this.currentFile.title = fileName;
     this.currentFile.isModified = false;
     this.currentFile.modified = new Date();
+    if (isOxdoc && chosenOxdocPassword) {
+      this._protectionPassword = chosenOxdocPassword;
+      FilePermissionEngine.setPasswordProtected(this.currentFile.documentId, true);
+    } else if (!isOxdoc && this._protectionPassword) {
+      this._protectionPassword = null;
+      FilePermissionEngine.setPasswordProtected(this.currentFile.documentId, false);
+    }
     this.emit('file:saved', this.currentFile);
+    this.emit('file:renamed', this.currentFile);
     return true;
   }
 
@@ -684,6 +785,10 @@ class FileEngineImpl {
 
   private async autoSave() {
     if (!this.currentFile || !this.currentFile.isModified) return;
+    if (this._protectionPassword) {
+      // Never write decrypted / password-protected document content to localStorage in plaintext.
+      return;
+    }
     const content = this.getDocumentContent();
     FileRecoveryEngine.saveRecoveryPoint(
       this.currentFile.documentId,
@@ -1070,7 +1175,7 @@ class FileEngineImpl {
 
   // ── Helpers ──────────────────────────────────────────────────────────
 
-  async getExportContent(targetPath: string): Promise<any> {
+  private async getExportContentWithPassword(targetPath: string): Promise<{ content: any; oxdocPassword: string | null }> {
     const lower = (targetPath || '').toLowerCase();
     const legacy = EditorAPI.getLegacy();
     const model = legacy?.getDocModel?.() || null;
@@ -1078,50 +1183,67 @@ class FileEngineImpl {
     const fullText = this.getFullDocumentText();
 
     if (lower.endsWith('.oxdoc')) {
-      const rawJson = this.getDocumentContent();
-      if (this._protectionPassword) {
-        const envelope = await encryptDocumentString(rawJson, this._protectionPassword);
-        return JSON.stringify(envelope, null, 2);
+      let pwd = this._protectionPassword;
+      if (!pwd) {
+        if (this._decryptPrompter) {
+          pwd = await this._decryptPrompter({
+            fileName: targetPath.split(/[\\/]/).pop() || this.currentFile?.name || 'Document.oxdoc',
+            mode: 'encrypt',
+          });
+        }
+        if (!pwd || pwd.length < 4) {
+          throw new Error('Không thể lưu .oxdoc dạng văn bản rõ. Vui lòng đặt mật khẩu bảo vệ (tối thiểu 4 ký tự) trước khi lưu .oxdoc.');
+        }
       }
-      return rawJson;
+      const rawJson = this.getDocumentContent();
+      const envelope = await encryptDocumentString(rawJson, pwd);
+      return { content: JSON.stringify(envelope, null, 2), oxdocPassword: pwd };
     }
     if (lower.endsWith('.rtf')) {
-      return exportToRtf(model, fullText);
+      return { content: exportToRtf(model, fullText), oxdocPassword: null };
     }
     if (lower.endsWith('.xml')) {
-      return exportToXml(model, {
-        title,
-        author: this.currentFile?.author,
-        subject: this.currentFile?.subject,
-        keywords: this.currentFile?.keywords,
-        company: this.currentFile?.company,
-      }, fullText);
+      return {
+        content: exportToXml(model, {
+          title,
+          author: this.currentFile?.author,
+          subject: this.currentFile?.subject,
+          keywords: this.currentFile?.keywords,
+          company: this.currentFile?.company,
+        }, fullText),
+        oxdocPassword: null,
+      };
     }
     if (lower.endsWith('.odt')) {
       const base64 = await exportToOdtBase64(model, title, fullText);
-      return { isBinary: true, base64, fileType: 'odt' };
+      return { content: { isBinary: true, base64, fileType: 'odt' }, oxdocPassword: null };
     }
     if (lower.endsWith('.epub')) {
       const base64 = await exportToEpubBase64(model, title, this.currentFile?.author || 'OfficeX', fullText);
-      return { isBinary: true, base64, fileType: 'epub' };
+      return { content: { isBinary: true, base64, fileType: 'epub' }, oxdocPassword: null };
     }
     if (model) {
       if (lower.endsWith('.docx') || lower.endsWith('.dotx') || lower.endsWith('.doc')) {
         const base64 = await DocxExporter.exportToBase64(model);
-        return { isBinary: true, base64, fileType: 'docx' };
+        return { content: { isBinary: true, base64, fileType: 'docx' }, oxdocPassword: null };
       }
       if (lower.endsWith('.html') || lower.endsWith('.htm')) {
-        return DocxExporter.exportToHtml(model, title);
+        return { content: DocxExporter.exportToHtml(model, title), oxdocPassword: null };
       }
       if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
-        return DocxExporter.exportToMarkdown(model);
+        return { content: DocxExporter.exportToMarkdown(model), oxdocPassword: null };
       }
       if (lower.endsWith('.txt')) {
-        return fullText;
+        return { content: fullText, oxdocPassword: null };
       }
     }
-    if (lower.endsWith('.txt')) return fullText;
-    return this.getDocumentContent();
+    if (lower.endsWith('.txt')) return { content: fullText, oxdocPassword: null };
+    return { content: this.getDocumentContent(), oxdocPassword: null };
+  }
+
+  async getExportContent(targetPath: string): Promise<any> {
+    const { content } = await this.getExportContentWithPassword(targetPath);
+    return content;
   }
 
   private async tryExportPdf(targetPath: string): Promise<boolean> {

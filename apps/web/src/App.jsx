@@ -86,9 +86,15 @@ export function App() {
         await WebApi.login(email.trim(), password);
         await loadSession();
       } else {
-        await WebApi.register(displayName.trim(), email.trim(), password);
-        setAuthOk('Đăng ký thành công!');
-        await loadSession();
+        const res = await WebApi.register(displayName.trim(), email.trim(), password);
+        if (res?.pending && !res?.accessToken) {
+          setAuthOk(res?.message || 'Đăng ký thành công! Tài khoản của bạn đang chờ quản trị viên phê duyệt trước khi đăng nhập.');
+          setAuthTab('login');
+          setPassword('');
+        } else {
+          setAuthOk('Đăng ký thành công!');
+          await loadSession();
+        }
       }
     } catch (err) {
       setAuthErr(err.message || 'Không thể xác thực.');
@@ -257,11 +263,11 @@ export function App() {
         </div>
       ) : activeDoc ? (
         activeDoc.type === 'EXCEL' ? (
-          <ExcelWebEditor doc={activeDoc} onSave={handleSaveDoc} onShare={openShareModal} onBack={() => setActiveDoc(null)} saving={saving} />
+          <ExcelWebEditor key={activeDoc.id} doc={activeDoc} onSave={handleSaveDoc} onShare={openShareModal} onBack={() => setActiveDoc(null)} saving={saving} />
         ) : activeDoc.type === 'POWERPOINT' ? (
-          <PptWebEditor doc={activeDoc} onSave={handleSaveDoc} onShare={openShareModal} onBack={() => setActiveDoc(null)} saving={saving} />
+          <PptWebEditor key={activeDoc.id} doc={activeDoc} onSave={handleSaveDoc} onShare={openShareModal} onBack={() => setActiveDoc(null)} saving={saving} />
         ) : (
-          <WordWebEditor doc={activeDoc} onSave={handleSaveDoc} onShare={openShareModal} onBack={() => setActiveDoc(null)} saving={saving} />
+          <WordWebEditor key={activeDoc.id} doc={activeDoc} onSave={handleSaveDoc} onShare={openShareModal} onBack={() => setActiveDoc(null)} saving={saving} />
         )
       ) : (
         <main className="main-container">
@@ -355,9 +361,14 @@ export function App() {
                       <button
                         className="btn btn-danger btn-sm"
                         onClick={async () => {
-                          await WebApi.removeCollaborator(activeDoc.id, c.userId);
-                          const list = await WebApi.collaborators(activeDoc.id);
-                          setCollabs(Array.isArray(list) ? list : []);
+                          try {
+                            await WebApi.removeCollaborator(activeDoc.id, c.userId);
+                            const list = await WebApi.collaborators(activeDoc.id);
+                            setCollabs(Array.isArray(list) ? list : []);
+                            showToast('Đã gỡ cộng tác viên.');
+                          } catch (err) {
+                            showToast(err?.message || 'Không thể gỡ cộng tác viên.');
+                          }
                         }}
                       >
                         Gỡ
@@ -386,9 +397,13 @@ export function App() {
                 <button
                   className="btn btn-primary"
                   onClick={async () => {
-                    await WebApi.confirmPayment(payment.id);
-                    showToast('Đã gửi xác nhận thanh toán! Admin sẽ duyệt sớm.');
-                    setLicOpen(false);
+                    try {
+                      await WebApi.confirmPayment(payment.id);
+                      showToast('Đã gửi xác nhận thanh toán! Admin sẽ duyệt sớm.');
+                      setLicOpen(false);
+                    } catch (err) {
+                      showToast(err?.message || 'Không thể gửi xác nhận thanh toán.');
+                    }
                   }}
                 >
                   Tôi đã thanh toán

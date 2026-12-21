@@ -19,7 +19,7 @@ interface PivotTableDialogProps {
   defaultRange?: string;
   defaultLocation?: string;
   headers?: string[];
-  onCreate?: (cfg: PivotTableConfig) => void;
+  onCreate?: (cfg: PivotTableConfig) => boolean | void;
 }
 
 export function PivotTableDialog({
@@ -160,8 +160,8 @@ export function PivotTableDialog({
           <Button
             className="bg-[#0078d4] hover:bg-[#106ebe] text-white border border-[#0078d4] font-normal rounded-sm px-6 h-7 text-[13px]"
             onClick={() => {
-              onCreate?.({ range, locationType, location, rowColIndex, colColIndex, valueColIndex, agg });
-              onClose();
+              const res = onCreate?.({ range, locationType, location, rowColIndex, colColIndex, valueColIndex, agg });
+              if (res !== false) onClose();
             }}
           >
             OK

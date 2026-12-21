@@ -2583,6 +2583,13 @@ export function CanvasEditor() {
       </div>
         );
       })()}
+
+      {/* Per-page ink overlay so strokes stay glued to their page across virtualized scrolling */}
+      <DrawOverlay
+        pageIdx={page.pageIdx}
+        pageWidth={page.section.pageSetup.width}
+        pageHeight={page.section.pageSetup.height}
+      />
       </div>
     );
   };
@@ -2799,7 +2806,6 @@ export function CanvasEditor() {
 
           <div id="pages-container" style={{ position: 'relative', transform: `scale(${zoom})`, transformOrigin: 'top center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             {(isPrinting ? pages : pages.slice(vis.start, vis.end)).map(renderPageWrapper)}
-            <DrawOverlay />
           </div>
 
           {/* Virtual spacer bottom */}
