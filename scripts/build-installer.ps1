@@ -23,6 +23,17 @@ if ($env:CSC_LINK) {
 
 if ($Target -eq "win") {
     pnpm --filter @officex/desktop exec electron-builder --win --x64
+    if ($LASTEXITCODE -eq 0) {
+        $builtExe = Join-Path (Split-Path -Parent $PSScriptRoot) "release\TalosOffice-Installer.exe"
+        $setupExe = Join-Path (Split-Path -Parent $PSScriptRoot) "release\Setup.exe"
+        if (Test-Path $builtExe) {
+            if (Test-Path $setupExe) { Remove-Item $setupExe -Force }
+            Move-Item -Path $builtExe -Destination $setupExe -Force
+            Write-Host "Renamed installer -> $setupExe" -ForegroundColor Green
+        }
+        $blockmap = "$builtExe.blockmap"
+        if (Test-Path $blockmap) { Remove-Item $blockmap -Force }
+    }
 } elseif ($Target -eq "mac") {
     pnpm --filter @officex/desktop exec electron-builder --mac
 } elseif ($Target -eq "linux") {

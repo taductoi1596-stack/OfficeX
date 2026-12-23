@@ -244,7 +244,74 @@ function buildAudienceSlideHtml(slide: Slide, slideW: number, slideH: number): s
       if (s.type === 'image' && s.imageUrl) {
         const src = sanitizeMediaUrl(s.imageUrl, 'image');
         if (!src) return '';
-        return `<img src="${escSafeHtml(src)}" alt="" style="${basePos}object-fit:contain;" />`;
+        const crop = f.imageCrop
+          ? `clip-path:inset(${f.imageCrop.t}% ${f.imageCrop.r}% ${f.imageCrop.b}% ${f.imageCrop.l}%);`
+          : '';
+        return `<img src="${escSafeHtml(src)}" alt="" style="${basePos}object-fit:fill;${crop}" />`;
+      }
+
+      if (String(s.type).startsWith('chart-') && s.chartData) {
+        const cd = s.chartData;
+        const palette = ['#0284c7', '#f97316', '#10b981', '#8b5cf6', '#eab308', '#ec4899'];
+        const allSeries: Array<{ name: string; values: number[]; color?: string }> =
+          Array.isArray(cd.series) ? cd.series.filter((sr: any) => Array.isArray(sr?.values) && sr.values.length > 0) : [];
+        const cats: string[] = Array.isArray(cd.categories) ? cd.categories : [];
+        let chartBody = '';
+        if (s.type === 'chart-pie' && allSeries[0]) {
+          const vals = allSeries[0].values.slice(0, 6).map(v => Math.max(0, Number(v) || 0));
+          const total = Math.max(1, vals.reduce((a, b) => a + b, 0));
+          let offsetPct = 0;
+          const slices = vals.map((v, vi) => {
+            const pct = (v / total) * 100;
+            const rot = -90 + (offsetPct / 100) * 360;
+            offsetPct += pct;
+            return `<circle r="8" cx="16" cy="16" fill="transparent" stroke="${palette[vi % palette.length]}" stroke-width="16" stroke-dasharray="${pct} ${100 - pct}" transform="rotate(${rot} 16 16)" />`;
+          }).join('');
+          const legend = vals.map((v, vi) => `<div style="display:flex;align-items:center;gap:6px;font-size:10px;"><span style="width:9px;height:9px;background:${palette[vi % palette.length]};display:inline-block;"></span><span>${escSafeHtml(cats[vi] || `Mục ${vi + 1}`)} (${Math.round((v / total) * 100)}%)</span></div>`).join('');
+          chartBody = `<div style="flex:1;display:flex;align-items:center;justify-content:center;gap:14px;"><svg width="110" height="110" viewBox="0 0 32 32">${slices}</svg><div style="display:flex;flex-direction:column;gap:4px;">${legend}</div></div>`;
+        } else if (s.type === 'chart-line' && allSeries.length > 0) {
+          const maxLen = Math.min(12, Math.max(...allSeries.map(sr => sr.values.length)));
+          const allV = allSeries.flatMap(sr => sr.values.slice(0, maxLen));
+          const maxV = Math.max(1, ...allV);
+          const minV = Math.min(0, ...allV);
+          const span = Math.max(1, maxV - minV);
+          const paths = allSeries.slice(0, 6).map((sr, si) => {
+            const col = escSafeHtml(safeCssValue(sr.color, palette[si % palette.length]));
+            const pts = sr.values.slice(0, maxLen).map((v, i) => ({
+              x: maxLen === 1 ? 100 : 10 + (i / (maxLen - 1)) * 180,
+              y: 72 - ((v - minV) / span) * 60,
+            }));
+            const d = pts.length > 1 ? pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ') : '';
+            const dots = pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="3.5" fill="${col}"/>`).join('');
+            return `${d ? `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.5"/>` : ''}${dots}`;
+          }).join('');
+          const labels = Array.from({ length: maxLen }).map((_, vi) => `<span>${escSafeHtml(cats[vi] || `#${vi + 1}`)}</span>`).join('');
+          chartBody = `<svg style="width:100%;flex:1;" viewBox="0 0 200 80">${paths}</svg><div style="display:flex;justify-content:space-between;font-size:9px;color:#64748b;padding:0 6px;">${labels}</div>`;
+        } else if (allSeries.length > 0) {
+          const maxCats = Math.min(8, Math.max(...allSeries.map(sr => sr.values.length)));
+          const maxV = Math.max(1, ...allSeries.flatMap(sr => sr.values.slice(0, maxCats)));
+          const groups = Array.from({ length: maxCats }).map((_, ci) => {
+            const bars = allSeries.slice(0, 4).map((sr, si) => {
+              const v = Math.max(0, Number(sr.values[ci] ?? 0));
+              const pct = Math.max(4, Math.round((v / maxV) * 92));
+              const col = escSafeHtml(safeCssValue(sr.color, palette[(allSeries.length > 1 ? si : ci) % palette.length]));
+              return `<div style="flex:1;height:${pct}%;background:${col};border-radius:3px 3px 0 0;display:flex;align-items:flex-start;justify-content:center;font-size:8px;color:#fff;font-weight:bold;padding-top:2px;">${allSeries.length <= 2 ? v : ''}</div>`;
+            }).join('');
+            return `<div style="flex:1;display:flex;align-items:flex-end;gap:2px;height:100%;max-width:48px;">${bars}</div>`;
+          }).join('');
+          const labels = Array.from({ length: maxCats }).map((_, vi) => `<span>${escSafeHtml(cats[vi] || `#${vi + 1}`)}</span>`).join('');
+          chartBody = `<div style="flex:1;display:flex;align-items:flex-end;justify-content:space-around;gap:6px;border-bottom:1px solid #cbd5e1;border-left:1px solid #cbd5e1;padding:6px 6px 0;">${groups}</div><div style="display:flex;justify-content:space-around;font-size:9px;color:#64748b;padding-top:4px;">${labels}</div>`;
+        }
+        return `<div style="${basePos}background:#ffffff;border:1px solid #cbd5e1;border-radius:10px;padding:10px;display:flex;flex-direction:column;font-family:Inter,sans-serif;color:#0f172a;"><div style="font-size:11px;font-weight:bold;margin-bottom:4px;">${escSafeHtml(cd.title || allSeries[0]?.name || 'Biểu đồ')}</div>${chartBody}</div>`;
+      }
+
+      if (String(s.type).startsWith('smartart-') && Array.isArray(s.chartData?.nodes)) {
+        const colors = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899'];
+        const nodes: string[] = s.chartData.nodes;
+        const inner = nodes.map((label, ni) =>
+          `<div style="flex:1;background:${colors[ni % colors.length]};color:#fff;padding:8px;border-radius:10px;font-size:12px;font-weight:bold;display:flex;align-items:center;justify-content:center;text-align:center;word-break:break-word;">${escSafeHtml(label)}</div>${ni < nodes.length - 1 ? '<span style="color:#f97316;font-weight:bold;font-size:16px;">➔</span>' : ''}`
+        ).join('');
+        return `<div style="${basePos}display:flex;align-items:center;gap:6px;font-family:Inter,sans-serif;">${inner}</div>`;
       }
 
       if (s.type === 'video' && s.videoUrl) {

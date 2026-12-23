@@ -187,7 +187,9 @@ export class PptxExporter {
     const slideW = pres.slideWidth || 960;
     const slideH = pres.slideHeight || 540;
     let imgCounter = 1;
+    let chartCounter = 1;
     const mediaFiles: { path: string; bytes: Uint8Array }[] = [];
+    const chartOverrides: string[] = [];
 
     for (let sIdx = 0; sIdx < slides.length; sIdx++) {
       const slide = slides[sIdx];
@@ -291,6 +293,56 @@ export class PptxExporter {
           continue;
         }
 
+        if (String(shape.type).startsWith('chart-') && shape.chartData) {
+          const cd = shape.chartData;
+          const allSeries: Array<{ name: string; values: number[]; color?: string }> =
+            Array.isArray(cd.series) ? cd.series.filter((sr: any) => Array.isArray(sr?.values) && sr.values.length > 0) : [];
+          if (allSeries.length > 0) {
+            const cIdx = chartCounter++;
+            const chartFile = `ppt/charts/chart${cIdx}.xml`;
+            const rId = `rId${relCounter++}`;
+            slideRels.push(`<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${cIdx}.xml"/>`);
+            chartOverrides.push(`<Override PartName="/${chartFile}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+            const cats: string[] = Array.isArray(cd.categories) ? cd.categories : [];
+            const palette = ['0284C7', 'F97316', '10B981', '8B5CF6', 'EAB308', 'EC4899'];
+            const serXml = allSeries.map((sr, si) => {
+              const vals = sr.values.map(v => Number(v) || 0);
+              const catPts = vals.map((_, vi) => `<c:pt idx="${vi}"><c:v>${esc(cats[vi] || `#${vi + 1}`)}</c:v></c:pt>`).join('');
+              const valPts = vals.map((v, vi) => `<c:pt idx="${vi}"><c:v>${v}</c:v></c:pt>`).join('');
+              const clr = hex6(sr.color) || palette[si % palette.length];
+              return `<c:ser><c:idx val="${si}"/><c:order val="${si}"/><c:tx><c:v>${esc(sr.name || `Series ${si + 1}`)}</c:v></c:tx><c:spPr><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill></c:spPr><c:cat><c:strLit><c:ptCount val="${vals.length}"/>${catPts}</c:strLit></c:cat><c:val><c:numLit><c:ptCount val="${vals.length}"/>${valPts}</c:numLit></c:val></c:ser>`;
+            }).join('');
+            const plotXml = shape.type === 'chart-pie'
+              ? `<c:pieChart><c:varyColors val="1"/>${serXml}</c:pieChart>`
+              : shape.type === 'chart-line'
+              ? `<c:lineChart><c:grouping val="standard"/>${serXml}<c:axId val="1"/><c:axId val="2"/></c:lineChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`
+              : `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${serXml}<c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`;
+            const titleXml = cd.title
+              ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1200" b="1"/><a:t>${esc(String(cd.title))}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`
+              : '';
+            zip.file(chartFile, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:chart>${titleXml}<c:plotArea>${plotXml}</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`);
+            shapesXml.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Chart ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${rId}"/></a:graphicData></a:graphic></p:graphicFrame>`);
+            continue;
+          }
+        }
+
+        if (String(shape.type).startsWith('smartart-') && Array.isArray(shape.chartData?.nodes) && shape.chartData.nodes.length > 0) {
+          const nodes: string[] = shape.chartData.nodes;
+          const colors = ['F97316', '3B82F6', '10B981', '8B5CF6', 'F59E0B', 'EC4899'];
+          const count = Math.max(1, nodes.length);
+          const gapEmu = pxToEmu(8);
+          const nodeCx = Math.max(12700, Math.round((cx - gapEmu * (count - 1)) / count));
+          const nodeCy = Math.max(12700, Math.round(cy * 0.6));
+          const nodeY = Math.round(y + (cy - nodeCy) / 2);
+          nodes.forEach((label, ni) => {
+            const nid = ni === 0 ? id : spId++;
+            const nx = Math.round(x + ni * (nodeCx + gapEmu));
+            const clr = colors[ni % colors.length];
+            shapesXml.push(`<p:sp><p:nvSpPr><p:cNvPr id="${nid}" name="SmartArt Node ${nid}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${nx}" y="${nodeY}"/><a:ext cx="${nodeCx}" cy="${nodeCy}"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr wrap="square" anchor="ctr" lIns="45720" rIns="45720" tIns="22860" bIns="22860"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="1200" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>${esc(String(label))}</a:t></a:r></a:p></p:txBody></p:sp>`);
+          });
+          continue;
+        }
+
         const fillHex = hex6(fmt.fillColor);
         let fillXml = fillHex ? `<a:solidFill><a:srgbClr val="${fillHex}"/></a:solidFill>` : '<a:noFill/>';
         if (!fillHex && fmt.fillGradient) {
@@ -383,6 +435,7 @@ export class PptxExporter {
   <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>
   <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>
   ${sldOverrides}
+  ${chartOverrides.join('')}
 </Types>`);
 
     return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });

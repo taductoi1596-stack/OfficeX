@@ -100,7 +100,7 @@ if ($Bundle) {
 
   $builtArtifact = Join-Path $androidDir 'app\build\outputs\bundle\release\app-release.aab'
   if (-not (Test-Path $builtArtifact)) { throw "AAB not found at $builtArtifact" }
-  $destArtifact = Join-Path $releaseDir "Talos-Office-v$Version-release.aab"
+  $destArtifact = Join-Path $releaseDir 'Talos-Office.aab'
 } elseif ($Release) {
   Write-Host '[INFO] Running Gradle assembleRelease...' -ForegroundColor Cyan
   .\gradlew.bat assembleRelease --no-daemon
@@ -110,10 +110,10 @@ if ($Bundle) {
   $unsignedApk = Join-Path $androidDir 'app\build\outputs\apk\release\app-release-unsigned.apk'
   if (Test-Path $signedApk) {
     $builtArtifact = $signedApk
-    $destArtifact = Join-Path $releaseDir "Talos-Office-v$Version-release.apk"
+    $destArtifact = Join-Path $releaseDir 'Talos-Office.apk'
   } elseif (Test-Path $unsignedApk) {
     $builtArtifact = $unsignedApk
-    $destArtifact = Join-Path $releaseDir "Talos-Office-v$Version-release-unsigned.apk"
+    $destArtifact = Join-Path $releaseDir 'Talos-Office.apk'
     Write-Host '[WARN] Release keystore not configured; output is unsigned.' -ForegroundColor Yellow
   } else {
     throw "Release APK not found in app\build\outputs\apk\release\"
@@ -125,7 +125,7 @@ if ($Bundle) {
 
   $builtArtifact = Join-Path $androidDir 'app\build\outputs\apk\debug\app-debug.apk'
   if (-not (Test-Path $builtArtifact)) { throw "APK not found at $builtArtifact" }
-  $destArtifact = Join-Path $releaseDir "Talos-Office-v$Version-debug.apk"
+  $destArtifact = Join-Path $releaseDir 'Talos-Office.apk'
 }
 
 Copy-Item -Path $builtArtifact -Destination $destArtifact -Force

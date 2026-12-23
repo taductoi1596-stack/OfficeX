@@ -171,6 +171,7 @@ linux:
 
 # NSIS installer config (Windows Setup Wizard)
 nsis:
+  artifactName: "TalosOffice-Installer.exe"
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

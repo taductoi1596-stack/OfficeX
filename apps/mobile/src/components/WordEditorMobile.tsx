@@ -247,7 +247,7 @@ export default function WordEditorMobile({
       editorRef.current?.querySelectorAll('font[size="4"]').forEach((el) => {
         const span = document.createElement('span');
         span.style.fontSize = px;
-        span.innerHTML = el.innerHTML;
+        span.append(...Array.from(el.childNodes));
         el.replaceWith(span);
       });
       markDirty();
