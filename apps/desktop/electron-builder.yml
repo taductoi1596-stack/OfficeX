@@ -175,7 +175,9 @@ linux:
   artifactName: "Talos-Office.${ext}"
   executableName: "talos-office"
   maintainer: "Talos Office <support@downloadtainguyen.com>"
+  vendor: "Talos Office"
   synopsis: "Talos Office Suite (Word, Excel, PowerPoint, AI)"
+  description: "Talos Office Suite (Word, Excel, PowerPoint & AI Assistant)"
   desktop:
     entry:
       Name: "Talos Office"

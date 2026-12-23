@@ -1,6 +1,9 @@
 {
   "name": "@officex/desktop",
   "version": "1.2.25",
+  "description": "Talos Office Suite (Word, Excel, PowerPoint & AI Assistant)",
+  "author": "Talos Office <support@downloadtainguyen.com>",
+  "homepage": "https://github.com/taductoi1596-stack/OfficeX",
   "main": "dist/main/index.js",
   "scripts": {
     "build": "tsc",

@@ -26,10 +26,16 @@ exports.default = async function afterPack(context) {
   } else if (platform === 'win32') {
     binaryPath = path.join(appOutDir, `${productFilename}.exe`);
   } else {
-    binaryPath = path.join(appOutDir, executableName);
-    if (!fs.existsSync(binaryPath)) {
-      binaryPath = path.join(appOutDir, productFilename);
-    }
+    const linuxExe =
+      (context.packager.platformSpecificBuildOptions && context.packager.platformSpecificBuildOptions.executableName) ||
+      executableName;
+    const candidates = [
+      path.join(appOutDir, linuxExe),
+      path.join(appOutDir, executableName),
+      path.join(appOutDir, productFilename),
+      path.join(appOutDir, 'talos-office'),
+    ];
+    binaryPath = candidates.find((p) => fs.existsSync(p)) || candidates[0];
   }
 
   if (!fs.existsSync(binaryPath)) {

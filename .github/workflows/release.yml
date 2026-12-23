@@ -62,10 +62,16 @@ jobs:
         with:
           version: 11.12.0
 
-      - name: Install Linux Packaging Libraries
+      - name: Install Linux Packaging & Electron Runtime Libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libarchive-tools rpm fakeroot dpkg
+          sudo apt-get install -y --no-install-recommends \
+            libarchive-tools rpm fakeroot dpkg \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
+            libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libgbm1 libgtk-3-0 xvfb
+          sudo apt-get install -y --no-install-recommends libasound2t64 || sudo apt-get install -y --no-install-recommends libasound2
+          sudo apt-get install -y --no-install-recommends libfuse2t64 || sudo apt-get install -y --no-install-recommends libfuse2
 
       - name: Install Dependencies
         run: pnpm install --no-frozen-lockfile
@@ -91,7 +97,7 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 30
     steps:
       - name: Checkout Code
