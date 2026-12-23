@@ -57,6 +57,9 @@ export interface PptTableCellStyle {
   borderBottom?: string;
   borderLeft?: string;
   borderRight?: string;
+  padding?: { top: number; right: number; bottom: number; left: number };
+  lineHeight?: number;
+  textRuns?: PptTextRun[];
   colSpan?: number;
   rowSpan?: number;
   covered?: boolean;
@@ -101,6 +104,7 @@ export interface ShapeFormat {
   textRuns?: PptTextRun[];
   tableCellStyles?: PptTableCellStyle[][];
   tableColWidths?: number[];
+  tableRowHeights?: number[];
 }
 
 export interface ShapeAnimation {

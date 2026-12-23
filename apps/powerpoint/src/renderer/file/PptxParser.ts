@@ -1824,11 +1824,39 @@ export class PptxParser {
         }
       }
 
+      const tblPr = firstChild(tbl, 'tblPr');
+      const isFirstRowStyled = tblPr ? getAttr(tblPr, 'firstRow') !== '0' : false;
+      const isBandRow = tblPr ? getAttr(tblPr, 'bandRow') === '1' : false;
+
       const rows = childElements(tbl, 'tr');
       const tableData: string[][] = [];
       const tableCellStyles: PptTableCellStyle[][] = [];
+      const rowHeights: number[] = [];
 
-      for (const tr of rows) {
+      const parseSideBorder = (lnNode: any, fallback: string): string => {
+        if (!lnNode) return fallback;
+        if (firstChild(lnNode, 'noFill')) return 'none';
+        const wAttr = getAttr(lnNode, 'w');
+        if (wAttr === '0') return 'none';
+        const wEmu = Number(wAttr || 12700);
+        const wPx = Math.max(1, Math.round(wEmu * scaleX));
+        const bc = this.resolveColorNode(firstChild(lnNode, 'solidFill'), theme.colors);
+        if (!bc) return fallback;
+        const dash = getAttr(firstChild(lnNode, 'prstDash'), 'val') || '';
+        const bStyle = dash.includes('dot') ? 'dotted' : dash.includes('dash') ? 'dashed' : 'solid';
+        return `${wPx}px ${bStyle} ${bc}`;
+      };
+
+      const emuPadX = (v: string | null, defaultEmu: number) =>
+        Math.max(0, Math.round((v !== null ? Number(v) : defaultEmu) * scaleX));
+      const emuPadY = (v: string | null, defaultEmu: number) =>
+        Math.max(0, Math.round((v !== null ? Number(v) : defaultEmu) * scaleY));
+
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        const tr = rows[rIdx];
+        const rawRowH = Number(getAttr(tr, 'h') || 0);
+        const rowH = rawRowH > 0 ? Math.max(20, Math.round(rawRowH * scaleY)) : 0;
+
         const rowCells: string[] = [];
         const rowStyles: PptTableCellStyle[] = [];
         for (const tc of childElements(tr, 'tc')) {
@@ -1839,8 +1867,13 @@ export class PptxParser {
 
           const tcPr = firstChild(tc, 'tcPr');
           let fill: string | undefined;
-          let borderCss = '1px solid #cbd5e1';
+          let borderTop = '1px solid #cbd5e1';
+          let borderBottom = '1px solid #cbd5e1';
+          let borderLeft = '1px solid #cbd5e1';
+          let borderRight = '1px solid #cbd5e1';
           let vAlign: 'top' | 'middle' | 'bottom' = 'middle';
+          let cellPadding = { left: emuPadX(null, 91440), right: emuPadX(null, 91440), top: emuPadY(null, 45720), bottom: emuPadY(null, 45720) };
+
           if (tcPr) {
             const sf = firstChild(tcPr, 'solidFill');
             const gf = firstChild(tcPr, 'gradFill');
@@ -1850,14 +1883,27 @@ export class PptxParser {
             if (anchor === 't') vAlign = 'top';
             else if (anchor === 'b') vAlign = 'bottom';
 
-            const ln = firstChild(tcPr, 'lnL') || firstChild(tcPr, 'lnT') || firstChild(tcPr, 'lnB');
-            if (ln) {
-              if (firstChild(ln, 'noFill')) borderCss = '1px solid transparent';
-              else {
-                const bc = this.resolveColorNode(firstChild(ln, 'solidFill'), theme.colors);
-                if (bc) borderCss = `1px solid ${bc}`;
-              }
+            const lnL = firstChild(tcPr, 'lnL');
+            const lnR = firstChild(tcPr, 'lnR');
+            const lnT = firstChild(tcPr, 'lnT');
+            const lnB = firstChild(tcPr, 'lnB');
+            if (lnL || lnR || lnT || lnB) {
+              borderTop = parseSideBorder(lnT, 'none');
+              borderBottom = parseSideBorder(lnB, 'none');
+              borderLeft = parseSideBorder(lnL, 'none');
+              borderRight = parseSideBorder(lnR, 'none');
             }
+
+            cellPadding = {
+              left: emuPadX(getAttr(tcPr, 'marL'), 91440),
+              right: emuPadX(getAttr(tcPr, 'marR'), 91440),
+              top: emuPadY(getAttr(tcPr, 'marT'), 45720),
+              bottom: emuPadY(getAttr(tcPr, 'marB'), 45720),
+            };
+          }
+
+          if (!fill && isBandRow && rIdx > 0 && rIdx % 2 === 1) {
+            fill = 'rgba(0,0,0,0.03)';
           }
 
           const colSpan = Number(getAttr(tc, 'gridSpan') || 1) || 1;
@@ -1866,17 +1912,20 @@ export class PptxParser {
 
           rowStyles.push({
             fill,
-            color: tInfo.color || '#0f172a',
-            bold: tInfo.bold,
+            color: tInfo.color || (isFirstRowStyled && rIdx === 0 && fill ? '#ffffff' : '#0f172a'),
+            bold: tInfo.bold || (isFirstRowStyled && rIdx === 0 && tInfo.runs.length === 0),
             italic: tInfo.italic,
             fontSize: tInfo.fontSize || 12,
             fontFamily: tInfo.fontFamily,
             align: tInfo.textAlign || 'left',
             vAlign,
-            borderTop: borderCss,
-            borderBottom: borderCss,
-            borderLeft: borderCss,
-            borderRight: borderCss,
+            borderTop,
+            borderBottom,
+            borderLeft,
+            borderRight,
+            padding: cellPadding,
+            lineHeight: tInfo.lineHeight || 1.2,
+            textRuns: tInfo.runs.length > 0 ? tInfo.runs : undefined,
             colSpan,
             rowSpan,
             covered,
@@ -1885,11 +1934,30 @@ export class PptxParser {
         if (rowCells.length > 0) {
           tableData.push(rowCells);
           tableCellStyles.push(rowStyles);
+          rowHeights.push(rowH);
         }
       }
 
       if (tableData.length === 0) return null;
-      return new Shape('table', box.x, box.y, box.width, box.height, '', { tableCellStyles, tableColWidths: colWidths }, undefined, tableData);
+      const totalRowH = rowHeights.reduce((sum, h) => sum + (h || 0), 0);
+      const hasAllRowHeights = rowHeights.length > 0 && rowHeights.every((h) => h > 0);
+      const finalTableH = Math.max(box.height, hasAllRowHeights ? totalRowH : 0);
+
+      return new Shape(
+        'table',
+        box.x,
+        box.y,
+        box.width,
+        finalTableH,
+        '',
+        {
+          tableCellStyles,
+          tableColWidths: colWidths,
+          tableRowHeights: hasAllRowHeights ? rowHeights : undefined,
+        },
+        undefined,
+        tableData
+      );
     }
 
     // 2. Chart <c:chart r:id="..."/>

@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.19",
-    "releasedAt":  "2026-12-23T08:42:20Z",
-    "sha256":  "00c9ead4f019ba5fc7c68432c343d8bf3a9c7762fa8cce94e4fd467fe912c7ca",
-    "sizeBytes":  1568837,
+    "version":  "1.2.20",
+    "releasedAt":  "2026-12-23T08:51:41Z",
+    "sha256":  "11440a07cff491d699fd86b788f55b060aad89de6ebd560218f9ef0c043b89f9",
+    "sizeBytes":  1571113,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Office v1.2.19: Sua loi cat chu/double padding khi mo file PPTX ngoai (GreenNest), ho tro normAutofit fontScale/lnSpcReduction, sua lech top canvas o 100% zoom \u0026 auto-fit slide; sua DOMParser trong mobile ooxml"
+    "notes":  "Talos Office v1.2.20: Sua triet de loi bang PPTX (Slide 4) - thay \u003cinput\u003e 1 dong bang multiline rich-text/textarea, bo scrollbar cat dong, doc tr/@h rowHeights, marL/R/T/B padding, vien 4 canh doc lap (lnL/R/T/B), table-fixed, va dong bo SlideShow/Print HTML"
 }

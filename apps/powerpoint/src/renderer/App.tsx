@@ -268,19 +268,47 @@ function buildAudienceSlideHtml(slide: Slide, slideW: number, slideH: number): s
       }
 
       if (s.type === 'table' && Array.isArray(s.tableData)) {
+        const importedStyles = f.tableCellStyles;
+        const colWidths = f.tableColWidths;
+        const rowHeights = f.tableRowHeights;
+        const colgroupHtml =
+          Array.isArray(colWidths) && colWidths.length > 0
+            ? `<colgroup>${colWidths.map((cw) => `<col style="width:${Number(cw) || 0}%;" />`).join('')}</colgroup>`
+            : '';
         const rowsHtml = s.tableData
           .map((row, ri) => {
             const cells = Array.isArray(row) ? row : [];
-            return `<tr>${cells
-              .map(c => {
+            const rh = Array.isArray(rowHeights) && rowHeights[ri] > 0 ? `height:${Number(rowHeights[ri])}px;` : '';
+            return `<tr style="${rh}">${cells
+              .map((c, ci) => {
+                const cs = importedStyles?.[ri]?.[ci];
+                if (cs?.covered) return '';
                 const text = typeof c === 'object' ? (c as any)?.text ?? '' : c ?? '';
-                const bg = ri === 0 ? '#f1f5f9' : '#ffffff';
-                return `<td style="border:1px solid ${escSafeHtml(safeCssValue(f.borderColor, '#cbd5e1'))};padding:6px;text-align:center;background:${bg};font-weight:${ri === 0 ? 'bold' : 'normal'};color:${escSafeHtml(safeCssValue(f.color, '#0f172a'))};">${escSafeHtml(text)}</td>`;
+                const runsHtml =
+                  Array.isArray(cs?.textRuns) && cs.textRuns.length > 0
+                    ? cs.textRuns
+                        .map((r, rIdx) => {
+                          const br = r.isParagraphStart && rIdx > 0 ? '<br/>' : '';
+                          const dec = r.underline ? 'underline' : r.strikethrough ? 'line-through' : 'none';
+                          return `${br}<span style="font-family:${escSafeHtml(safeCssValue(r.fontFamily || cs.fontFamily || f.fontFamily, 'Inter'))},sans-serif;font-size:${Number(r.fontSize || cs.fontSize || 12)}px;font-weight:${r.bold ? 'bold' : 'normal'};font-style:${r.italic ? 'italic' : 'normal'};text-decoration:${dec};color:${escSafeHtml(safeCssValue(r.color || cs.color, '#0f172a'))};">${escSafeHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`;
+                        })
+                        .join('')
+                    : escSafeHtml(String(text));
+                const bg = cs ? safeCssValue(cs.fill, 'transparent') : ri === 0 ? '#f1f5f9' : '#ffffff';
+                const padCss = cs?.padding
+                  ? `padding:${Math.max(0, Math.round(cs.padding.top))}px ${Math.max(0, Math.round(cs.padding.right))}px ${Math.max(0, Math.round(cs.padding.bottom))}px ${Math.max(0, Math.round(cs.padding.left))}px;`
+                  : 'padding:6px;';
+                const bTop = cs?.borderTop ? escSafeHtml(safeCssValue(cs.borderTop, 'none')) : `1px solid ${escSafeHtml(safeCssValue(f.borderColor, '#cbd5e1'))}`;
+                const bBot = cs?.borderBottom ? escSafeHtml(safeCssValue(cs.borderBottom, 'none')) : `1px solid ${escSafeHtml(safeCssValue(f.borderColor, '#cbd5e1'))}`;
+                const bLeft = cs?.borderLeft ? escSafeHtml(safeCssValue(cs.borderLeft, 'none')) : `1px solid ${escSafeHtml(safeCssValue(f.borderColor, '#cbd5e1'))}`;
+                const bRight = cs?.borderRight ? escSafeHtml(safeCssValue(cs.borderRight, 'none')) : `1px solid ${escSafeHtml(safeCssValue(f.borderColor, '#cbd5e1'))}`;
+                const spanAttrs = `${cs?.colSpan && cs.colSpan > 1 ? ` colspan="${Number(cs.colSpan)}"` : ''}${cs?.rowSpan && cs.rowSpan > 1 ? ` rowspan="${Number(cs.rowSpan)}"` : ''}`;
+                return `<td${spanAttrs} style="border-top:${bTop};border-bottom:${bBot};border-left:${bLeft};border-right:${bRight};${padCss}text-align:${escSafeHtml(safeCssValue(cs?.align, cs ? 'left' : 'center'))};vertical-align:${escSafeHtml(safeCssValue(cs?.vAlign, 'middle'))};background:${escSafeHtml(bg)};font-weight:${cs ? (cs.bold ? 'bold' : 'normal') : ri === 0 ? 'bold' : 'normal'};font-style:${cs?.italic ? 'italic' : 'normal'};font-size:${Number(cs?.fontSize || f.fontSize || 12)}px;font-family:${escSafeHtml(safeCssValue(cs?.fontFamily || f.fontFamily, 'Inter'))},sans-serif;color:${escSafeHtml(safeCssValue(cs?.color || f.color, '#0f172a'))};line-height:${Number(cs?.lineHeight) || 1.2};white-space:pre-wrap;word-break:break-word;box-sizing:border-box;">${runsHtml}</td>`;
               })
               .join('')}</tr>`;
           })
           .join('');
-        return `<table style="${basePos}border-collapse:collapse;font-family:${escSafeHtml(safeCssValue(f.fontFamily, 'Inter'))},sans-serif;font-size:${Number(f.fontSize) || 13}px;background:${escSafeHtml(safeCssValue(f.fillColor, '#fff'))};"><tbody>${rowsHtml}</tbody></table>`;
+        return `<table style="${basePos}height:auto;border-collapse:collapse;table-layout:fixed;font-family:${escSafeHtml(safeCssValue(f.fontFamily, 'Inter'))},sans-serif;font-size:${Number(f.fontSize) || 12}px;background:${escSafeHtml(safeCssValue(f.fillColor, 'transparent'))};">${colgroupHtml}<tbody>${rowsHtml}</tbody></table>`;
       }
 
       const fill = escSafeHtml(safeCssValue(f.fillGradient || f.fillColor, 'transparent'));
@@ -488,6 +516,7 @@ export const PPTApp = () => {
   const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
   const [selectedShapeIds, setSelectedShapeIds] = useState<string[]>([]);
   const [focusedTableCell, setFocusedTableCell] = useState<{ shapeId: string; row: number; col: number } | null>(null);
+  const [editingTableCell, setEditingTableCell] = useState<{ shapeId: string; row: number; col: number } | null>(null);
   const [editingTextShapeId, setEditingTextShapeId] = useState<string | null>(null);
   const [clipboardShape, setClipboardShape] = useState<Shape | null>(null);
   const [formatPainterSource, setFormatPainterSource] = useState<ShapeFormat | null>(null);
@@ -677,10 +706,33 @@ export const PPTApp = () => {
               return `<img src="${escSafeHtml(src)}" style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;object-fit:contain;${rot}" />`;
             }
             if (s.type === 'table' && Array.isArray(s.tableData)) {
-              const rowsHtml = s.tableData.map(row =>
-                `<tr>${row.map(c => `<td style="border:1px solid ${safeCss(f.borderColor, '#cbd5e1')};padding:4px;text-align:center;">${escSafeHtml(String(c ?? ''))}</td>`).join('')}</tr>`
-              ).join('');
-              return `<table style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;border-collapse:collapse;font-size:12px;background:${safeCss(f.fillColor, '#fff')};${rot}"><tbody>${rowsHtml}</tbody></table>`;
+              const importedStyles = f.tableCellStyles;
+              const colWidths = f.tableColWidths;
+              const rowHeights = f.tableRowHeights;
+              const colgroupHtml =
+                Array.isArray(colWidths) && colWidths.length > 0
+                  ? `<colgroup>${colWidths.map((cw) => `<col style="width:${Number(cw) || 0}%;" />`).join('')}</colgroup>`
+                  : '';
+              const rowsHtml = s.tableData.map((row, ri) => {
+                const rh = Array.isArray(rowHeights) && rowHeights[ri] > 0 ? `height:${Number(rowHeights[ri])}px;` : '';
+                return `<tr style="${rh}">${row.map((c, ci) => {
+                  const cs = importedStyles?.[ri]?.[ci];
+                  if (cs?.covered) return '';
+                  const runsHtml =
+                    Array.isArray(cs?.textRuns) && cs.textRuns.length > 0
+                      ? cs.textRuns.map((r, rIdx) => {
+                          const br = r.isParagraphStart && rIdx > 0 ? '<br/>' : '';
+                          return `${br}<span style="font-family:${safeCss(r.fontFamily || cs.fontFamily || f.fontFamily, 'Inter')},sans-serif;font-size:${Number(r.fontSize || cs.fontSize || 12)}px;font-weight:${r.bold ? 'bold' : 'normal'};font-style:${r.italic ? 'italic' : 'normal'};color:${safeCss(r.color || cs.color, '#0f172a')};">${escSafeHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`;
+                        }).join('')
+                      : escSafeHtml(String(c ?? ''));
+                  const padCss = cs?.padding
+                    ? `padding:${Math.max(0, Math.round(cs.padding.top))}px ${Math.max(0, Math.round(cs.padding.right))}px ${Math.max(0, Math.round(cs.padding.bottom))}px ${Math.max(0, Math.round(cs.padding.left))}px;`
+                    : 'padding:4px;';
+                  const spanAttrs = `${cs?.colSpan && cs.colSpan > 1 ? ` colspan="${Number(cs.colSpan)}"` : ''}${cs?.rowSpan && cs.rowSpan > 1 ? ` rowspan="${Number(cs.rowSpan)}"` : ''}`;
+                  return `<td${spanAttrs} style="border-top:${safeCss(cs?.borderTop, `1px solid ${safeCss(f.borderColor, '#cbd5e1')}`)};border-bottom:${safeCss(cs?.borderBottom, `1px solid ${safeCss(f.borderColor, '#cbd5e1')}`)};border-left:${safeCss(cs?.borderLeft, `1px solid ${safeCss(f.borderColor, '#cbd5e1')}`)};border-right:${safeCss(cs?.borderRight, `1px solid ${safeCss(f.borderColor, '#cbd5e1')}`)};background:${safeCss(cs?.fill, 'transparent')};color:${safeCss(cs?.color, '#0f172a')};font-weight:${cs?.bold ? 'bold' : 'normal'};font-style:${cs?.italic ? 'italic' : 'normal'};font-size:${Number(cs?.fontSize || 12)}px;font-family:${safeCss(cs?.fontFamily || f.fontFamily, 'Inter')},sans-serif;text-align:${safeCss(cs?.align, cs ? 'left' : 'center')};vertical-align:${safeCss(cs?.vAlign, 'middle')};line-height:${Number(cs?.lineHeight) || 1.2};white-space:pre-wrap;word-break:break-word;${padCss}box-sizing:border-box;">${runsHtml}</td>`;
+                }).join('')}</tr>`;
+              }).join('');
+              return `<table style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:auto;border-collapse:collapse;table-layout:fixed;font-size:12px;background:${safeCss(f.fillColor, 'transparent')};${rot}">${colgroupHtml}<tbody>${rowsHtml}</tbody></table>`;
             }
             const radius = s.type === 'circle' || s.type === 'ellipse' ? 'border-radius:9999px;' : s.type === 'rounded-rect' ? 'border-radius:12px;' : '';
             const textHtml = Array.isArray(f.textRuns) && f.textRuns.length > 0
@@ -4012,11 +4064,12 @@ export const PPTApp = () => {
         const tableData = shape.tableData || [['Tiêu đề 1', 'Tiêu đề 2', 'Tiêu đề 3'], ['Dữ liệu 1', 'Dữ liệu 2', 'Dữ liệu 3'], ['Dữ liệu 4', 'Dữ liệu 5', 'Dữ liệu 6']];
         const importedStyles = shape.format.tableCellStyles;
         const importedColWidths = shape.format.tableColWidths;
+        const importedRowHeights = shape.format.tableRowHeights;
 
         if (Array.isArray(importedStyles) && importedStyles.length > 0) {
           return (
-            <div className="absolute inset-0 overflow-auto">
-              <table className="w-full h-full border-collapse text-xs">
+            <div className="absolute inset-x-0 top-0 overflow-visible" style={{ minHeight: '100%' }}>
+              <table className="w-full border-collapse table-fixed" style={{ height: 'auto', minHeight: '100%' }}>
                 {Array.isArray(importedColWidths) && importedColWidths.length > 0 && (
                   <colgroup>
                     {importedColWidths.map((cw, ci) => (
@@ -4025,47 +4078,153 @@ export const PPTApp = () => {
                   </colgroup>
                 )}
                 <tbody>
-                  {tableData.map((row, r) => (
-                    <tr key={r}>
-                      {row.map((cell, c) => {
-                        const cs = importedStyles[r]?.[c];
-                        if (cs?.covered) return null;
-                        return (
-                          <td
-                            key={c}
-                            colSpan={cs?.colSpan && cs.colSpan > 1 ? cs.colSpan : undefined}
-                            rowSpan={cs?.rowSpan && cs.rowSpan > 1 ? cs.rowSpan : undefined}
-                            className="p-1.5"
-                            style={{
-                              backgroundColor: cs?.fill || 'transparent',
-                              color: cs?.color || '#0f172a',
-                              fontWeight: cs?.bold ? 'bold' : 'normal',
-                              fontStyle: cs?.italic ? 'italic' : 'normal',
-                              fontSize: cs?.fontSize ? `${cs.fontSize}px` : '12px',
-                              fontFamily: cs?.fontFamily || 'Inter',
-                              textAlign: cs?.align || 'left',
-                              verticalAlign: cs?.vAlign || 'middle',
-                              borderTop: cs?.borderTop || '1px solid #cbd5e1',
-                              borderBottom: cs?.borderBottom || '1px solid #cbd5e1',
-                              borderLeft: cs?.borderLeft || '1px solid #cbd5e1',
-                              borderRight: cs?.borderRight || '1px solid #cbd5e1',
-                            }}
-                          >
-                            <input
-                              className="w-full bg-transparent outline-none font-inherit text-inherit"
-                              style={{ textAlign: cs?.align || 'left' }}
-                              value={cell}
-                              onFocus={() => setFocusedTableCell({ shapeId: shape.id, row: r, col: c })}
-                              onChange={(e) => {
-                                tableData[r][c] = e.target.value;
-                                setVersion(v => v + 1);
+                  {tableData.map((row, r) => {
+                    const rowH = Array.isArray(importedRowHeights) ? importedRowHeights[r] : 0;
+                    return (
+                      <tr key={r} style={rowH && rowH > 0 ? { height: `${rowH}px` } : undefined}>
+                        {row.map((cell, c) => {
+                          const cs = importedStyles[r]?.[c];
+                          if (cs?.covered) return null;
+                          const isEditingCell =
+                            editingTableCell?.shapeId === shape.id &&
+                            editingTableCell.row === r &&
+                            editingTableCell.col === c;
+                          const pad = cs?.padding;
+                          const padStyle: React.CSSProperties = pad
+                            ? {
+                                paddingTop: `${Math.max(0, Math.round(pad.top))}px`,
+                                paddingRight: `${Math.max(0, Math.round(pad.right))}px`,
+                                paddingBottom: `${Math.max(0, Math.round(pad.bottom))}px`,
+                                paddingLeft: `${Math.max(0, Math.round(pad.left))}px`,
+                              }
+                            : { padding: '6px' };
+                          const runs = cs?.textRuns;
+                          const renderCellContent = () => {
+                            if (Array.isArray(runs) && runs.length > 0) {
+                              const paragraphs: Array<typeof runs> = [];
+                              let curP: typeof runs = [];
+                              runs.forEach((run, idx) => {
+                                if (run.isParagraphStart && idx > 0) {
+                                  paragraphs.push(curP);
+                                  curP = [];
+                                }
+                                curP.push(run);
+                              });
+                              if (curP.length > 0) paragraphs.push(curP);
+                              return paragraphs.map((pRuns, pIdx) => (
+                                <div
+                                  key={pIdx}
+                                  style={{
+                                    textAlign: pRuns[0]?.align || cs?.align || 'left',
+                                    lineHeight: pRuns[0]?.lineHeight || cs?.lineHeight || 1.2,
+                                    whiteSpace: 'pre-wrap',
+                                    wordBreak: 'break-word',
+                                    minHeight: '1em',
+                                  }}
+                                >
+                                  {pRuns[0]?.bulletPrefix && (
+                                    <span
+                                      style={{
+                                        fontFamily: pRuns[0].fontFamily || cs?.fontFamily || 'Inter',
+                                        fontSize: `${pRuns[0].fontSize || cs?.fontSize || 12}px`,
+                                        color: pRuns[0].color || cs?.color || '#0f172a',
+                                      }}
+                                    >
+                                      {pRuns[0].bulletPrefix}
+                                    </span>
+                                  )}
+                                  {pRuns.map((run, rIdx) => (
+                                    <span
+                                      key={rIdx}
+                                      style={{
+                                        fontFamily: run.fontFamily || cs?.fontFamily || 'Inter',
+                                        fontSize: `${run.fontSize || cs?.fontSize || 12}px`,
+                                        fontWeight: run.bold ? 'bold' : 'normal',
+                                        fontStyle: run.italic ? 'italic' : 'normal',
+                                        textDecoration: run.underline ? 'underline' : run.strikethrough ? 'line-through' : 'none',
+                                        color: run.color || cs?.color || '#0f172a',
+                                        backgroundColor: run.highlightColor || 'transparent',
+                                      }}
+                                    >
+                                      {run.text}
+                                    </span>
+                                  ))}
+                                </div>
+                              ));
+                            }
+                            return (
+                              <div
+                                style={{
+                                  whiteSpace: 'pre-wrap',
+                                  wordBreak: 'break-word',
+                                  lineHeight: cs?.lineHeight || 1.2,
+                                  textAlign: cs?.align || 'left',
+                                }}
+                              >
+                                {cell}
+                              </div>
+                            );
+                          };
+                          const approxRows = Math.max(1, String(cell ?? '').split('\n').length);
+                          return (
+                            <td
+                              key={c}
+                              colSpan={cs?.colSpan && cs.colSpan > 1 ? cs.colSpan : undefined}
+                              rowSpan={cs?.rowSpan && cs.rowSpan > 1 ? cs.rowSpan : undefined}
+                              style={{
+                                ...padStyle,
+                                backgroundColor: cs?.fill || 'transparent',
+                                color: cs?.color || '#0f172a',
+                                fontWeight: cs?.bold ? 'bold' : 'normal',
+                                fontStyle: cs?.italic ? 'italic' : 'normal',
+                                fontSize: cs?.fontSize ? `${cs.fontSize}px` : '12px',
+                                fontFamily: cs?.fontFamily || 'Inter',
+                                textAlign: cs?.align || 'left',
+                                verticalAlign: cs?.vAlign || 'middle',
+                                borderTop: cs?.borderTop || '1px solid #cbd5e1',
+                                borderBottom: cs?.borderBottom || '1px solid #cbd5e1',
+                                borderLeft: cs?.borderLeft || '1px solid #cbd5e1',
+                                borderRight: cs?.borderRight || '1px solid #cbd5e1',
+                                lineHeight: cs?.lineHeight || 1.2,
+                                boxSizing: 'border-box',
+                                overflowWrap: 'break-word',
                               }}
-                            />
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                                setSelectedShapeId(shape.id);
+                                setFocusedTableCell({ shapeId: shape.id, row: r, col: c });
+                                setEditingTableCell({ shapeId: shape.id, row: r, col: c });
+                              }}
+                            >
+                              {isEditingCell ? (
+                                <textarea
+                                  autoFocus
+                                  rows={approxRows}
+                                  className="w-full bg-transparent outline-none resize-none font-inherit text-inherit leading-inherit block"
+                                  style={{ textAlign: cs?.align || 'left', minHeight: '1.2em' }}
+                                  value={cell}
+                                  onFocus={() => setFocusedTableCell({ shapeId: shape.id, row: r, col: c })}
+                                  onChange={(e) => {
+                                    tableData[r][c] = e.target.value;
+                                    if (cs) cs.textRuns = undefined;
+                                    setVersion(v => v + 1);
+                                  }}
+                                  onBlur={() => {
+                                    setEditingTableCell(prev =>
+                                      prev?.shapeId === shape.id && prev.row === r && prev.col === c ? null : prev
+                                    );
+                                    pushHistory(presentation);
+                                  }}
+                                />
+                              ) : (
+                                <div className="w-full cursor-text">{renderCellContent()}</div>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -4078,15 +4237,16 @@ export const PPTApp = () => {
 
         return (
           <div 
-            className="absolute inset-0 overflow-auto rounded-lg shadow-sm"
+            className="absolute inset-x-0 top-0 overflow-visible rounded-lg shadow-sm"
             style={{
+              minHeight: '100%',
               borderColor: currentStyle.borderColor || '#cbd5e1',
               borderWidth: `${currentStyle.borderWidth}px`,
               borderStyle: currentStyle.borderWidth > 0 ? 'solid' : 'none',
               backgroundColor: currentStyle.evenBg || '#ffffff',
             }}
           >
-            <table className="w-full h-full border-collapse text-xs">
+            <table className="w-full border-collapse table-fixed text-xs" style={{ minHeight: '100%' }}>
               <tbody>
                 {tableData.map((row, r) => {
                   const isHeader = r === 0 && currentOptions.hasHeaderRow;
@@ -4112,6 +4272,11 @@ export const PPTApp = () => {
                         const isFirstCol = c === 0 && currentOptions.hasFirstCol && !isHeader;
                         const isLastCol = c === row.length - 1 && currentOptions.hasLastCol && !isHeader;
                         const isBandedCol = currentOptions.hasBandedCols && c % 2 === 1 && !isHeader;
+                        const isEditingCell =
+                          editingTableCell?.shapeId === shape.id &&
+                          editingTableCell.row === r &&
+                          editingTableCell.col === c;
+                        const approxRows = Math.max(1, String(cell ?? '').split('\n').length);
 
                         return (
                           <td 
@@ -4121,17 +4286,36 @@ export const PPTApp = () => {
                               borderColor: currentStyle.borderColor || '#cbd5e1',
                               fontWeight: isFirstCol || isLastCol ? 'bold' : 'inherit',
                               backgroundColor: isBandedCol && !isHeader && !isTotal ? currentStyle.oddBg : undefined,
+                              overflowWrap: 'break-word',
+                            }}
+                            onMouseDown={(e) => {
+                              e.stopPropagation();
+                              setSelectedShapeId(shape.id);
+                              setFocusedTableCell({ shapeId: shape.id, row: r, col: c });
+                              setEditingTableCell({ shapeId: shape.id, row: r, col: c });
                             }}
                           >
-                            <input
-                              className="w-full bg-transparent text-center outline-none font-inherit text-inherit"
-                              value={cell}
-                              onFocus={() => setFocusedTableCell({ shapeId: shape.id, row: r, col: c })}
-                              onChange={(e) => {
-                                tableData[r][c] = e.target.value;
-                                setVersion(v => v + 1);
-                              }}
-                            />
+                            {isEditingCell ? (
+                              <textarea
+                                autoFocus
+                                rows={approxRows}
+                                className="w-full bg-transparent text-center outline-none resize-none font-inherit text-inherit block"
+                                value={cell}
+                                onFocus={() => setFocusedTableCell({ shapeId: shape.id, row: r, col: c })}
+                                onChange={(e) => {
+                                  tableData[r][c] = e.target.value;
+                                  setVersion(v => v + 1);
+                                }}
+                                onBlur={() => {
+                                  setEditingTableCell(prev =>
+                                    prev?.shapeId === shape.id && prev.row === r && prev.col === c ? null : prev
+                                  );
+                                  pushHistory(presentation);
+                                }}
+                              />
+                            ) : (
+                              <div className="w-full whitespace-pre-wrap break-words cursor-text">{cell}</div>
+                            )}
                           </td>
                         );
                       })}
