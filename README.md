@@ -4,7 +4,7 @@
 
 **Bộ ứng dụng văn phòng hiện đại, hiệu năng cao tích hợp AI (Word, Excel, PowerPoint, Launcher)**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20Android-blue.svg)](https://github.com/taductoi1596-stack/OfficeX)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue.svg)](https://github.com/taductoi1596-stack/OfficeX)
 [![Electron](https://img.shields.io/badge/Electron-30.5.1-47848F.svg)](https://electronjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6.svg)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB.svg)](https://react.dev/)
@@ -176,14 +176,41 @@ chmod +x Talos-Office.AppImage
 - Nếu chạy trong máy ảo / container hạn chế quyền: thêm cờ `--no-sandbox`.
 - **Cập nhật & xem phiên bản**: Mở **Talos Office → Cài đặt → Giới thiệu**.
 
-### 3. Cài đặt trên Android
+### 3. Cài đặt trên macOS (Apple Silicon & Intel)
+
+#### Cách lấy bộ cài macOS
+- **Tải sẵn từ GitHub Actions (nhanh nhất)**:
+  1. Mở repo trên GitHub → tab **Actions** → chọn **Release Talos Office** → bấm **Run workflow** (branch `main`).
+  2. Chờ ~4–6 phút → tải artifact **`talos-office-macos`** → giải nén sẽ có:
+     - **`Talos-Office-arm64.dmg`** (cho Mac chip Apple Silicon M1 / M2 / M3 / M4)
+     - **`Talos-Office-x64.dmg`** (cho Mac chip Intel)
+- **Hoặc tự build trực tiếp trên máy Mac**:
+  ```bash
+  git clone https://github.com/taductoi1596-stack/OfficeX.git
+  cd OfficeX
+  pnpm install
+  bash scripts/build-macos.sh
+  ```
+  Hai file `.dmg` sẽ nằm trong thư mục `release/`.
+
+#### Các bước cài đặt
+1. Mở file `.dmg` đúng với loại chip máy Mac của bạn → kéo **Talos Office** vào thư mục **Applications**.
+2. Ở lần mở đầu nếu macOS Gatekeeper báo *"cannot be opened because the developer cannot be verified"* hoặc *"damaged"* (do bản chưa ký Apple Developer ID):
+   - **Cách dễ**: Vào **Applications** → chuột phải **Talos Office** → chọn **Open** → bấm **Open**.
+   - **Hoặc chạy Terminal 1 lệnh**:
+     ```bash
+     xattr -cr "/Applications/Talos Office.app"
+     ```
+3. **Cập nhật & xem phiên bản**: Mở **Talos Office → Cài đặt → Giới thiệu**.
+
+### 4. Cài đặt trên Android
 1. Chép file **`Talos-Office.apk`** vào điện thoại (từ thư mục `release/` hoặc tự build bằng `scripts/build-android-apk.ps1`).
 2. Mở file APK → cho phép **Cài đặt ứng dụng từ nguồn không xác định** nếu được hỏi → bấm **Cài đặt**.
 3. Xem phiên bản hiện tại trong mục **Cài đặt** bên trong ứng dụng.
 
-> **Lưu ý**: Toàn bộ tên bộ cài được giữ gọn không kèm số phiên bản (`Setup.exe`, `Talos-Office.deb`, `Talos-Office.AppImage`, `Talos-Office.apk`). Xem phiên bản mới nhất trực tiếp trong mục **Cài đặt → Giới thiệu** của ứng dụng.
+> **Lưu ý**: Toàn bộ tên bộ cài được giữ gọn không kèm số phiên bản (`Setup.exe`, `Talos-Office-arm64.dmg`, `Talos-Office-x64.dmg`, `Talos-Office.deb`, `Talos-Office.AppImage`, `Talos-Office.apk`). Xem phiên bản mới nhất trực tiếp trong mục **Cài đặt → Giới thiệu** của ứng dụng.
 
-### 4. Phát triển từ mã nguồn (Dành cho lập trình viên)
+### 5. Phát triển từ mã nguồn (Dành cho lập trình viên)
 
 **Yêu cầu hệ thống:**
 - Node.js >= 20.0.0
@@ -209,6 +236,8 @@ pnpm run build
 pwsh -File scripts/build-installer.ps1 -Target win
 # Linux:
 bash scripts/build-linux.sh
+# macOS:
+bash scripts/build-macos.sh
 # Android APK:
 pwsh -File scripts/build-android-apk.ps1
 ```

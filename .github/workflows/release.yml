@@ -125,8 +125,63 @@ jobs:
             release/Talos-Office.deb
           if-no-files-found: error
 
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install Dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build Desktop Packages & Apps
+        run: |
+          for p in \
+            @officex/icons \
+            @officex/registry \
+            @officex/api-client \
+            @officex/desktop-runtime \
+            @officex/updater \
+            @officex/spreadsheet-core \
+            @officex/presentation-core \
+            @officex/launcher \
+            @officex/word \
+            @officex/excel \
+            @officex/powerpoint \
+            @officex/ai \
+            @officex/settings \
+            @officex/updater-ui \
+            @officex/recovery-ui \
+            @officex/desktop; do
+            pnpm --filter "$p" build
+          done
+
+      - name: Package macOS Installers (DMG arm64 & x64)
+        run: pnpm --filter @officex/desktop exec electron-builder --mac --arm64 --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: talos-office-macos
+          path: |
+            release/Talos-Office-arm64.dmg
+            release/Talos-Office-x64.dmg
+          if-no-files-found: error
+
   publish-release:
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -143,5 +198,7 @@ jobs:
             dist-release/Setup.exe
             dist-release/Talos-Office.AppImage
             dist-release/Talos-Office.deb
+            dist-release/Talos-Office-arm64.dmg
+            dist-release/Talos-Office-x64.dmg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
