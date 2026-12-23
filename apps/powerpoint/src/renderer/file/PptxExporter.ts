@@ -310,17 +310,21 @@ export class PptxExporter {
               const catPts = vals.map((_, vi) => `<c:pt idx="${vi}"><c:v>${esc(cats[vi] || `#${vi + 1}`)}</c:v></c:pt>`).join('');
               const valPts = vals.map((v, vi) => `<c:pt idx="${vi}"><c:v>${v}</c:v></c:pt>`).join('');
               const clr = hex6(sr.color) || palette[si % palette.length];
-              return `<c:ser><c:idx val="${si}"/><c:order val="${si}"/><c:tx><c:v>${esc(sr.name || `Series ${si + 1}`)}</c:v></c:tx><c:spPr><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill></c:spPr><c:cat><c:strLit><c:ptCount val="${vals.length}"/>${catPts}</c:strLit></c:cat><c:val><c:numLit><c:ptCount val="${vals.length}"/>${valPts}</c:numLit></c:val></c:ser>`;
+              const spPrXml = shape.type === 'chart-line'
+                ? `<c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill></a:ln></c:spPr>`
+                : `<c:spPr><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>`;
+              return `<c:ser><c:idx val="${si}"/><c:order val="${si}"/><c:tx><c:v>${esc(sr.name || `Series ${si + 1}`)}</c:v></c:tx>${spPrXml}<c:cat><c:strLit><c:ptCount val="${vals.length}"/>${catPts}</c:strLit></c:cat><c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${vals.length}"/>${valPts}</c:numLit></c:val></c:ser>`;
             }).join('');
+            const axesXml = `<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:tickLblPos val="nextTo"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx>`;
             const plotXml = shape.type === 'chart-pie'
               ? `<c:pieChart><c:varyColors val="1"/>${serXml}</c:pieChart>`
               : shape.type === 'chart-line'
-              ? `<c:lineChart><c:grouping val="standard"/>${serXml}<c:axId val="1"/><c:axId val="2"/></c:lineChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`
-              : `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${serXml}<c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`;
+              ? `<c:lineChart><c:grouping val="standard"/>${serXml}<c:axId val="1"/><c:axId val="2"/></c:lineChart>${axesXml}`
+              : `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${serXml}<c:axId val="1"/><c:axId val="2"/></c:barChart>${axesXml}`;
             const titleXml = cd.title
               ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1200" b="1"/><a:t>${esc(String(cd.title))}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`
               : '';
-            zip.file(chartFile, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:chart>${titleXml}<c:plotArea>${plotXml}</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`);
+            zip.file(chartFile, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:chart>${titleXml}<c:autoTitleDeleted val="${cd.title ? '0' : '1'}"/><c:plotArea><c:layout/>${plotXml}</c:plotArea><c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend></c:chart></c:chartSpace>`);
             shapesXml.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Chart ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${rId}"/></a:graphicData></a:graphic></p:graphicFrame>`);
             continue;
           }

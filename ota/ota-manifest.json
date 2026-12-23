@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.23",
-    "releasedAt":  "2026-12-23T09:39:20Z",
-    "sha256":  "5ed2422e8b5ec8112841dca0d16515febf898c613a06f2865c151a2394fb2185",
-    "sizeBytes":  1582870,
+    "version":  "1.2.24",
+    "releasedAt":  "2026-12-23T09:51:12Z",
+    "sha256":  "3b4d5a86e9b17409b7be147d73bf053e47c76177c0f58f169f8f00290864a3be",
+    "sizeBytes":  1582975,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Office v1.2.23: Hoan thien Presenter View (chart/SmartArt/imageCrop), xuat PPTX chart (\u003cc:chart\u003e) \u0026 SmartArt shapes, sua Mobile Word applyFontSize, dong bo version 1.2.23 cho Setup.exe"
+    "notes":  "Talos Office v1.2.24: Sua strict OOXML schema cho bieu do xuat PPTX (\u003cc:lineChart\u003e line stroke, tickLblPos, crosses, formatCode, layout)"
 }
