@@ -977,7 +977,7 @@ export class PptxParser {
       const spPr = firstChild(sp, 'spPr');
       const box = this.extractTransform(spPr, scaleX, scaleY, 0, 0) || undefined;
       const txBody = firstChild(sp, 'txBody');
-      const info = txBody ? this.extractTextBody(txBody, theme, phType) : undefined;
+      const info = txBody ? this.extractTextBody(txBody, theme, phType, undefined, scaleX, scaleY, scaleX) : undefined;
 
       const def: PlaceholderDef = {
         box,
@@ -1020,12 +1020,13 @@ export class PptxParser {
     canvasW: number,
     canvasH: number,
     phMap: Map<string, PlaceholderDef>,
-    options: { skipPlaceholders?: boolean; offsetX?: number; offsetY?: number; groupScaleX?: number; groupScaleY?: number } = {}
+    options: { skipPlaceholders?: boolean; offsetX?: number; offsetY?: number; groupScaleX?: number; groupScaleY?: number; baseScaleX?: number } = {}
   ): Promise<void> {
     const offsetX = options.offsetX ?? 0;
     const offsetY = options.offsetY ?? 0;
     const groupScaleX = options.groupScaleX ?? 1;
     const groupScaleY = options.groupScaleY ?? 1;
+    const baseScaleX = options.baseScaleX ?? scaleX;
 
     for (const child of childElements(container)) {
       const name = localNameOf(child);
@@ -1047,7 +1048,8 @@ export class PptxParser {
           canvasH,
           offsetX,
           offsetY,
-          phMap
+          phMap,
+          baseScaleX
         );
         if (shape) slide.addShape(shape);
       } else if (name === 'cxnSp') {
@@ -1139,6 +1141,7 @@ export class PptxParser {
             offsetY: nextOffsetY,
             groupScaleX: nextScaleX,
             groupScaleY: nextScaleY,
+            baseScaleX,
           }
         );
         if (grpRot) {
@@ -1308,7 +1311,8 @@ export class PptxParser {
     canvasH: number,
     offsetX: number,
     offsetY: number,
-    phMap: Map<string, PlaceholderDef>
+    phMap: Map<string, PlaceholderDef>,
+    baseScaleX?: number
   ): Promise<Shape | null> {
     const spPr = firstChild(spNode, 'spPr');
     const nvSpPr = firstChild(spNode, 'nvSpPr');
@@ -1426,7 +1430,7 @@ export class PptxParser {
     }
 
     const txBody = firstChild(spNode, 'txBody');
-    const textInfo = this.extractTextBody(txBody, theme, phType, inherited?.textStyle);
+    const textInfo = this.extractTextBody(txBody, theme, phType, inherited?.textStyle, scaleX, scaleY, baseScaleX ?? scaleX);
 
     if (!textInfo.text && !hasVisibleFill && strokeWidth === 0 && !customGeom) {
       return null;
@@ -1484,7 +1488,10 @@ export class PptxParser {
     txBody: any,
     theme: ThemeData,
     phType: string,
-    inheritedStyle?: PlaceholderDef['textStyle']
+    inheritedStyle?: PlaceholderDef['textStyle'],
+    scaleX?: number,
+    scaleY?: number,
+    ptBaseScaleX?: number
   ): {
     text: string;
     runs: PptTextRun[];
@@ -1516,20 +1523,56 @@ export class PptxParser {
     const bodyPr = firstChild(txBody, 'bodyPr');
     let verticalAlign: 'top' | 'middle' | 'bottom' | undefined;
     let padding: { top: number; right: number; bottom: number; left: number } | undefined;
+    let fontScalePct = 1;
+    let lnSpcFactor = 1;
+    let hasLnSpcReduction = false;
     if (bodyPr) {
       const anchor = getAttr(bodyPr, 'anchor');
       if (anchor === 'ctr') verticalAlign = 'middle';
       else if (anchor === 'b') verticalAlign = 'bottom';
       else if (anchor === 't') verticalAlign = 'top';
 
-      const emuToPx = (v: string | null, fb: number) => (v !== null ? Math.round(Number(v) / 12700) : fb);
+      const sx = scaleX && scaleX > 0 ? scaleX : 1 / 12700;
+      const sy = scaleY && scaleY > 0 ? scaleY : 1 / 12700;
+      const emuToPxX = (v: string | null, defaultEmu: number) =>
+        Math.max(0, Math.round((v !== null ? Number(v) : defaultEmu) * sx));
+      const emuToPxY = (v: string | null, defaultEmu: number) =>
+        Math.max(0, Math.round((v !== null ? Number(v) : defaultEmu) * sy));
       padding = {
-        left: emuToPx(getAttr(bodyPr, 'lIns'), 8),
-        right: emuToPx(getAttr(bodyPr, 'rIns'), 8),
-        top: emuToPx(getAttr(bodyPr, 'tIns'), 4),
-        bottom: emuToPx(getAttr(bodyPr, 'bIns'), 4),
+        left: emuToPxX(getAttr(bodyPr, 'lIns'), 91440),
+        right: emuToPxX(getAttr(bodyPr, 'rIns'), 91440),
+        top: emuToPxY(getAttr(bodyPr, 'tIns'), 45720),
+        bottom: emuToPxY(getAttr(bodyPr, 'bIns'), 45720),
       };
+
+      const normAutofit = firstChild(bodyPr, 'normAutofit');
+      if (normAutofit) {
+        const fsAttr = getAttr(normAutofit, 'fontScale');
+        if (fsAttr !== null && Number(fsAttr) > 0) {
+          fontScalePct = Math.max(0.25, Math.min(1, Number(fsAttr) / 100000));
+        }
+        const lsAttr = getAttr(normAutofit, 'lnSpcReduction');
+        if (lsAttr !== null && Number(lsAttr) > 0) {
+          lnSpcFactor = Math.max(0.5, Math.min(1, 1 - Number(lsAttr) / 100000));
+          hasLnSpcReduction = true;
+        }
+      }
     }
+
+    const ptToPx = (() => {
+      const ref = ptBaseScaleX ?? scaleX;
+      const raw = ref && ref > 0 ? ref * 12700 : 1;
+      return Math.max(0.5, Math.min(2, raw)) * fontScalePct;
+    })();
+    const scalePtSz = (rawSzHundredths: number): number =>
+      Math.max(6, Math.round((rawSzHundredths / 100) * ptToPx));
+
+    const lstStyle = firstChild(txBody, 'lstStyle');
+    const getLstDefRPr = (lvl: number): any => {
+      if (!lstStyle) return null;
+      const lvlNode = firstChild(lstStyle, `lvl${lvl + 1}pPr`) || firstChild(lstStyle, 'defPPr');
+      return lvlNode ? firstChild(lvlNode, 'defRPr') : null;
+    };
 
     const resolveFontName = (node: any): string | undefined => {
       if (!node) return undefined;
@@ -1594,15 +1637,37 @@ export class PptxParser {
         }
       }
 
+      if (hasLnSpcReduction) {
+        pLineHeight = Math.max(0.85, Number(((pLineHeight ?? 1.15) * lnSpcFactor).toFixed(2)));
+      }
+
       if (!firstAlign && pAlign) firstAlign = pAlign;
       if (!firstLineHeight && pLineHeight) firstLineHeight = pLineHeight;
 
-      const defRPr = pPr ? firstChild(pPr, 'defRPr') : null;
-      const pDefSz = defRPr && Number(getAttr(defRPr, 'sz')) > 0 ? Math.max(8, Math.round(Number(getAttr(defRPr, 'sz')) / 100)) : undefined;
-      const pDefBold = defRPr ? getAttr(defRPr, 'b') === '1' : Boolean(inheritedStyle?.bold);
-      const pDefItalic = defRPr ? getAttr(defRPr, 'i') === '1' : Boolean(inheritedStyle?.italic);
-      const pDefColor = (defRPr && this.resolveColorNode(firstChild(defRPr, 'solidFill'), theme.colors)) || inheritedStyle?.color;
-      const pDefFont = resolveFontName(defRPr) || inheritedStyle?.fontFamily;
+      const pLvl = pPr ? Math.max(0, Math.min(8, Number(getAttr(pPr, 'lvl') || 0) || 0)) : 0;
+      const lstDefRPr = getLstDefRPr(pLvl);
+      const defRPr = (pPr ? firstChild(pPr, 'defRPr') : null) || lstDefRPr;
+      const defSzRaw = (defRPr && Number(getAttr(defRPr, 'sz'))) || (lstDefRPr && Number(getAttr(lstDefRPr, 'sz'))) || 0;
+      const pDefSz = defSzRaw > 0
+        ? scalePtSz(defSzRaw)
+        : inheritedStyle?.fontSize
+        ? Math.max(6, Math.round(inheritedStyle.fontSize * fontScalePct))
+        : undefined;
+      const pDefBold = defRPr && getAttr(defRPr, 'b') !== null
+        ? getAttr(defRPr, 'b') === '1'
+        : lstDefRPr && getAttr(lstDefRPr, 'b') !== null
+        ? getAttr(lstDefRPr, 'b') === '1'
+        : Boolean(inheritedStyle?.bold);
+      const pDefItalic = defRPr && getAttr(defRPr, 'i') !== null
+        ? getAttr(defRPr, 'i') === '1'
+        : lstDefRPr && getAttr(lstDefRPr, 'i') !== null
+        ? getAttr(lstDefRPr, 'i') === '1'
+        : Boolean(inheritedStyle?.italic);
+      const pDefColor =
+        (defRPr && this.resolveColorNode(firstChild(defRPr, 'solidFill'), theme.colors)) ||
+        (lstDefRPr && this.resolveColorNode(firstChild(lstDefRPr, 'solidFill'), theme.colors)) ||
+        inheritedStyle?.color;
+      const pDefFont = resolveFontName(defRPr) || resolveFontName(lstDefRPr) || inheritedStyle?.fontFamily;
 
       let pText = '';
       let isFirstRunInPara = true;
@@ -1612,7 +1677,7 @@ export class PptxParser {
         if (tag === 'r' || tag === 'fld') {
           const rPr = firstChild(node, 'rPr');
           const rSzRaw = rPr ? Number(getAttr(rPr, 'sz') || 0) : 0;
-          const rSz = rSzRaw > 0 ? Math.max(8, Math.round(rSzRaw / 100)) : pDefSz;
+          const rSz = rSzRaw > 0 ? scalePtSz(rSzRaw) : pDefSz;
           const rBold = rPr && getAttr(rPr, 'b') !== null ? getAttr(rPr, 'b') === '1' : pDefBold;
           const rItalic = rPr && getAttr(rPr, 'i') !== null ? getAttr(rPr, 'i') === '1' : pDefItalic;
           const uAttr = rPr ? getAttr(rPr, 'u') : null;
@@ -1768,7 +1833,7 @@ export class PptxParser {
         const rowStyles: PptTableCellStyle[] = [];
         for (const tc of childElements(tr, 'tc')) {
           const txBody = firstChild(tc, 'txBody');
-          const tInfo = this.extractTextBody(txBody, theme, '');
+          const tInfo = this.extractTextBody(txBody, theme, '', undefined, scaleX, scaleY, scaleX);
           const cellText = tInfo.text || findDescendants(tc, 't').map((t) => t.textContent || '').join(' ').trim();
           rowCells.push(cellText);
 

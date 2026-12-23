@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.18",
-    "releasedAt":  "2026-12-23T08:06:47Z",
-    "sha256":  "f3e920631384e4b2a6f04ec522ae2a773bdda1d2f68f78cbc240ab209e8e5a4f",
-    "sizeBytes":  1567984,
+    "version":  "1.2.19",
+    "releasedAt":  "2026-12-23T08:42:20Z",
+    "sha256":  "00c9ead4f019ba5fc7c68432c343d8bf3a9c7762fa8cce94e4fd467fe912c7ca",
+    "sizeBytes":  1568837,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Office v1.2.18: Giu net ve ink/comments/Track Changes khi luu lan dau, CloudPanel an nut chia se voi non-OWNER, ReviewEngine dich offset khi Reject, Desktop authEpoch guard cho login/refresh, Excel PivotTable ho tro so co dau phay va dich sourceRange khi chen/xoa dong cot"
+    "notes":  "Talos Office v1.2.19: Sua loi cat chu/double padding khi mo file PPTX ngoai (GreenNest), ho tro normAutofit fontScale/lnSpcReduction, sua lech top canvas o 100% zoom \u0026 auto-fit slide; sua DOMParser trong mobile ooxml"
 }

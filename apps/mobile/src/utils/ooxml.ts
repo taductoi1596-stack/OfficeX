@@ -290,8 +290,7 @@ function nodeToOoxmlBlocks(node: Node): string[] {
 }
 
 export async function exportWordToDocxBase64(title: string, html: string): Promise<string> {
-  const tmp = document.createElement('div');
-  tmp.innerHTML = html;
+  const tmp = new DOMParser().parseFromString(html, 'text/html').body;
   const blocks: string[] = [];
   tmp.childNodes.forEach((node) => blocks.push(...nodeToOoxmlBlocks(node)));
   if (blocks.length === 0) {

@@ -126,10 +126,10 @@ const ShapeRichText: React.FC<{ shape: Shape; fontScale?: number }> = ({ shape, 
   const pad = shape.format.padding;
   const padStyle: React.CSSProperties = pad
     ? {
-        paddingTop: `${Math.max(1, Math.round(pad.top * fontScale))}px`,
-        paddingRight: `${Math.max(2, Math.round(pad.right * fontScale))}px`,
-        paddingBottom: `${Math.max(1, Math.round(pad.bottom * fontScale))}px`,
-        paddingLeft: `${Math.max(2, Math.round(pad.left * fontScale))}px`,
+        paddingTop: `${Math.max(0, Math.round(pad.top * fontScale))}px`,
+        paddingRight: `${Math.max(0, Math.round(pad.right * fontScale))}px`,
+        paddingBottom: `${Math.max(0, Math.round(pad.bottom * fontScale))}px`,
+        paddingLeft: `${Math.max(0, Math.round(pad.left * fontScale))}px`,
       }
     : {};
 
@@ -149,7 +149,7 @@ const ShapeRichText: React.FC<{ shape: Shape; fontScale?: number }> = ({ shape, 
 
     return (
       <div
-        className={`w-full h-full flex flex-col ${vJustify} overflow-hidden break-words`}
+        className={`w-full h-full flex flex-col ${vJustify} overflow-visible break-words`}
         style={{ ...padStyle }}
       >
         {paragraphs.map((pRuns, pIdx) => {
@@ -201,7 +201,7 @@ const ShapeRichText: React.FC<{ shape: Shape; fontScale?: number }> = ({ shape, 
 
   return (
     <div
-      className={`w-full h-full flex flex-col ${vJustify} overflow-hidden whitespace-pre-wrap break-words`}
+      className={`w-full h-full flex flex-col ${vJustify} overflow-visible whitespace-pre-wrap break-words`}
       style={{
         ...padStyle,
         fontFamily: shape.format.fontFamily || 'Inter',
@@ -327,11 +327,16 @@ function buildAudienceSlideHtml(slide: Slide, slideW: number, slideH: number): s
         ? `background:${fill};border:${strokeW}px ${escSafeHtml(safeCssValue(f.dashStyle, 'solid'))} ${stroke};${radius}`
         : '';
 
-      return `<div style="${basePos}${boxStyle}overflow:hidden;">
+      const padCss = f.padding
+        ? `padding:${Math.max(0, Math.round(f.padding.top))}px ${Math.max(0, Math.round(f.padding.right))}px ${Math.max(0, Math.round(f.padding.bottom))}px ${Math.max(0, Math.round(f.padding.left))}px;`
+        : 'padding:8px;';
+      const outerOverflow = s.type === 'text' ? 'visible' : 'hidden';
+
+      return `<div style="${basePos}${boxStyle}overflow:${outerOverflow};">
         ${svgBg}
         ${
           textHtml
-            ? `<div style="position:relative;width:100%;height:100%;display:flex;flex-direction:column;justify-content:${vJustify};padding:8px;box-sizing:border-box;font-family:${escSafeHtml(safeCssValue(f.fontFamily, 'Inter'))},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-decoration:${boxDec};color:${escSafeHtml(safeCssValue(f.color, '#0f172a'))};text-align:${escSafeHtml(safeCssValue(f.textAlign, 'left'))};line-height:${Number(f.lineHeight) || 1.25};white-space:pre-wrap;word-break:break-word;"><div>${textHtml}</div></div>`
+            ? `<div style="position:relative;width:100%;height:100%;display:flex;flex-direction:column;justify-content:${vJustify};${padCss}box-sizing:border-box;overflow:visible;font-family:${escSafeHtml(safeCssValue(f.fontFamily, 'Inter'))},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-decoration:${boxDec};color:${escSafeHtml(safeCssValue(f.color, '#0f172a'))};text-align:${escSafeHtml(safeCssValue(f.textAlign, 'left'))};line-height:${Number(f.lineHeight) || 1.25};white-space:pre-wrap;word-break:break-word;"><div>${textHtml}</div></div>`
             : ''
         }
       </div>`;
@@ -444,7 +449,7 @@ const SlideLivePreview: React.FC<SlideLivePreviewProps & {
               renderShapeGraphic(shape)
             )}
             {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.content && (
-              <div className="absolute inset-0 p-1">
+              <div className={`absolute inset-0 ${shape.format.padding ? 'p-0' : 'p-1'}`}>
                 <ShapeRichText shape={shape} />
               </div>
             )}
@@ -681,7 +686,10 @@ export const PPTApp = () => {
             const textHtml = Array.isArray(f.textRuns) && f.textRuns.length > 0
               ? f.textRuns.map((r, ri) => `${r.isParagraphStart && ri > 0 ? '<br/>' : ''}<span style="font-family:${safeCss(r.fontFamily || f.fontFamily, 'Inter')};font-size:${Number(r.fontSize || f.fontSize || 18)}px;font-weight:${r.bold ? 'bold' : 'normal'};font-style:${r.italic ? 'italic' : 'normal'};color:${safeCss(r.color || f.color, '#0f172a')}">${escSafeHtml((r.bulletPrefix || '') + (r.text || ''))}</span>`).join('')
               : escSafeHtml(s.content || '');
-            return `<div style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;background:${safeCss(f.fillGradient || f.fillColor, 'transparent')};border:${Number(f.borderWidth) || 0}px solid ${safeCss(f.borderColor, 'transparent')};color:${safeCss(f.color, '#0f172a')};font-family:${safeCss(f.fontFamily, 'Inter')},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-align:${safeCss(f.textAlign, 'left')};white-space:pre-wrap;padding:8px;box-sizing:border-box;${radius}${rot}">${textHtml}</div>`;
+            const padCss = f.padding
+              ? `padding:${Math.max(0, Math.round(f.padding.top))}px ${Math.max(0, Math.round(f.padding.right))}px ${Math.max(0, Math.round(f.padding.bottom))}px ${Math.max(0, Math.round(f.padding.left))}px;`
+              : 'padding:8px;';
+            return `<div style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;background:${safeCss(f.fillGradient || f.fillColor, 'transparent')};border:${Number(f.borderWidth) || 0}px solid ${safeCss(f.borderColor, 'transparent')};color:${safeCss(f.color, '#0f172a')};font-family:${safeCss(f.fontFamily, 'Inter')},sans-serif;font-size:${Number(f.fontSize) || 18}px;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-align:${safeCss(f.textAlign, 'left')};white-space:pre-wrap;${padCss}overflow:visible;box-sizing:border-box;${radius}${rot}">${textHtml}</div>`;
           }).join('');
         return `<div class="ox-page-box" style="position:relative;width:${Number(w) || 960}px;height:${Number(h) || 540}px;background:${safeCss(slide.background, '#fff')};overflow:hidden;page-break-after:always;">${shapesHtml}</div>`;
       }).join('');
@@ -727,6 +735,17 @@ export const PPTApp = () => {
         setPresentation(p);
         resetHistory(p.serialize());
         setVersion(v => v + 1);
+        requestAnimationFrame(() => {
+          const el = canvasRef.current;
+          if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+            const stageW = p.slideWidth || 960;
+            const stageH = p.slideHeight || 540;
+            const availW = Math.max(200, el.clientWidth - 64);
+            const availH = Math.max(150, el.clientHeight - 64);
+            const fit = Math.max(40, Math.min(100, Math.floor(Math.min(availW / stageW, availH / stageH) * 100)));
+            setZoomLevel(fit);
+          }
+        });
       };
 
       if (!content) {
@@ -4719,7 +4738,20 @@ export const PPTApp = () => {
               onToggleNotesDrawer={() => setShowNotesDrawer(!showNotesDrawer)}
               zoomLevel={zoomLevel}
               onSetZoomLevel={(z) => setZoomLevel(z)}
-              onFitToWindow={() => setZoomLevel(100)}
+              onFitToWindow={() => {
+                const el = canvasRef.current;
+                const p = presentationRef.current;
+                const baseDim = SLIDE_DIMENSIONS[slideSize] || SLIDE_DIMENSIONS.widescreen;
+                const stageW = p?.slideWidth || baseDim.width;
+                const stageH = p?.slideHeight || baseDim.height;
+                if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+                  const availW = Math.max(200, el.clientWidth - 64);
+                  const availH = Math.max(150, el.clientHeight - 64);
+                  setZoomLevel(Math.max(40, Math.min(100, Math.floor(Math.min(availW / stageW, availH / stageH) * 100))));
+                } else {
+                  setZoomLevel(100);
+                }
+              }}
               colorMode={colorMode}
               onChangeColorMode={(m) => setColorMode(m)}
             />
@@ -5009,7 +5041,7 @@ export const PPTApp = () => {
                     >
                       {renderShapeGraphic(shape)}
                       {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && shape.content && (
-                        <div className="absolute inset-0 p-1">
+                        <div className={`absolute inset-0 ${shape.format.padding ? 'p-0' : 'p-1'}`}>
                           <ShapeRichText shape={shape} fontScale={0.45} />
                         </div>
                       )}
@@ -5261,7 +5293,7 @@ export const PPTApp = () => {
           <div className="flex-1 flex flex-col overflow-hidden relative">
             {/* Center Main Slide Canvas Area */}
             <div 
-              className="flex-1 bg-slate-200 dark:bg-neutral-950 overflow-auto p-8 flex items-center justify-center relative cursor-default"
+              className="flex-1 bg-slate-200 dark:bg-neutral-950 overflow-auto p-8 flex relative cursor-default"
               onMouseMove={handleMouseMoveCanvas}
               onMouseUp={handleMouseUpCanvas}
               onClick={() => { setSelectedShapeId(null); setSelectedShapeIds([]); }}
@@ -5390,14 +5422,28 @@ export const PPTApp = () => {
                         {/* Editable Text Area Inside Shape (rich drag-ready view by default, double-click for textarea) */}
                         {shape.type !== 'table' && shape.type !== 'video' && shape.type !== 'audio' && (
                           !isEditingText ? (
-                            <div className="absolute inset-0 p-2 cursor-move">
+                            <div className={`absolute inset-0 ${shape.format.padding ? 'p-0' : 'p-2'} cursor-move`}>
                               <ShapeRichText shape={shape} />
                             </div>
                           ) : (
                           <div 
-                            className="absolute inset-0 p-2 flex flex-col justify-center overflow-hidden"
+                            className={`absolute inset-0 ${shape.format.padding ? 'p-0' : 'p-2'} flex flex-col ${
+                              shape.format.verticalAlign === 'top'
+                                ? 'justify-start'
+                                : shape.format.verticalAlign === 'bottom'
+                                ? 'justify-end'
+                                : 'justify-center'
+                            } overflow-visible`}
                             style={{
                               textAlign: shape.format.textAlign || 'left',
+                              ...(shape.format.padding
+                                ? {
+                                    paddingTop: `${Math.max(0, Math.round(shape.format.padding.top))}px`,
+                                    paddingRight: `${Math.max(0, Math.round(shape.format.padding.right))}px`,
+                                    paddingBottom: `${Math.max(0, Math.round(shape.format.padding.bottom))}px`,
+                                    paddingLeft: `${Math.max(0, Math.round(shape.format.padding.left))}px`,
+                                  }
+                                : {}),
                             }}
                           >
                             <textarea 
