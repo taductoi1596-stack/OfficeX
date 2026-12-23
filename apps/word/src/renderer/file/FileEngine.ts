@@ -579,6 +579,10 @@ class FileEngineImpl {
     if (!this.currentFile!.path) {
       return this.saveAs();
     }
+    // Legacy binary .doc is read-only; prompt to save as modern .docx so formatting is preserved cleanly
+    if (this.currentFile!.path.toLowerCase().endsWith('.doc')) {
+      return this.saveAs();
+    }
     FilePermissionEngine.require('write', this.currentFile!.documentId);
 
     const path = this.currentFile!.path!;
@@ -608,7 +612,10 @@ class FileEngineImpl {
     }
     FilePermissionEngine.require('write');
 
-    const defaultName = this.currentFile?.name || 'Document_1.docx';
+    const rawDefaultName = this.currentFile?.name || 'Document_1.docx';
+    const defaultName = rawDefaultName.toLowerCase().endsWith('.doc')
+      ? rawDefaultName.replace(/\.doc$/i, '.docx')
+      : rawDefaultName;
     const path = await FileStorageEngine.showSaveDialog(defaultName, [
       { name: 'Word Document', extensions: ['docx'] },
       { name: 'OfficeX Document (Encrypted)', extensions: ['oxdoc'] },
@@ -709,7 +716,7 @@ class FileEngineImpl {
     const filterMap: Record<string, { name: string; ext: string }> = {
       pdf:      { name: 'PDF Document', ext: 'pdf' },
       docx:     { name: 'Word Document', ext: 'docx' },
-      doc:      { name: 'Word 97-2003 Document', ext: 'doc' },
+      doc:      { name: 'Word Document (DOCX Compatible)', ext: 'docx' },
       dotx:     { name: 'Word Template', ext: 'dotx' },
       odt:      { name: 'OpenDocument Text', ext: 'odt' },
       rtf:      { name: 'Rich Text Format', ext: 'rtf' },
@@ -1252,9 +1259,11 @@ class FileEngineImpl {
     const html = model
       ? DocxExporter.exportToHtml(model, this.currentFile?.name || 'Document')
       : `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escHtml(this.currentFile?.name || 'Document')}</title></head><body><pre>${escHtml(this.getFullDocumentText())}</pre></body></html>`;
+    const ps = model?.sections?.[0]?.pageSetup;
+    const orientation: 'portrait' | 'landscape' = ps && ps.width > ps.height ? 'landscape' : 'portrait';
     const ipc = (window as any).ipc || (window as any).electronAPI;
     if (ipc?.invoke) {
-      const res = await ipc.invoke('pdf:exportHtml', { outputPath: targetPath, html }).catch(() => null);
+      const res = await ipc.invoke('pdf:exportHtml', { outputPath: targetPath, html, orientation }).catch(() => null);
       if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) return true;
     }
     return false;

@@ -2164,13 +2164,17 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
       pagesHtml = `<div style="white-space:pre-wrap;font-family:serif;font-size:12pt;padding:20mm;">${text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br/>')}</div>`;
     }
 
+    const pageStyleFromBox = pageBoxes[0]?.querySelector('style')?.textContent || '';
+    const orientMatch = pageStyleFromBox.match(/size:\s*(portrait|landscape)/i);
+    const pageSizeCss = orientMatch ? `size: ${orientMatch[1].toLowerCase()};` : '';
+
     const printHtml = `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8"/>
 <title>Print</title>
 <style>
-  @page { margin: 10mm; }
+  @page { ${pageSizeCss} margin: 10mm; }
   html { margin: 0; padding: 0; }
   body { margin: 0; padding: 0; background: #fff; }
   .print-wrapper {
@@ -2210,18 +2214,22 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
     iDoc.close();
 
     setTimeout(() => {
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        iframe.remove();
+        document.dispatchEvent(new CustomEvent('officex:finish-print'));
+      };
       try {
+        iframe.contentWindow?.addEventListener('afterprint', cleanup, { once: true });
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch {
         window.print();
       }
-      // After print dialog closes, restore normal rendering
-      setTimeout(() => {
-        iframe.remove();
-        document.dispatchEvent(new CustomEvent('officex:finish-print'));
-      }, 5000);
-    }, 600);
+      setTimeout(cleanup, 60000);
+    }, 450);
   };
 
   const handleExecutePrint = () => {
@@ -2230,7 +2238,7 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
 
     // Step 2: wait for React to re-render all pages into DOM
     setTimeout(() => {
-      const editorEl = document.getElementById('canvas-editor') || document.getElementById('pages-container') || document.body;
+      const editorEl = document.getElementById('excel-print-container') || document.getElementById('canvas-editor') || document.getElementById('pages-container') || document.body;
       const pageBoxes = Array.from(editorEl.querySelectorAll('.ox-page-box'));
       const firstBox = pageBoxes[0] as HTMLElement | undefined;
       const pageW = firstBox ? firstBox.offsetWidth : 816;

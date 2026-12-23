@@ -48,6 +48,7 @@ class FileEngineImpl {
   private _docId = `doc_${Date.now()}`;
   private _dataProvider?: (targetPath?: string) => string;
   private _binaryExporter?: (targetPath?: string) => Promise<any>;
+  private _pdfOrientationProvider?: () => 'portrait' | 'landscape';
   private _onLoad?: (content: any) => void | Promise<void>;
 
   setDataProvider(provider: (targetPath?: string) => string) {
@@ -56,6 +57,18 @@ class FileEngineImpl {
 
   setBinaryExporter(exporter: (targetPath?: string) => Promise<any>) {
     this._binaryExporter = exporter;
+  }
+
+  setPdfOrientationProvider(provider: () => 'portrait' | 'landscape') {
+    this._pdfOrientationProvider = provider;
+  }
+
+  private getPdfOrientation(): 'portrait' | 'landscape' {
+    try {
+      return this._pdfOrientationProvider?.() === 'landscape' ? 'landscape' : 'portrait';
+    } catch {
+      return 'portrait';
+    }
   }
 
   setOnLoad(callback: (content: any) => void | Promise<void>) {
@@ -402,18 +415,10 @@ class FileEngineImpl {
       const html = this.getWorkbookContent(path);
       const ipc = (window as any).ipc || (window as any).electronAPI;
       if (ipc?.invoke) {
-        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html }).catch(() => null);
+        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html, orientation: this.getPdfOrientation() }).catch(() => null);
         if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) {
-          if (this.currentFile) {
-            const fileName = path.split(/[\\/]/).pop() ?? path;
-            this.currentFile.path = path;
-            this.currentFile.name = fileName;
-            this.currentFile.title = fileName;
-            this.currentFile.isModified = false;
-            this.currentFile.modified = new Date();
-            this.emit('file:saved', this.currentFile);
-            this.emit('file:renamed', this.currentFile);
-          }
+          // Do NOT overwrite currentFile.path with .pdf so Ctrl+S continues saving the workbook safely
+          this.emit('file:exported', { path, format: 'pdf' });
           return true;
         }
       }
@@ -504,16 +509,14 @@ class FileEngineImpl {
       const html = this.getWorkbookContent(path);
       const ipc = (window as any).ipc || (window as any).electronAPI;
       if (ipc?.invoke) {
-        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html }).catch(() => null);
+        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html, orientation: this.getPdfOrientation() }).catch(() => null);
         if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) {
-          this.currentFile.path = path;
-          this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
-          this.currentFile.isModified = false;
-          this.currentFile.modified = new Date();
-          this.emit('file:saved', this.currentFile);
+          // Do NOT overwrite currentFile.path with .pdf
+          this.emit('file:exported', { path, format: 'pdf' });
           return true;
         }
       }
+      this.emit('file:error', 'Xuất PDF thất bại.');
       return false;
     }
 
@@ -607,12 +610,13 @@ class FileEngineImpl {
       const html = this.getWorkbookContent(path);
       const ipc = (window as any).ipc || (window as any).electronAPI;
       if (ipc?.invoke) {
-        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html }).catch(() => null);
+        const res = await ipc.invoke('pdf:exportHtml', { outputPath: path, html, orientation: this.getPdfOrientation() }).catch(() => null);
         if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) {
           this.emit('file:exported', { path, format: fmtKey });
           return true;
         }
       }
+      this.emit('file:error', 'Xuất PDF thất bại.');
       return false;
     }
 
@@ -643,7 +647,7 @@ class FileEngineImpl {
   private renderSheetToImageDataUrl(mimeType: 'image/png' | 'image/jpeg'): string | null {
     try {
       const jsonStr = this.getWorkbookContent('export.json');
-      let rows: string[][] = [];
+      let rows: Array<Array<{ text: string; bg?: string; color?: string; bold?: boolean; italic?: boolean; align?: string }>> = [];
       let sheetTitle = this.currentFile?.name || 'Sheet1';
       try {
         const parsed = JSON.parse(jsonStr);
@@ -655,7 +659,7 @@ class FileEngineImpl {
             : Object.entries(sheet.cells || {});
           let maxR = 1;
           let maxC = 1;
-          const map = new Map<string, string>();
+          const map = new Map<string, any>();
           for (const [k, cell] of cellsArr) {
             const val = cell?.value;
             if (val === null || val === undefined || val === '') continue;
@@ -664,28 +668,43 @@ class FileEngineImpl {
             const c = Number(cStr) || cell?.col || 1;
             maxR = Math.max(maxR, r);
             maxC = Math.max(maxC, c);
-            map.set(`${r},${c}`, String(val));
+            map.set(`${r},${c}`, cell);
           }
-          maxR = Math.min(Math.max(maxR, 5), 60);
-          maxC = Math.min(Math.max(maxC, 4), 20);
+          maxR = Math.min(Math.max(maxR, 5), 120);
+          maxC = Math.min(Math.max(maxC, 4), 30);
           for (let r = 1; r <= maxR; r++) {
-            const row: string[] = [];
-            for (let c = 1; c <= maxC; c++) row.push(map.get(`${r},${c}`) || '');
+            const row: Array<{ text: string; bg?: string; color?: string; bold?: boolean; italic?: boolean; align?: string }> = [];
+            for (let c = 1; c <= maxC; c++) {
+              const cell = map.get(`${r},${c}`);
+              const f = cell?.format || {};
+              row.push({
+                text: cell?.value !== null && cell?.value !== undefined ? String(cell.value) : '',
+                bg: f.backgroundColor && f.backgroundColor !== 'transparent' ? f.backgroundColor : undefined,
+                color: f.color || '#1e293b',
+                bold: f.fontWeight === 'bold' || f.bold === true,
+                italic: f.fontStyle === 'italic' || f.italic === true,
+                align: f.textAlign || 'left',
+              });
+            }
             rows.push(row);
           }
         }
       } catch {
-        rows = [['Không có dữ liệu bảng tính']];
+        rows = [[{ text: 'Không có dữ liệu bảng tính' }]];
       }
 
-      const colW = 110;
+      const numCols = Math.max(1, rows[0]?.length || 1);
+      const numRows = Math.max(1, rows.length);
+      const colWidthsArr: number[] = Array.from({ length: numCols }, (_, ci) => {
+        const maxLen = Math.max(6, ...rows.map(r => (r[ci]?.text || '').length));
+        return Math.min(260, Math.max(88, Math.round(maxLen * 7.5 + 18)));
+      });
+      const totalW = colWidthsArr.reduce((a, b) => a + b, 0);
       const rowH = 26;
       const headerH = 38;
       const pad = 16;
-      const numCols = Math.max(1, rows[0]?.length || 1);
-      const numRows = Math.max(1, rows.length);
       const canvas = document.createElement('canvas');
-      canvas.width = numCols * colW + pad * 2;
+      canvas.width = totalW + pad * 2;
       canvas.height = numRows * rowH + headerH + pad * 2;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
@@ -694,27 +713,37 @@ class FileEngineImpl {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       ctx.fillStyle = '#107C41';
-      ctx.fillRect(pad, pad, numCols * colW, headerH - 6);
+      ctx.fillRect(pad, pad, totalW, headerH - 6);
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 14px Segoe UI, sans-serif';
       ctx.fillText(sheetTitle, pad + 10, pad + 21);
 
-      ctx.font = '12px Calibri, Segoe UI, sans-serif';
       for (let r = 0; r < numRows; r++) {
         const y = pad + headerH + r * rowH;
+        let x = pad;
         for (let c = 0; c < numCols; c++) {
-          const x = pad + c * colW;
-          if (r === 0) {
+          const cw = colWidthsArr[c];
+          const item = rows[r]?.[c];
+          if (item?.bg) {
+            ctx.fillStyle = item.bg;
+            ctx.fillRect(x, y, cw, rowH);
+          } else if (r === 0) {
             ctx.fillStyle = '#f1f5f9';
-            ctx.fillRect(x, y, colW, rowH);
+            ctx.fillRect(x, y, cw, rowH);
           }
           ctx.strokeStyle = '#cbd5e1';
-          ctx.strokeRect(x, y, colW, rowH);
-          ctx.fillStyle = '#1e293b';
-          const text = String(rows[r]?.[c] ?? '').slice(0, 18);
-          ctx.fillText(text, x + 6, y + 17);
+          ctx.strokeRect(x, y, cw, rowH);
+          if (item?.text) {
+            ctx.fillStyle = item.color || '#1e293b';
+            ctx.font = `${item.italic ? 'italic ' : ''}${item.bold || r === 0 ? 'bold ' : ''}12px Calibri, Segoe UI, sans-serif`;
+            ctx.textAlign = item.align === 'right' ? 'right' : item.align === 'center' ? 'center' : 'left';
+            const tx = item.align === 'right' ? x + cw - 6 : item.align === 'center' ? x + cw / 2 : x + 6;
+            ctx.fillText(item.text, tx, y + 17, Math.max(12, cw - 12));
+          }
+          x += cw;
         }
       }
+      ctx.textAlign = 'left';
       return canvas.toDataURL(mimeType, 0.92);
     } catch {
       return null;
@@ -1024,7 +1053,7 @@ class FileEngineImpl {
 
   async getWorkbookExportContent(targetPath?: string): Promise<any> {
     const target = (targetPath || this.currentFile?.path || '').toLowerCase();
-    if ((target.endsWith('.xlsx') || target.endsWith('.xls')) && this._binaryExporter) {
+    if ((target.endsWith('.xlsx') || target.endsWith('.xls') || target.endsWith('.ods')) && this._binaryExporter) {
       return await this._binaryExporter(targetPath);
     }
     return this.getWorkbookContent(targetPath);

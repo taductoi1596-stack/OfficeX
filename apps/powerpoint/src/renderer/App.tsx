@@ -705,7 +705,26 @@ export const PPTApp = () => {
             if (s.type === 'image' && s.imageUrl) {
               const src = sanitizeMediaUrl(s.imageUrl, 'image');
               if (!src) return '';
-              return `<img src="${escSafeHtml(src)}" style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;object-fit:contain;${rot}" />`;
+              const crop = f.imageCrop
+                ? `clip-path:inset(${f.imageCrop.t}% ${f.imageCrop.r}% ${f.imageCrop.b}% ${f.imageCrop.l}%);`
+                : '';
+              return `<img src="${escSafeHtml(src)}" style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;object-fit:fill;${crop}${rot}" />`;
+            }
+            if (String(s.type).startsWith('chart-') && s.chartData) {
+              const cd = s.chartData;
+              const palette = ['#0284c7', '#f97316', '#10b981', '#8b5cf6', '#eab308', '#ec4899'];
+              const series = Array.isArray(cd.series) ? cd.series : [];
+              const summary = series.map((ser: any, si: number) =>
+                `<div style="margin:2px 0;display:flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;background:${safeCss(ser.color, palette[si % palette.length])};display:inline-block;"></span><b>${escSafeHtml(ser.name || `Series ${si + 1}`)}</b>: ${escSafeHtml((ser.values || []).join(', '))}</div>`
+              ).join('');
+              return `<div style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;box-sizing:border-box;font-family:Inter,sans-serif;font-size:12px;color:#0f172a;${rot}"><div style="font-weight:bold;margin-bottom:8px;">${escSafeHtml(cd.title || 'Biểu đồ')}</div>${summary}</div>`;
+            }
+            if (String(s.type).startsWith('smartart-') && Array.isArray(s.chartData?.nodes)) {
+              const palette = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899'];
+              const nodesHtml = s.chartData.nodes.map((n: string, ni: number) =>
+                `<div style="flex:1;background:${palette[ni % palette.length]};color:#fff;padding:8px;border-radius:8px;text-align:center;font-size:12px;font-weight:bold;word-break:break-word;">${escSafeHtml(n)}</div>`
+              ).join('');
+              return `<div style="position:absolute;left:${Number(s.x) || 0}px;top:${Number(s.y) || 0}px;width:${Number(s.width) || 0}px;height:${Number(s.height) || 0}px;display:flex;align-items:center;gap:8px;${rot}">${nodesHtml}</div>`;
             }
             if (s.type === 'table' && Array.isArray(s.tableData)) {
               const importedStyles = f.tableCellStyles;
@@ -5298,7 +5317,48 @@ export const PPTApp = () => {
                 <button 
                   onClick={() => {
                     setIsPrintModalOpen(false);
-                    setTimeout(() => window.print(), 100);
+                    document.dispatchEvent(new CustomEvent('officex:preparing-print'));
+                    setTimeout(() => {
+                      const container = document.getElementById('ppt-print-container');
+                      const boxes = container ? Array.from(container.querySelectorAll('.ox-page-box')) : [];
+                      if (boxes.length === 0) {
+                        window.print();
+                        return;
+                      }
+                      const pres = presentationRef.current;
+                      const sw = pres.slideWidth || 960;
+                      const sh = pres.slideHeight || 540;
+                      const orient = sh > sw ? 'portrait' : 'landscape';
+                      const pagesHtml = boxes.map(b => `<div class="slide-page">${(b as HTMLElement).outerHTML}</div>`).join('');
+                      const existing = document.getElementById('officex-print-frame');
+                      if (existing) existing.remove();
+                      const iframe = document.createElement('iframe');
+                      iframe.id = 'officex-print-frame';
+                      iframe.style.cssText = 'position:fixed;left:-99999px;top:0;width:1px;height:1px;border:none;opacity:0;pointer-events:none;';
+                      document.body.appendChild(iframe);
+                      const iDoc = iframe.contentDocument || iframe.contentWindow?.document;
+                      if (!iDoc) { window.print(); return; }
+                      iDoc.open();
+                      iDoc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><style>@page{size:${orient};margin:0;}html,body{margin:0;padding:0;background:#fff;}.slide-page{width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;page-break-after:always;overflow:hidden;}.slide-page:last-child{page-break-after:auto;}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}</style></head><body>${pagesHtml}</body></html>`);
+                      iDoc.close();
+                      setTimeout(() => {
+                        let cleaned = false;
+                        const cleanup = () => {
+                          if (cleaned) return;
+                          cleaned = true;
+                          iframe.remove();
+                          document.dispatchEvent(new CustomEvent('officex:finish-print'));
+                        };
+                        try {
+                          iframe.contentWindow?.addEventListener('afterprint', cleanup, { once: true });
+                          iframe.contentWindow?.focus();
+                          iframe.contentWindow?.print();
+                        } catch {
+                          window.print();
+                        }
+                        setTimeout(cleanup, 60000);
+                      }, 350);
+                    }, 180);
                   }}
                   className="px-5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-md hover:shadow-orange-500/25 transition-all flex items-center gap-2"
                 >

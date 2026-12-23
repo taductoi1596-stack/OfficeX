@@ -392,16 +392,8 @@ class FileEngineImpl {
         this.emit('file:error', 'Xuất PDF thất bại.');
         return false;
       }
-      if (this.currentFile) {
-        const fileName = path.split(/[\\/]/).pop() ?? path;
-        this.currentFile.path = path;
-        this.currentFile.name = fileName;
-        this.currentFile.title = fileName;
-        this.currentFile.isModified = false;
-        this.currentFile.modified = new Date();
-        this.emit('file:saved', this.currentFile);
-        this.emit('file:renamed', this.currentFile);
-      }
+      // Do NOT overwrite currentFile.path with .pdf so Ctrl+S keeps saving the presentation cleanly
+      this.emit('file:exported', { path, format: 'pdf' });
       return true;
     }
 
@@ -485,11 +477,8 @@ class FileEngineImpl {
         this.emit('file:error', 'Xuất PDF thất bại.');
         return false;
       }
-      this.currentFile.path = path;
-      this.currentFile.name = path.split(/[\\/]/).pop() ?? path;
-      this.currentFile.isModified = false;
-      this.currentFile.modified = new Date();
-      this.emit('file:saved', this.currentFile);
+      // Do NOT overwrite currentFile.path with .pdf
+      this.emit('file:exported', { path, format: 'pdf' });
       return true;
     }
 
@@ -786,6 +775,110 @@ class FileEngineImpl {
           continue;
         }
 
+        // Chart shapes (bar / area / line / pie)
+        if (String(sh.type).startsWith('chart-') && sh.chartData) {
+          const cd = sh.chartData;
+          const allSeries: Array<{ name: string; values: number[]; color?: string }> =
+            Array.isArray(cd.series) ? cd.series.filter((s: any) => Array.isArray(s?.values) && s.values.length > 0) : [];
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(x, y, sw, shh);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x, y, sw, shh);
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 12px Segoe UI, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(String(cd.title || allSeries[0]?.name || 'Biểu đồ'), x + 10, y + 18, Math.max(20, sw - 20));
+          const palette = ['#0284c7', '#f97316', '#10b981', '#8b5cf6', '#eab308', '#ec4899'];
+          if (sh.type === 'chart-pie' && allSeries[0]) {
+            const vals = allSeries[0].values.slice(0, 6).map(v => Math.max(0, Number(v) || 0));
+            const total = Math.max(1, vals.reduce((a, b) => a + b, 0));
+            const cxPie = x + Math.min(sw * 0.35, shh * 0.5);
+            const cyPie = y + shh * 0.56;
+            const rad = Math.max(14, Math.min(sw * 0.25, shh * 0.32));
+            let ang = -Math.PI / 2;
+            vals.forEach((v, vi) => {
+              const slice = (v / total) * Math.PI * 2;
+              ctx.beginPath();
+              ctx.moveTo(cxPie, cyPie);
+              ctx.arc(cxPie, cyPie, rad, ang, ang + slice);
+              ctx.closePath();
+              ctx.fillStyle = palette[vi % palette.length];
+              ctx.fill();
+              ang += slice;
+            });
+          } else if (sh.type === 'chart-line' && allSeries.length > 0) {
+            const plotX = x + 14;
+            const plotY = y + 30;
+            const plotW = Math.max(20, sw - 28);
+            const plotH = Math.max(20, shh - 48);
+            const allV = allSeries.flatMap(s => s.values);
+            const maxV = Math.max(1, ...allV);
+            const minV = Math.min(0, ...allV);
+            const span = Math.max(1, maxV - minV);
+            allSeries.slice(0, 6).forEach((ser, si) => {
+              const col = ser.color || palette[si % palette.length];
+              ctx.strokeStyle = col;
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ser.values.forEach((v, vi) => {
+                const px = plotX + (ser.values.length <= 1 ? plotW / 2 : (vi / (ser.values.length - 1)) * plotW);
+                const py = plotY + plotH - ((v - minV) / span) * plotH;
+                if (vi === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              });
+              ctx.stroke();
+            });
+          } else if (allSeries.length > 0) {
+            const plotX = x + 14;
+            const plotY = y + 30;
+            const plotW = Math.max(20, sw - 28);
+            const plotH = Math.max(20, shh - 48);
+            const maxCats = Math.min(8, Math.max(...allSeries.map(s => s.values.length)));
+            const maxV = Math.max(1, ...allSeries.flatMap(s => s.values.slice(0, maxCats)));
+            const groupW = plotW / Math.max(1, maxCats);
+            const barCount = Math.min(4, allSeries.length);
+            const barW = Math.max(6, (groupW * 0.72) / barCount);
+            for (let ci = 0; ci < maxCats; ci++) {
+              for (let si = 0; si < barCount; si++) {
+                const val = Math.max(0, Number(allSeries[si].values[ci] ?? 0));
+                const bh = (val / maxV) * plotH;
+                const bx = plotX + ci * groupW + groupW * 0.14 + si * barW;
+                const by = plotY + plotH - bh;
+                ctx.fillStyle = allSeries[si].color || palette[(barCount > 1 ? si : ci) % palette.length];
+                ctx.fillRect(bx, by, barW - 1, bh);
+              }
+            }
+          }
+          ctx.restore();
+          continue;
+        }
+
+        // SmartArt shapes
+        if (String(sh.type).startsWith('smartart-') && Array.isArray(sh.chartData?.nodes)) {
+          const nodes: string[] = sh.chartData.nodes;
+          const colors = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899'];
+          const count = Math.max(1, nodes.length);
+          const gap = 8;
+          const bw = (sw - gap * (count - 1)) / count;
+          nodes.forEach((label, ni) => {
+            const bx = x + ni * (bw + gap);
+            const by = y + shh * 0.25;
+            const bh = shh * 0.5;
+            ctx.fillStyle = colors[ni % colors.length];
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 11px Segoe UI, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(label || ''), bx + bw / 2, by + bh / 2, Math.max(12, bw - 8));
+          });
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+          ctx.restore();
+          continue;
+        }
+
         // Table shape
         if (sh.type === 'table' && sh.tableData) {
           const rows: any[][] = Array.isArray(sh.tableData)
@@ -797,41 +890,71 @@ class FileEngineImpl {
           const richStyles = fmt.tableCellStyles;
           const rowCount = Math.max(1, rows.length);
           const colCount = Math.max(1, rows[0]?.length || 1);
-          const rowH = shh / rowCount;
+          const rowHeightsArr: number[] | null =
+            Array.isArray(fmt.tableRowHeights) && fmt.tableRowHeights.length === rowCount
+              ? fmt.tableRowHeights
+              : null;
           const colWidthsPct: number[] | null =
             Array.isArray(fmt.tableColWidths) && fmt.tableColWidths.length === colCount
               ? fmt.tableColWidths
               : null;
 
+          let curY = y;
           for (let r = 0; r < rows.length; r++) {
             const row = Array.isArray(rows[r]) ? rows[r] : [];
+            const rowH = rowHeightsArr && rowHeightsArr[r] > 0 ? Number(rowHeightsArr[r]) : shh / rowCount;
             let curX = x;
             for (let c = 0; c < colCount; c++) {
               const cw = colWidthsPct ? (sw * Number(colWidthsPct[c] || 0)) / 100 : sw / colCount;
-              const cy = y + r * rowH;
               const rSt = richStyles?.[r]?.[c];
               const lSt = cellStylesLegacy[`${r},${c}`];
               if (rSt?.covered) {
                 curX += cw;
                 continue;
               }
-              const cellFill = rSt?.fill || lSt?.fillColor || (r === 0 ? '#f1f5f9' : '#ffffff');
-              ctx.fillStyle = cellFill;
-              ctx.fillRect(curX, cy, cw, rowH);
-              ctx.strokeStyle = rSt?.borderColor || fmt.borderColor || '#cbd5e1';
-              ctx.lineWidth = 1;
-              ctx.strokeRect(curX, cy, cw, rowH);
+              const cellFill = rSt?.fill || lSt?.fillColor || (r === 0 && !richStyles ? '#f1f5f9' : 'transparent');
+              if (cellFill && cellFill !== 'transparent') {
+                ctx.fillStyle = cellFill;
+                ctx.fillRect(curX, curY, cw, rowH);
+              }
+              const drawSide = (css: string | undefined, x1: number, y1: number, x2: number, y2: number) => {
+                const raw = css || '#cbd5e1';
+                if (raw === 'none' || raw.includes('transparent')) return;
+                const colMatch = raw.match(/#[0-9a-fA-F]{3,6}|rgba?\([^)]+\)/);
+                ctx.strokeStyle = colMatch ? colMatch[0] : '#cbd5e1';
+                const wMatch = raw.match(/(\d+(?:\.\d+)?)px/);
+                ctx.lineWidth = wMatch ? Math.max(0.5, parseFloat(wMatch[1])) : 1;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+              };
+              drawSide(rSt?.borderTop, curX, curY, curX + cw, curY);
+              drawSide(rSt?.borderBottom, curX, curY + rowH, curX + cw, curY + rowH);
+              drawSide(rSt?.borderLeft, curX, curY, curX, curY + rowH);
+              drawSide(rSt?.borderRight, curX + cw, curY, curX + cw, curY + rowH);
 
               const cellVal = typeof row[c] === 'object' ? String(row[c]?.text ?? '') : String(row[c] ?? '');
               const cfs = Number(rSt?.fontSize) || 12;
+              const lh = cfs * (Number(rSt?.lineHeight) || 1.2);
+              const padL = rSt?.padding ? Number(rSt.padding.left) : 6;
+              const padR = rSt?.padding ? Number(rSt.padding.right) : 6;
               ctx.fillStyle = rSt?.color || lSt?.color || fmt.color || '#0f172a';
-              ctx.font = `${rSt?.italic ? 'italic ' : ''}${rSt?.bold || r === 0 ? 'bold ' : ''}${cfs}px ${fmt.fontFamily || 'Segoe UI'}, sans-serif`;
-              ctx.textBaseline = 'middle';
-              ctx.textAlign = rSt?.align === 'right' ? 'right' : rSt?.align === 'left' ? 'left' : 'center';
-              const tx = rSt?.align === 'right' ? curX + cw - 6 : rSt?.align === 'left' ? curX + 6 : curX + cw / 2;
-              ctx.fillText(cellVal, tx, cy + rowH / 2, Math.max(10, cw - 12));
+              ctx.font = `${rSt?.italic ? 'italic ' : ''}${rSt?.bold || (r === 0 && !richStyles) ? 'bold ' : ''}${cfs}px ${rSt?.fontFamily || fmt.fontFamily || 'Segoe UI'}, sans-serif`;
+              ctx.textBaseline = 'top';
+              ctx.textAlign = rSt?.align === 'right' ? 'right' : rSt?.align === 'center' ? 'center' : 'left';
+              const wrapped = this.wrapCanvasLines(ctx, cellVal, Math.max(12, cw - padL - padR));
+              const totalTextH = wrapped.length * lh;
+              let ty = curY + Math.max(2, (rowH - totalTextH) / 2);
+              if (rSt?.vAlign === 'top') ty = curY + (rSt?.padding ? Number(rSt.padding.top) : 4);
+              else if (rSt?.vAlign === 'bottom') ty = curY + rowH - totalTextH - (rSt?.padding ? Number(rSt.padding.bottom) : 4);
+              const tx = rSt?.align === 'right' ? curX + cw - padR : rSt?.align === 'center' ? curX + cw / 2 : curX + padL;
+              wrapped.forEach((ln, li) => {
+                ctx.fillText(ln, tx, ty + li * lh);
+              });
               curX += cw;
             }
+            curY += rowH;
           }
           ctx.textBaseline = 'alphabetic';
           ctx.textAlign = 'left';
@@ -840,8 +963,11 @@ class FileEngineImpl {
         }
 
         // Rich textRuns or plain content
-        const pad = 10;
-        const innerW = Math.max(20, sw - pad * 2);
+        const padT = fmt.padding ? Math.max(0, Number(fmt.padding.top)) : 4;
+        const padR = fmt.padding ? Math.max(0, Number(fmt.padding.right)) : 8;
+        const padL = fmt.padding ? Math.max(0, Number(fmt.padding.left)) : 8;
+        const pad = padT;
+        const innerW = Math.max(20, sw - padL - padR);
         const runs = Array.isArray(fmt.textRuns) && fmt.textRuns.length > 0 ? fmt.textRuns : null;
         if (runs) {
           const paras: any[][] = [];
@@ -1395,9 +1521,16 @@ class FileEngineImpl {
 
   private async tryExportPdf(targetPath: string): Promise<boolean> {
     const html = this.getPresentationContent(targetPath.replace(/\.pdf$/i, '.html'));
+    let orientation: 'landscape' | 'portrait' = 'landscape';
+    try {
+      const pres = JSON.parse(this.getPresentationContent('presentation.json'));
+      if ((Number(pres?.slideHeight) || 540) > (Number(pres?.slideWidth) || 960)) {
+        orientation = 'portrait';
+      }
+    } catch {}
     const ipc = (window as any).ipc || (window as any).electronAPI;
     if (ipc?.invoke) {
-      const res = await ipc.invoke('pdf:exportHtml', { outputPath: targetPath, html, orientation: 'landscape' }).catch(() => null);
+      const res = await ipc.invoke('pdf:exportHtml', { outputPath: targetPath, html, orientation }).catch(() => null);
       if (res && typeof res === 'object' ? Boolean(res.success) : Boolean(res)) return true;
     }
     return false;

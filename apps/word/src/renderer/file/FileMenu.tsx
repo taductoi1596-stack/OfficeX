@@ -1693,18 +1693,22 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
     iDoc.close();
 
     setTimeout(() => {
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        iframe.remove();
+        document.dispatchEvent(new CustomEvent('officex:finish-print'));
+      };
       try {
+        iframe.contentWindow?.addEventListener('afterprint', cleanup, { once: true });
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch {
         window.print();
       }
-      // After print dialog closes, restore normal rendering
-      setTimeout(() => {
-        iframe.remove();
-        document.dispatchEvent(new CustomEvent('officex:finish-print'));
-      }, 5000);
-    }, 600);
+      setTimeout(cleanup, 60000);
+    }, 450);
   };
 
   const handleExecutePrint = () => {

@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.21",
-    "releasedAt":  "2026-12-23T09:03:42Z",
-    "sha256":  "83a6fabf32c5f38aeb9b8ed0a35334bcbeca53fce82154631b456e9f5fae2f10",
-    "sizeBytes":  1575091,
+    "version":  "1.2.22",
+    "releasedAt":  "2026-12-23T09:25:47Z",
+    "sha256":  "37827fdefe31551e64e6c11c6344385edd4dd959d32910876ea8ff47bc266097",
+    "sizeBytes":  1580713,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Office v1.2.21: Nang cap XlsxParser (borders, theme1/indexed/tint, verticalAlign, colWidths/rowHeights thuc, nen den #000000, strip rPh), nang cap PptxExporter (chuan 12700 EMU/px, roundtrip bang day du, exportToHtml bang/chart/smartart), bieu do da chuoi, SmartArt khong cat chu, srcRect crop, bullet marL, va vitest.config.ts"
+    "notes":  "Talos Office v1.2.22: Sua toan bo Luu/Xuat/In an - Word DocxExporter (lineSpacingPx, borderless tbl, exportToHtml header/footer/colWidths, doc-\u003edocx, PDF landscape), Excel (HTML/PDF full fidelity, orientation, wrapText, error cells t=e, real ODS export, image export, khong ghi de currentFile.path bang PDF), PowerPoint (in landscape dung kho giay, nut In Ctrl+P, chart/SmartArt/crop khi in va xuat PNG/ZIP, khong ghi de currentFile.path bang PDF)"
 }

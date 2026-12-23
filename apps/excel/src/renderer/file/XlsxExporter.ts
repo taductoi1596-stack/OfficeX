@@ -45,6 +45,7 @@ interface StyleKey {
   bg: string | null;
   align: string | null;
   vAlign: string | null;
+  wrapText: boolean;
   numFmtCode: string | null;
   borderKey: string;
 }
@@ -85,6 +86,10 @@ function resolveNumFmtCode(fmt: any): string | null {
 export interface XlsxExportOptions {
   colWidths?: Record<number, number>;
   rowHeights?: Record<number, number>;
+  pageOrientation?: 'portrait' | 'landscape';
+  fitToPage?: boolean;
+  printHeader?: string;
+  printFooter?: string;
 }
 
 export class XlsxExporter {
@@ -122,11 +127,11 @@ export class XlsxExporter {
     const numFmtMap = new Map<string, number>();
     let nextNumFmtId = 164;
 
-    const xfs: { fontId: number; fillId: number; borderId: number; numFmtId: number; align: string | null; vAlign: string | null }[] = [
-      { fontId: 0, fillId: 0, borderId: 0, numFmtId: 0, align: null, vAlign: null },
+    const xfs: { fontId: number; fillId: number; borderId: number; numFmtId: number; align: string | null; vAlign: string | null; wrapText: boolean }[] = [
+      { fontId: 0, fillId: 0, borderId: 0, numFmtId: 0, align: null, vAlign: null, wrapText: false },
     ];
     const xfMap = new Map<string, number>();
-    xfMap.set('0|0|0|0||', 0);
+    xfMap.set('0|0|0|0|||false', 0);
 
     const getStyleIndex = (fmt: any): number => {
       if (!fmt || typeof fmt !== 'object') return 0;
@@ -149,6 +154,7 @@ export class XlsxExporter {
         bg: toArgbHex(fmt.backgroundColor),
         align: fmt.textAlign === 'center' || fmt.textAlign === 'right' || fmt.textAlign === 'left' ? fmt.textAlign : null,
         vAlign: fmt.verticalAlign === 'top' || fmt.verticalAlign === 'bottom' || fmt.verticalAlign === 'middle' ? fmt.verticalAlign : null,
+        wrapText: fmt.whiteSpace === 'normal' || fmt.wrapText === true,
         numFmtCode: resolveNumFmtCode(fmt),
         borderKey,
       };
@@ -156,7 +162,7 @@ export class XlsxExporter {
       if (
         !key.bold && !key.italic && !key.underline && !key.strikethrough &&
         key.fontSize === 11 && key.fontFamily === 'Calibri' &&
-        !key.color && !key.bg && !key.align && !key.vAlign &&
+        !key.color && !key.bg && !key.align && !key.vAlign && !key.wrapText &&
         !key.numFmtCode && borderKey === '|||'
       ) {
         return 0;
@@ -214,11 +220,11 @@ export class XlsxExporter {
         }
       }
 
-      const xKey = `${fontId}|${fillId}|${borderId}|${numFmtId}|${key.align || ''}|${key.vAlign || ''}`;
+      const xKey = `${fontId}|${fillId}|${borderId}|${numFmtId}|${key.align || ''}|${key.vAlign || ''}|${key.wrapText}`;
       let xfId = xfMap.get(xKey);
       if (xfId === undefined) {
         xfId = xfs.length;
-        xfs.push({ fontId, fillId, borderId, numFmtId, align: key.align, vAlign: key.vAlign });
+        xfs.push({ fontId, fillId, borderId, numFmtId, align: key.align, vAlign: key.vAlign, wrapText: key.wrapText });
         xfMap.set(xKey, xfId);
       }
       return xfId;
@@ -276,9 +282,16 @@ export class XlsxExporter {
             }
           }
 
+          const isErrStr = typeof cell.value === 'string' && /^#(REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)[!?]?$/i.test(cell.value.trim());
           if (rawFormula) {
-            const valPart = numericVal !== null ? `<v>${numericVal}</v>` : '';
-            cellsXml += `<c r="${ref}"${sAttr}><f>${escapeXml(rawFormula)}</f>${valPart}</c>`;
+            if (isErrStr) {
+              cellsXml += `<c r="${ref}" t="e"${sAttr}><f>${escapeXml(rawFormula)}</f><v>${escapeXml(cell.value.trim())}</v></c>`;
+            } else {
+              const valPart = numericVal !== null ? `<v>${numericVal}</v>` : '';
+              cellsXml += `<c r="${ref}"${sAttr}><f>${escapeXml(rawFormula)}</f>${valPart}</c>`;
+            }
+          } else if (isErrStr) {
+            cellsXml += `<c r="${ref}" t="e"${sAttr}><v>${escapeXml(cell.value.trim())}</v></c>`;
           } else if (numericVal !== null) {
             cellsXml += `<c r="${ref}"${sAttr}><v>${numericVal}</v></c>`;
           } else if (typeof cell.value === 'boolean') {
@@ -324,11 +337,22 @@ export class XlsxExporter {
         mergeXml = `<mergeCells count="${sheet.mergedCells.length}">${items}</mergeCells>`;
       }
 
+      const sheetPrXml = options?.fitToPage ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : '';
+      const pageSetupXml = options?.pageOrientation || options?.fitToPage
+        ? `<pageSetup orientation="${options.pageOrientation || 'portrait'}"${options.fitToPage ? ' fitToWidth="1" fitToHeight="0"' : ''} paperSize="9"/>`
+        : '';
+      const hfXml = options?.printHeader || options?.printFooter
+        ? `<headerFooter>${options.printHeader ? `<oddHeader>${escapeXml(options.printHeader)}</oddHeader>` : ''}${options.printFooter ? `<oddFooter>${escapeXml(options.printFooter)}</oddFooter>` : ''}</headerFooter>`
+        : '';
+
       const wsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  ${sheetPrXml}
   ${colsXml}
   <sheetData>${sheetDataXml}</sheetData>
   ${mergeXml}
+  ${pageSetupXml}
+  ${hfXml}
 </worksheet>`;
 
       zip.file(`xl/worksheets/sheet${sIdx + 1}.xml`, wsXml);
@@ -379,10 +403,11 @@ export class XlsxExporter {
       .map((xf) => {
         const vMap: Record<string, string> = { top: 'top', middle: 'center', bottom: 'bottom' };
         const vVal = xf.vAlign ? vMap[xf.vAlign] || 'center' : 'center';
-        const alignTag = (xf.align || xf.vAlign)
-          ? `<alignment${xf.align ? ` horizontal="${xf.align}"` : ''} vertical="${vVal}"/>`
+        const hasAlign = Boolean(xf.align || xf.vAlign || xf.wrapText);
+        const alignTag = hasAlign
+          ? `<alignment${xf.align ? ` horizontal="${xf.align}"` : ''} vertical="${vVal}"${xf.wrapText ? ' wrapText="1"' : ''}/>`
           : '';
-        const applyAlign = (xf.align || xf.vAlign) ? ' applyAlignment="1"' : '';
+        const applyAlign = hasAlign ? ' applyAlignment="1"' : '';
         const applyFont = xf.fontId > 0 ? ' applyFont="1"' : '';
         const applyFill = xf.fillId > 0 ? ' applyFill="1"' : '';
         const applyBorder = xf.borderId > 0 ? ' applyBorder="1"' : '';
@@ -447,6 +472,51 @@ export class XlsxExporter {
     zip.file('[Content_Types].xml', contentTypesXml);
 
     return zip.generateAsync({ type: 'uint8array' });
+  }
+
+  public static async exportToOdsBase64(workbook: Workbook): Promise<string> {
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/vnd.oasis.opendocument.spreadsheet', { compression: 'STORE' });
+    zip.file(
+      'META-INF/manifest.xml',
+      `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:version="1.2" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>`
+    );
+    const tablesXml = (workbook.sheets || []).map((sheet) => {
+      const cellsMap = sheet.getCellsMap();
+      let maxR = 1;
+      let maxC = 1;
+      for (const c of cellsMap.values()) {
+        if (c.value === null || c.value === undefined || c.value === '') continue;
+        if (c.row > maxR) maxR = c.row;
+        if (c.col > maxC) maxC = c.col;
+      }
+      const rowsXml: string[] = [];
+      for (let r = 1; r <= maxR; r++) {
+        const cellTags: string[] = [];
+        for (let c = 1; c <= maxC; c++) {
+          const cell = cellsMap.get(`${r},${c}`);
+          const v = cell?.value;
+          if (v === null || v === undefined || v === '') {
+            cellTags.push('<table:table-cell/>');
+          } else if (typeof v === 'number' && Number.isFinite(v)) {
+            cellTags.push(`<table:table-cell office:value-type="float" office:value="${v}"><text:p>${v}</text:p></table:table-cell>`);
+          } else {
+            cellTags.push(`<table:table-cell office:value-type="string"><text:p>${escapeXml(String(v))}</text:p></table:table-cell>`);
+          }
+        }
+        rowsXml.push(`<table:table-row>${cellTags.join('')}</table:table-row>`);
+      }
+      return `<table:table table:name="${escapeXml(sheet.name || 'Sheet1')}">${rowsXml.join('')}</table:table>`;
+    }).join('');
+    zip.file(
+      'content.xml',
+      `<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:spreadsheet>${tablesXml}</office:spreadsheet></office:body></office:document-content>`
+    );
+    const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
   }
 
   public static async exportToBase64(workbook: Workbook, options?: XlsxExportOptions): Promise<string> {

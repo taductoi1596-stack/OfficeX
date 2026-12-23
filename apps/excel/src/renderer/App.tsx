@@ -481,38 +481,93 @@ const ExcelApp = () => {
         return CsvParser.stringifyWorksheet(currentSheet, '\t');
       }
       if ((lower.endsWith('.html') || lower.endsWith('.htm') || lower.endsWith('.pdf')) && currentSheet) {
-        const rowsMap = new Map<number, Map<number, any>>();
-        let maxC = 1;
-        for (const c of currentSheet.getCellsMap().values()) {
-          if (c.value === null || c.value === undefined || c.value === '') continue;
-          if (!rowsMap.has(c.row)) rowsMap.set(c.row, new Map());
-          rowsMap.get(c.row)!.set(c.col, c);
-          if (c.col > maxC) maxC = c.col;
+        let minR = 1, maxR = 1, minC = 1, maxC = 1;
+        const activePrintRange = printArea || null;
+        if (activePrintRange) {
+          minR = Math.min(activePrintRange.start.row, activePrintRange.end.row);
+          maxR = Math.max(activePrintRange.start.row, activePrintRange.end.row);
+          minC = Math.min(activePrintRange.start.col, activePrintRange.end.col);
+          maxC = Math.max(activePrintRange.start.col, activePrintRange.end.col);
+        } else {
+          for (const c of currentSheet.getCellsMap().values()) {
+            if ((c.value !== null && c.value !== undefined && c.value !== '') || c.formula || Object.keys(c.format || {}).length > 0) {
+              if (c.row > maxR) maxR = c.row;
+              if (c.col > maxC) maxC = c.col;
+            }
+          }
         }
-        const sortedR = Array.from(rowsMap.keys()).sort((a, b) => a - b);
-        const rowsHtml = sortedR.map(r => {
-          let tds = '';
-          for (let col = 1; col <= maxC; col++) {
-            const cell = rowsMap.get(r)!.get(col);
-            const raw = String(cell?.value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const escHtml = (v: unknown) =>
+          String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const safeCss = (v: unknown) => {
+          const s = String(v || '').replace(/[;"'<>\\]/g, '').trim();
+          return s && !/url\s*\(|expression\s*\(|javascript:/i.test(s) ? s : '';
+        };
+        const row1Eligible = printTitles && minR === 1 && !currentSheet.hiddenRows?.has(1) && rowHeights[1] !== 0;
+        const row1Crossing = row1Eligible && (currentSheet.mergedCells || []).some(
+          m => m.start.row === 1 && m.end.row > 1 && m.end.col >= minC && m.start.col <= maxC
+        );
+        const useThead = row1Eligible && !row1Crossing;
+        let tableHtml = `<table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:10.5pt;table-layout:fixed;${fitToPage ? 'width:100%;' : ''}">`;
+        let tbodyOpen = false;
+        for (let r = minR; r <= maxR; r++) {
+          if (currentSheet.hiddenRows?.has(r) || rowHeights[r] === 0) continue;
+          const isHdr = useThead && r === 1;
+          if (isHdr) tableHtml += '<thead>';
+          else if (!tbodyOpen) { tableHtml += '<tbody>'; tbodyOpen = true; }
+          const rh = Math.max(0, Number(rowHeights[r] ?? 24) || 24);
+          tableHtml += `<tr style="height:${rh}px">`;
+          for (let c = minC; c <= maxC; c++) {
+            if (colWidths[c] === 0) continue;
+            const mergedArea = (currentSheet.mergedCells || []).find(
+              m => r >= m.start.row && r <= m.end.row && c >= m.start.col && c <= m.end.col
+            );
+            if (mergedArea && (mergedArea.start.row !== r || mergedArea.start.col !== c)) continue;
+            const rowSpan = mergedArea ? Math.max(1, mergedArea.end.row - mergedArea.start.row + 1) : 1;
+            const colSpan = mergedArea ? Math.max(1, mergedArea.end.col - mergedArea.start.col + 1) : 1;
+            let cw = 0;
+            for (let i = c; i < c + colSpan; i++) cw += Math.max(0, Number(colWidths[i] ?? 96) || 96);
+            const cell = currentSheet.getCell(r, c);
             const f = cell?.format || {};
-            const safeCss = (v: unknown) => {
-              const s = String(v || '').replace(/[;"'<>\\]/g, '').trim();
-              return s && !/url\s*\(|expression\s*\(/i.test(s) ? s : '';
-            };
+            const wrapCss = f.whiteSpace === 'normal' ? 'white-space:normal;word-wrap:break-word;' : 'white-space:nowrap;overflow:hidden;';
+            const b = f.borders || {};
+            const bTop = safeCss(b.top) || '1px solid #cbd5e1';
+            const bBot = safeCss(b.bottom) || '1px solid #cbd5e1';
+            const bLeft = safeCss(b.left) || '1px solid #cbd5e1';
+            const bRight = safeCss(b.right) || '1px solid #cbd5e1';
             const style = [
+              `border-top:${bTop}`,
+              `border-bottom:${bBot}`,
+              `border-left:${bLeft}`,
+              `border-right:${bRight}`,
+              'padding:4px 6px',
+              `width:${cw}px`,
+              wrapCss,
               f.fontWeight === 'bold' || f.bold ? 'font-weight:bold' : '',
               f.fontStyle === 'italic' || f.italic ? 'font-style:italic' : '',
+              safeCss(f.textDecoration) ? `text-decoration:${safeCss(f.textDecoration)}` : '',
               safeCss(f.color) ? `color:${safeCss(f.color)}` : '',
-              safeCss(f.backgroundColor) ? `background:${safeCss(f.backgroundColor)}` : '',
+              safeCss(f.backgroundColor) && f.backgroundColor !== 'transparent' ? `background:${safeCss(f.backgroundColor)}` : '',
               safeCss(f.textAlign) ? `text-align:${safeCss(f.textAlign)}` : '',
+              safeCss(f.verticalAlign) ? `vertical-align:${safeCss(f.verticalAlign)}` : '',
+              Number(f.fontSize) > 0 ? `font-size:${Number(f.fontSize)}pt` : '',
+              safeCss(f.fontFamily) ? `font-family:${safeCss(f.fontFamily)}` : '',
             ].filter(Boolean).join(';');
-            tds += `<td style="border:1px solid #cbd5e1;padding:4px 8px;${style}">${raw}</td>`;
+            const tag = isHdr ? 'th' : 'td';
+            const spans = `${rowSpan > 1 ? ` rowspan="${rowSpan}"` : ''}${colSpan > 1 ? ` colspan="${colSpan}"` : ''}`;
+            tableHtml += `<${tag}${spans} style="${style}">${escHtml(formatCellDisplay(cell.value, f))}</${tag}>`;
           }
-          return `<tr>${tds}</tr>`;
-        }).join('');
-        const safeSheetTitle = String(currentSheet.name || 'Sheet1').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${safeSheetTitle}</title></head><body style="font-family:Calibri,Arial,sans-serif;padding:24px"><table style="border-collapse:collapse">${rowsHtml}</table></body></html>`;
+          tableHtml += '</tr>';
+          if (isHdr) tableHtml += '</thead>';
+        }
+        if (tbodyOpen) tableHtml += '</tbody>';
+        tableHtml += '</table>';
+        const headerHtml = printHeader.trim()
+          ? `<div style="font-size:10pt;color:#334155;border-bottom:1px solid #cbd5e1;padding-bottom:6px;margin-bottom:12px;display:flex;justify-content:space-between"><span>${escHtml(printHeader.trim())}</span><span>${escHtml(currentSheet.name)}</span></div>`
+          : '';
+        const footerHtml = printFooter.trim()
+          ? `<div style="font-size:9pt;color:#64748b;border-top:1px solid #cbd5e1;padding-top:6px;margin-top:12px;display:flex;justify-content:space-between"><span>${escHtml(printFooter.trim())}</span><span>${escHtml(new Date().toLocaleDateString('vi-VN'))}</span></div>`
+          : '';
+        return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escHtml(currentSheet.name || 'Sheet1')}</title><style>@page{size:${pageOrientation};margin:10mm;}thead{display:table-header-group;}tr{page-break-inside:avoid;}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}</style></head><body style="font-family:Calibri,Arial,sans-serif;padding:16px">${headerHtml}${tableHtml}${footerHtml}</body></html>`;
       }
       if ((lower.endsWith('.md') || lower.endsWith('.txt')) && currentSheet) {
         return CsvParser.stringifyWorksheet(currentSheet, lower.endsWith('.md') ? ' | ' : '\t');
@@ -549,10 +604,22 @@ const ExcelApp = () => {
       return workbook.serialize();
     });
 
-    FileEngine.setBinaryExporter(async () => {
-      const base64 = await XlsxExporter.exportToBase64(workbook, { colWidths, rowHeights });
+    FileEngine.setBinaryExporter(async (targetPath?: string) => {
+      if ((targetPath || '').toLowerCase().endsWith('.ods')) {
+        const base64 = await XlsxExporter.exportToOdsBase64(workbook);
+        return { isBinary: true, base64, fileType: 'ods' };
+      }
+      const base64 = await XlsxExporter.exportToBase64(workbook, {
+        colWidths,
+        rowHeights,
+        pageOrientation,
+        fitToPage,
+        printHeader,
+        printFooter,
+      });
       return { isBinary: true, base64, fileType: 'xlsx' };
     });
+    FileEngine.setPdfOrientationProvider(() => pageOrientation);
 
     FileEngine.setOnLoad(async (content: any) => {
       if (!content) {
@@ -644,7 +711,7 @@ const ExcelApp = () => {
         console.error('[FileEngine.setOnLoad] Failed to parse workbook:', e);
       }
     });
-  }, [workbook, activeSheetId, colWidths, rowHeights]);
+  }, [workbook, activeSheetId, colWidths, rowHeights, pageOrientation, fitToPage, printTitles, printHeader, printFooter, printArea]);
 
 
   // ── File name / modified tracking (giống Excel thật) ─────────────────────

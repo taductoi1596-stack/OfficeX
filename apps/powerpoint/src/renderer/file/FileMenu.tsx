@@ -1598,13 +1598,14 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
       pagesHtml = `<div style="white-space:pre-wrap;font-family:serif;font-size:12pt;padding:20mm;">${text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br/>')}</div>`;
     }
 
+    const isPortraitSlide = pageH > pageW;
     const printHtml = `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8"/>
 <title>Print</title>
 <style>
-  @page { margin: 0; }
+  @page { size: ${isPortraitSlide ? 'portrait' : 'landscape'}; margin: 0; }
   html { margin: 0; padding: 0; }
   body { margin: 0; padding: 0; background: #fff; }
   .print-wrapper {
@@ -1617,8 +1618,8 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
     page-break-inside: avoid;
     break-inside: avoid;
     display: flex;
-    align-items: flex-start;
-    justify-content: flex-start;
+    align-items: center;
+    justify-content: center;
   }
   .print-wrapper:last-child {
     page-break-after: auto;
@@ -1651,18 +1652,22 @@ function PrintPanel({ onClose }: { onClose: () => void }) {
     iDoc.close();
 
     setTimeout(() => {
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        iframe.remove();
+        document.dispatchEvent(new CustomEvent('officex:finish-print'));
+      };
       try {
+        iframe.contentWindow?.addEventListener('afterprint', cleanup, { once: true });
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch {
         window.print();
       }
-      // After print dialog closes, restore normal rendering
-      setTimeout(() => {
-        iframe.remove();
-        document.dispatchEvent(new CustomEvent('officex:finish-print'));
-      }, 5000);
-    }, 600);
+      setTimeout(cleanup, 60000);
+    }, 450);
   };
 
   const handleExecutePrint = () => {

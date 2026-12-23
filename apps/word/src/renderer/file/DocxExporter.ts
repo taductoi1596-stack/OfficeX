@@ -135,15 +135,17 @@ function serializeParaXml(
       .join('');
     pPr.push(`<w:tabs>${tabs}</w:tabs>`);
   }
-  if (f.spaceBefore !== undefined || f.spaceAfter !== undefined || f.lineSpacing) {
+  if (f.spaceBefore !== undefined || f.spaceAfter !== undefined || f.lineSpacing || f.lineSpacingPx) {
     const sb = f.spaceBefore ? ` w:before="${pxToTwip(f.spaceBefore)}"` : '';
     const sa = f.spaceAfter ? ` w:after="${pxToTwip(f.spaceAfter)}"` : '';
-    const lsVal = f.lineSpacing
-      ? (f.lineSpacingRule === 'exact' || f.lineSpacingRule === 'atLeast')
-        ? ` w:line="${pxToTwip(f.lineSpacing)}" w:lineRule="${f.lineSpacingRule}"`
-        : ` w:line="${Math.round(f.lineSpacing * 240)}" w:lineRule="auto"`
-      : '';
-    pPr.push(`<w:spacing${sb}${sa}${lsVal}/>`);
+    let lsVal = '';
+    if (f.lineSpacingRule === 'exact' || f.lineSpacingRule === 'atLeast') {
+      const exactPx = f.lineSpacingPx ?? (f.lineSpacing ? f.lineSpacing * 16 : 0);
+      if (exactPx > 0) lsVal = ` w:line="${pxToTwip(exactPx)}" w:lineRule="${f.lineSpacingRule}"`;
+    } else if (f.lineSpacing) {
+      lsVal = ` w:line="${Math.round(f.lineSpacing * 240)}" w:lineRule="auto"`;
+    }
+    if (sb || sa || lsVal) pPr.push(`<w:spacing${sb}${sa}${lsVal}/>`);
   }
   if (f.leftIndent || f.rightIndent || f.firstLineIndent) {
     const li = f.leftIndent ? ` w:left="${pxToTwip(f.leftIndent)}"` : '';
@@ -212,8 +214,11 @@ function serializeTableXml(tblParas: DocPara[], mediaList: MediaItem[], nextRidF
         const bTags = (['top', 'left', 'bottom', 'right'] as const).map(side => {
           const b = borders[side];
           if (!b) return '';
+          if ((b as any).style === 'none' || b.width === 0) {
+            return `<w:${side} w:val="none" w:sz="0" w:space="0" w:color="auto"/>`;
+          }
           const bCol = hexColor(b.color) || 'CBD5E1';
-          const val = b.style === 'dashed' ? 'dashed' : 'single';
+          const val = b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : b.style === 'double' ? 'double' : 'single';
           const sz = Math.max(4, Math.round((b.width || 1) * 8));
           return `<w:${side} w:val="${val}" w:sz="${sz}" w:space="0" w:color="${bCol}"/>`;
         }).join('');
@@ -235,7 +240,15 @@ function serializeTableXml(tblParas: DocPara[], mediaList: MediaItem[], nextRidF
     return `<w:tr>${trPr}${tcsXml}</w:tr>`;
   }).join('');
 
-  const tblPr = `<w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/></w:tblBorders></w:tblPr>`;
+  const firstBorders = firstFmt.tableBorders || firstFmt.borders;
+  const hasExplicitBorderless =
+    firstBorders &&
+    (['top', 'left', 'bottom', 'right'] as const).every(
+      side => !firstBorders[side] || (firstBorders[side] as any).style === 'none' || firstBorders[side]!.width === 0
+    );
+  const tblPr = hasExplicitBorderless
+    ? `<w:tblPr><w:tblBorders><w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders></w:tblPr>`
+    : `<w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/></w:tblBorders></w:tblPr>`;
   return `<w:tbl>${tblPr}<w:tblGrid>${gridCols}</w:tblGrid>${rowsXml}</w:tbl>`;
 }
 
@@ -432,89 +445,111 @@ export class DocxExporter {
   }
 
   public static exportToHtml(doc: DocModel, title: string = 'Document'): string {
-    const ps = doc.sections?.[0]?.pageSetup;
+    const firstSec = doc.sections?.[0];
+    const ps = firstSec?.pageSetup;
     const isLandscape = ps && ps.width > ps.height;
     const pageCss = ps
       ? `@page { size: ${isLandscape ? 'landscape' : 'portrait'}; margin: ${Math.round(ps.marginTop * 0.75)}pt ${Math.round(ps.marginRight * 0.75)}pt ${Math.round(ps.marginBottom * 0.75)}pt ${Math.round(ps.marginLeft * 0.75)}pt; }`
       : '';
-    const blocks: string[] = [];
-    const paras = doc.paras || [];
-    let i = 0;
-    while (i < paras.length) {
-      const p = paras[i];
-      if (p.fmt?.tableId) {
-        const tId = p.fmt.tableId;
-        const rows = new Map<number, DocPara[]>();
-        while (i < paras.length && paras[i].fmt?.tableId === tId) {
-          const rIdx = paras[i].fmt?.tableRowIdx ?? 0;
-          if (!rows.has(rIdx)) rows.set(rIdx, []);
-          rows.get(rIdx)!.push(paras[i]);
+    const renderRuns = (runs: DocRun[] | undefined, defaultImgW = 240) =>
+      (runs || []).map(r => {
+        if (r.fmt?.inlineImage) {
+          const safeSrc = sanitizeImageUrl(r.fmt.inlineImage);
+          if (!safeSrc) return '';
+          const imgW = Math.max(1, Math.min(2000, Math.round(Number(r.fmt.imageWidth) || defaultImgW)));
+          return `<img src="${esc(safeSrc)}" style="max-width:100%;width:${imgW}px" />`;
+        }
+        const rf = r.fmt || {};
+        const safeColor = sanitizeCssColor(rf.color);
+        const safeFont = sanitizeFontFamily(rf.fontFamily);
+        const safeSize = Number(rf.fontSize);
+        const st = [
+          rf.bold ? 'font-weight:bold' : '',
+          rf.italic ? 'font-style:italic' : '',
+          rf.underline ? 'text-decoration:underline' : rf.strike ? 'text-decoration:line-through' : '',
+          safeColor ? `color:${esc(safeColor)}` : '',
+          Number.isFinite(safeSize) && safeSize > 0 ? `font-size:${safeSize}pt` : '',
+          safeFont ? `font-family:${esc(safeFont)}` : '',
+        ].filter(Boolean).join(';');
+        return `<span style="${st}">${esc(r.text || '')}</span>`;
+      }).join('');
+
+    const renderBorderSide = (b: any, fallback: string) => {
+      if (!b) return fallback;
+      if (b.style === 'none' || b.width === 0) return 'none';
+      const col = sanitizeCssColor(b.color) || '#cbd5e1';
+      const st = b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : b.style === 'double' ? 'double' : 'solid';
+      return `${Math.max(1, Number(b.width) || 1)}px ${st} ${esc(col)}`;
+    };
+
+    const renderBlocks = (parasList: DocPara[]): string[] => {
+      const out: string[] = [];
+      let i = 0;
+      while (i < parasList.length) {
+        const p = parasList[i];
+        if (p.fmt?.tableId) {
+          const tId = p.fmt.tableId;
+          const colWidths = p.fmt.tableColWidths || [];
+          const colgroup = colWidths.length > 0
+            ? `<colgroup>${colWidths.map(cw => `<col style="width:${Math.max(10, Math.round(cw))}px"/>`).join('')}</colgroup>`
+            : '';
+          const rows = new Map<number, DocPara[]>();
+          while (i < parasList.length && parasList[i].fmt?.tableId === tId) {
+            const rIdx = parasList[i].fmt?.tableRowIdx ?? 0;
+            if (!rows.has(rIdx)) rows.set(rIdx, []);
+            rows.get(rIdx)!.push(parasList[i]);
+            i++;
+          }
+          const trs = Array.from(rows.keys()).sort((a, b) => a - b).map(rIdx => {
+            const tds = rows.get(rIdx)!
+              .filter(cp => !cp.fmt?.isCovered)
+              .map(cp => {
+                const runsHtml = renderRuns(cp.runs, 160) || '&nbsp;';
+                const csNum = Number(cp.fmt?.tableColSpan) || 1;
+                const rsNum = Number(cp.fmt?.tableRowSpan) || 1;
+                const cs = csNum > 1 ? ` colspan="${Math.round(csNum)}"` : '';
+                const rs = rsNum > 1 ? ` rowspan="${Math.round(rsNum)}"` : '';
+                const bg = sanitizeCssColor(cp.fmt?.shading || cp.fmt?.tableBg) || 'transparent';
+                const b = cp.fmt?.borders || cp.fmt?.tableBorders;
+                const bCss = b
+                  ? `border-top:${renderBorderSide(b.top, '1px solid #cbd5e1')};border-bottom:${renderBorderSide(b.bottom, '1px solid #cbd5e1')};border-left:${renderBorderSide(b.left, '1px solid #cbd5e1')};border-right:${renderBorderSide(b.right, '1px solid #cbd5e1')};`
+                  : 'border:1px solid #cbd5e1;';
+                const va = cp.fmt?.cellVAlign === 'bottom' ? 'bottom' : cp.fmt?.cellVAlign === 'top' ? 'top' : 'middle';
+                return `<td${cs}${rs} style="${bCss}padding:6px;background:${esc(bg)};vertical-align:${va}">${runsHtml}</td>`;
+              }).join('');
+            return `<tr>${tds}</tr>`;
+          }).join('');
+          out.push(`<table style="border-collapse:collapse;width:100%;margin:8px 0">${colgroup}<tbody>${trs}</tbody></table>`);
+        } else {
+          const runsHtml = renderRuns(p.runs, 240);
+          const f = p.fmt || {};
+          const pb = f.pageBreak ? 'page-break-before:always;' : '';
+          const rawAlign = String(f.align || '').toLowerCase();
+          const safeAlign = ['left', 'center', 'right', 'justify'].includes(rawAlign) ? rawAlign : '';
+          const align = safeAlign ? `text-align:${safeAlign};` : '';
+          const mt = Number.isFinite(Number(f.spaceBefore)) ? Math.max(0, Number(f.spaceBefore)) : 0;
+          const mb = Number.isFinite(Number(f.spaceAfter)) ? Math.max(0, Number(f.spaceAfter)) : 6;
+          const ml = f.leftIndent ? `margin-left:${Math.max(0, Math.round(f.leftIndent))}px;` : '';
+          const mr = f.rightIndent ? `margin-right:${Math.max(0, Math.round(f.rightIndent))}px;` : '';
+          const ti = f.firstLineIndent ? `text-indent:${Math.round(f.firstLineIndent)}px;` : '';
+          const lh = f.lineSpacingRule === 'exact' && f.lineSpacingPx
+            ? `line-height:${Math.max(10, Math.round(f.lineSpacingPx))}px;`
+            : f.lineSpacing
+            ? `line-height:${f.lineSpacing};`
+            : '';
+          out.push(`<p style="margin:${mt}px 0 ${mb}px 0;${ml}${mr}${ti}${lh}${pb}${align}">${runsHtml || '&nbsp;'}</p>`);
           i++;
         }
-        const trs = Array.from(rows.keys()).sort((a, b) => a - b).map(rIdx => {
-          const tds = rows.get(rIdx)!
-            .filter(cp => !cp.fmt?.isCovered)
-            .map(cp => {
-              const runsHtml = (cp.runs || []).map(r => {
-                if (r.fmt?.inlineImage) {
-                  const safeSrc = sanitizeImageUrl(r.fmt.inlineImage);
-                  if (!safeSrc) return '';
-                  const imgW = Math.max(1, Math.min(2000, Math.round(Number(r.fmt.imageWidth) || 160)));
-                  return `<img src="${esc(safeSrc)}" style="max-width:100%;width:${imgW}px" />`;
-                }
-                const rf = r.fmt || {};
-                const safeColor = sanitizeCssColor(rf.color);
-                const safeFont = sanitizeFontFamily(rf.fontFamily);
-                const rst = [
-                  rf.bold ? 'font-weight:bold' : '',
-                  rf.italic ? 'font-style:italic' : '',
-                  rf.underline ? 'text-decoration:underline' : '',
-                  safeColor ? `color:${esc(safeColor)}` : '',
-                  safeFont ? `font-family:${esc(safeFont)}` : '',
-                ].filter(Boolean).join(';');
-                return `<span style="${rst}">${esc(r.text || '')}</span>`;
-              }).join('') || '&nbsp;';
-              const csNum = Number(cp.fmt?.tableColSpan) || 1;
-              const rsNum = Number(cp.fmt?.tableRowSpan) || 1;
-              const cs = csNum > 1 ? ` colspan="${Math.round(csNum)}"` : '';
-              const rs = rsNum > 1 ? ` rowspan="${Math.round(rsNum)}"` : '';
-              const bg = sanitizeCssColor(cp.fmt?.shading || cp.fmt?.tableBg) || 'transparent';
-              return `<td${cs}${rs} style="border:1px solid #cbd5e1;padding:6px;background:${esc(bg)}">${runsHtml}</td>`;
-            }).join('');
-          return `<tr>${tds}</tr>`;
-        }).join('');
-        blocks.push(`<table style="border-collapse:collapse;width:100%;margin:8px 0">${trs}</table>`);
-      } else {
-        const runsHtml = (p.runs || []).map(r => {
-          if (r.fmt?.inlineImage) {
-            const safeSrc = sanitizeImageUrl(r.fmt.inlineImage);
-            if (!safeSrc) return '';
-            const imgW = Math.max(1, Math.min(2000, Math.round(Number(r.fmt.imageWidth) || 240)));
-            return `<img src="${esc(safeSrc)}" style="max-width:100%;width:${imgW}px" />`;
-          }
-          const f = r.fmt || {};
-          const safeColor = sanitizeCssColor(f.color);
-          const safeFont = sanitizeFontFamily(f.fontFamily);
-          const safeSize = Number(f.fontSize);
-          const st = [
-            f.bold ? 'font-weight:bold' : '',
-            f.italic ? 'font-style:italic' : '',
-            f.underline ? 'text-decoration:underline' : '',
-            safeColor ? `color:${esc(safeColor)}` : '',
-            Number.isFinite(safeSize) && safeSize > 0 ? `font-size:${safeSize}pt` : '',
-            safeFont ? `font-family:${esc(safeFont)}` : '',
-          ].filter(Boolean).join(';');
-          return `<span style="${st}">${esc(r.text || '')}</span>`;
-        }).join('');
-        const pb = p.fmt?.pageBreak ? 'page-break-before:always;' : '';
-        const rawAlign = String(p.fmt?.align || '').toLowerCase();
-        const safeAlign = ['left', 'center', 'right', 'justify'].includes(rawAlign) ? rawAlign : '';
-        const align = safeAlign ? `text-align:${safeAlign};` : '';
-        blocks.push(`<p style="margin:0 0 6px 0;${pb}${align}">${runsHtml || '&nbsp;'}</p>`);
-        i++;
       }
-    }
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${pageCss} body{font-family:'Times New Roman',Arial,sans-serif;line-height:1.4;color:#0f172a;padding:24px}</style></head><body>${blocks.join('\n')}</body></html>`;
+      return out;
+    };
+
+    const defaultHdr = firstSec?.headers?.find((h: any) => h.type === 'default' && h.paras?.length);
+    const defaultFtr = firstSec?.footers?.find((f: any) => f.type === 'default' && f.paras?.length);
+    const hdrHtml = defaultHdr ? `<header style="border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:12px;color:#475569;font-size:10pt">${renderBlocks(defaultHdr.paras).join('\n')}</header>` : '';
+    const ftrHtml = defaultFtr ? `<footer style="border-top:1px solid #e2e8f0;padding-top:6px;margin-top:12px;color:#475569;font-size:10pt">${renderBlocks(defaultFtr.paras).join('\n')}</footer>` : '';
+    const blocks = renderBlocks(doc.paras || []);
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${pageCss} body{font-family:'Times New Roman',Arial,sans-serif;line-height:1.4;color:#0f172a;padding:24px}</style></head><body>${hdrHtml}${blocks.join('\n')}${ftrHtml}</body></html>`;
   }
 
   public static exportToMarkdown(doc: DocModel): string {
