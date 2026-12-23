@@ -12,6 +12,7 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -19,44 +20,20 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 11.12.0
 
       - name: Install Dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Build Desktop Packages & Apps
-        run: |
-          $pkgs = @(
-            "@officex/icons",
-            "@officex/registry",
-            "@officex/api-client",
-            "@officex/desktop-runtime",
-            "@officex/window-manager",
-            "@officex/updater",
-            "@officex/spreadsheet-core",
-            "@officex/presentation-core",
-            "@officex/launcher",
-            "@officex/word",
-            "@officex/excel",
-            "@officex/powerpoint",
-            "@officex/ai",
-            "@officex/settings",
-            "@officex/updater-ui",
-            "@officex/recovery-ui",
-            "@officex/desktop"
-          )
-          foreach ($p in $pkgs) {
-            pnpm --filter $p build
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-        shell: pwsh
+      - name: Build All Required Packages & Apps
+        run: pnpm --filter "@officex/desktop..." --filter "@officex/launcher..." --filter "@officex/word..." --filter "@officex/excel..." --filter "@officex/powerpoint..." --filter "@officex/ai..." --filter "@officex/settings..." --filter "@officex/updater-ui..." --filter "@officex/recovery-ui..." --if-present run build
 
-      - name: Package Windows Installer (Setup.exe)
+      - name: Harden & Package Windows Installer (Setup.exe)
         run: pwsh -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -Target win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -70,6 +47,7 @@ jobs:
 
   build-linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -77,12 +55,12 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 11.12.0
 
       - name: Install Linux Packaging Libraries
         run: |
@@ -92,28 +70,8 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Build Desktop Packages & Apps
-        run: |
-          for p in \
-            @officex/icons \
-            @officex/registry \
-            @officex/api-client \
-            @officex/desktop-runtime \
-            @officex/window-manager \
-            @officex/updater \
-            @officex/spreadsheet-core \
-            @officex/presentation-core \
-            @officex/launcher \
-            @officex/word \
-            @officex/excel \
-            @officex/powerpoint \
-            @officex/ai \
-            @officex/settings \
-            @officex/updater-ui \
-            @officex/recovery-ui \
-            @officex/desktop; do
-            pnpm --filter "$p" build
-          done
+      - name: Build All Required Packages & Apps
+        run: pnpm --filter "@officex/desktop..." --filter "@officex/launcher..." --filter "@officex/word..." --filter "@officex/excel..." --filter "@officex/powerpoint..." --filter "@officex/ai..." --filter "@officex/settings..." --filter "@officex/updater-ui..." --filter "@officex/recovery-ui..." --if-present run build
 
       - name: Harden Linux Build (Obfuscate + Bytenode)
         run: |
@@ -134,6 +92,7 @@ jobs:
 
   build-macos:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -141,38 +100,18 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 11.12.0
 
       - name: Install Dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Build Desktop Packages & Apps
-        run: |
-          for p in \
-            @officex/icons \
-            @officex/registry \
-            @officex/api-client \
-            @officex/desktop-runtime \
-            @officex/window-manager \
-            @officex/updater \
-            @officex/spreadsheet-core \
-            @officex/presentation-core \
-            @officex/launcher \
-            @officex/word \
-            @officex/excel \
-            @officex/powerpoint \
-            @officex/ai \
-            @officex/settings \
-            @officex/updater-ui \
-            @officex/recovery-ui \
-            @officex/desktop; do
-            pnpm --filter "$p" build
-          done
+      - name: Build All Required Packages & Apps
+        run: pnpm --filter "@officex/desktop..." --filter "@officex/launcher..." --filter "@officex/word..." --filter "@officex/excel..." --filter "@officex/powerpoint..." --filter "@officex/ai..." --filter "@officex/settings..." --filter "@officex/updater-ui..." --filter "@officex/recovery-ui..." --if-present run build
 
       - name: Harden macOS Build (Obfuscate + Main Fallback for arm64/x64)
         run: |

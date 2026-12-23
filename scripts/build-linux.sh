@@ -5,30 +5,17 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 rm -rf "$ROOT_DIR/apps/desktop/dist" "$ROOT_DIR/apps/desktop/tsconfig.tsbuildinfo"
 
-echo "[1/3] Building shared packages and desktop apps..."
-PKGS=(
-  @officex/icons
-  @officex/registry
-  @officex/api-client
-  @officex/desktop-runtime
-  @officex/window-manager
-  @officex/updater
-  @officex/spreadsheet-core
-  @officex/presentation-core
-  @officex/launcher
-  @officex/word
-  @officex/excel
-  @officex/powerpoint
-  @officex/ai
-  @officex/settings
-  @officex/updater-ui
-  @officex/recovery-ui
-  @officex/desktop
-)
-for p in "${PKGS[@]}"; do
-  echo "  -> building $p"
-  pnpm --filter "$p" build
-done
+echo "[1/4] Building all required shared packages and desktop apps..."
+pnpm --filter "@officex/desktop..." \
+  --filter "@officex/launcher..." \
+  --filter "@officex/word..." \
+  --filter "@officex/excel..." \
+  --filter "@officex/powerpoint..." \
+  --filter "@officex/ai..." \
+  --filter "@officex/settings..." \
+  --filter "@officex/updater-ui..." \
+  --filter "@officex/recovery-ui..." \
+  --if-present run build
 
 if [ "${SKIP_HARDENING:-0}" != "1" ]; then
   echo "[2/4] Hardening preload, renderers (obfuscate) & main (Bytenode .jsc)..."
