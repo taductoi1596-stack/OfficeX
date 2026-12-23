@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.20",
-    "releasedAt":  "2026-12-23T08:51:41Z",
-    "sha256":  "11440a07cff491d699fd86b788f55b060aad89de6ebd560218f9ef0c043b89f9",
-    "sizeBytes":  1571113,
+    "version":  "1.2.21",
+    "releasedAt":  "2026-12-23T09:03:42Z",
+    "sha256":  "83a6fabf32c5f38aeb9b8ed0a35334bcbeca53fce82154631b456e9f5fae2f10",
+    "sizeBytes":  1575091,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Office v1.2.20: Sua triet de loi bang PPTX (Slide 4) - thay \u003cinput\u003e 1 dong bang multiline rich-text/textarea, bo scrollbar cat dong, doc tr/@h rowHeights, marL/R/T/B padding, vien 4 canh doc lap (lnL/R/T/B), table-fixed, va dong bo SlideShow/Print HTML"
+    "notes":  "Talos Office v1.2.21: Nang cap XlsxParser (borders, theme1/indexed/tint, verticalAlign, colWidths/rowHeights thuc, nen den #000000, strip rPh), nang cap PptxExporter (chuan 12700 EMU/px, roundtrip bang day du, exportToHtml bang/chart/smartart), bieu do da chuoi, SmartArt khong cat chu, srcRect crop, bullet marL, va vitest.config.ts"
 }

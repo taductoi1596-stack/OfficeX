@@ -155,12 +155,14 @@ const ShapeRichText: React.FC<{ shape: Shape; fontScale?: number }> = ({ shape, 
         {paragraphs.map((pRuns, pIdx) => {
           const pAlign = pRuns[0]?.align || shape.format.textAlign || 'left';
           const pLineH = pRuns[0]?.lineHeight || shape.format.lineHeight || 1.25;
+          const pIndent = pRuns[0]?.indentLeft ? Math.round(pRuns[0].indentLeft * fontScale) : 0;
           return (
             <div
               key={pIdx}
               style={{
                 textAlign: pAlign,
                 lineHeight: pLineH,
+                paddingLeft: pIndent > 0 ? `${pIndent}px` : undefined,
                 whiteSpace: 'pre-wrap',
                 minHeight: '1em',
               }}
@@ -4047,11 +4049,15 @@ export const PPTApp = () => {
           </svg>
         );
       }
-      case 'image':
+      case 'image': {
+        const crop = shape.format.imageCrop;
+        const cropStyle: React.CSSProperties | undefined = crop
+          ? { clipPath: `inset(${crop.t}% ${crop.r}% ${crop.b}% ${crop.l}%)` }
+          : undefined;
         return (
           <div className="absolute inset-0 overflow-hidden pointer-events-none rounded">
             {shape.imageUrl ? (
-              <img src={shape.imageUrl} alt="Slide Graphic" className="w-full h-full object-fill" />
+              <img src={shape.imageUrl} alt="Slide Graphic" className="w-full h-full object-fill" style={cropStyle} />
             ) : (
               <div className="w-full h-full bg-slate-100 dark:bg-slate-800 flex flex-col items-center justify-center text-xs text-muted-foreground gap-1 border border-dashed border-slate-300">
                 <span className="text-2xl">🖼️</span>
@@ -4060,6 +4066,7 @@ export const PPTApp = () => {
             )}
           </div>
         );
+      }
       case 'table': {
         const tableData = shape.tableData || [['Tiêu đề 1', 'Tiêu đề 2', 'Tiêu đề 3'], ['Dữ liệu 1', 'Dữ liệu 2', 'Dữ liệu 3'], ['Dữ liệu 4', 'Dữ liệu 5', 'Dữ liệu 6']];
         const importedStyles = shape.format.tableCellStyles;
@@ -4330,47 +4337,67 @@ export const PPTApp = () => {
       case 'chart-bar':
       case 'chart-area': {
         const cd = shape.chartData;
-        const ser = Array.isArray(cd?.series) && cd.series.length > 0 ? cd.series[0] : null;
-        if (ser && Array.isArray(ser.values) && ser.values.length > 0) {
-          const vals: number[] = ser.values.slice(0, 8);
-          const maxV = Math.max(0, ...vals);
-          const minV = Math.min(0, ...vals);
+        const allSeries: Array<{ name: string; values: number[]; color?: string }> =
+          Array.isArray(cd?.series) ? cd.series.filter((s: any) => Array.isArray(s?.values) && s.values.length > 0) : [];
+        if (allSeries.length > 0) {
+          const maxCats = Math.min(8, Math.max(...allSeries.map(s => s.values.length)));
+          const allVals = allSeries.flatMap(s => s.values.slice(0, maxCats));
+          const maxV = Math.max(0, ...allVals);
+          const minV = Math.min(0, ...allVals);
           const span = Math.max(1, maxV - minV);
           const zeroFromBottomPct = ((0 - minV) / span) * 100;
           const hasNegative = minV < 0;
           const cats: string[] = Array.isArray(cd.categories) ? cd.categories : [];
           const barColors = ['#0284c7', '#f97316', '#10b981', '#8b5cf6', '#eab308', '#ec4899'];
+          const isMulti = allSeries.length > 1;
           return (
             <div className="absolute inset-0 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between pointer-events-none">
-              <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">{cd.title || ser.name || 'Biểu đồ'}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">{cd.title || allSeries[0].name || 'Biểu đồ'}</div>
+                {isMulti && (
+                  <div className="flex items-center gap-2 text-[9px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
+                    {allSeries.slice(0, 4).map((s, si) => (
+                      <span key={si} className="flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-xs" style={{ backgroundColor: s.color || barColors[si % barColors.length] }} />
+                        <span>{s.name || `S${si + 1}`}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div className="relative flex items-stretch justify-around flex-1 gap-2 pt-2 pb-1 border-l border-slate-300 dark:border-slate-700">
                 <div
                   className="absolute left-0 right-0 h-[1px] bg-slate-400 dark:bg-slate-500"
                   style={{ bottom: `${zeroFromBottomPct}%` }}
                 />
-                {vals.map((val: number, vi: number) => {
-                  const pct = (Math.abs(val) / span) * 90;
-                  const isNeg = val < 0;
-                  const baseColor = ser.color || barColors[vi % barColors.length];
-                  return (
-                    <div key={vi} className="relative flex-1 max-w-10 h-full">
-                      <div
-                        className={`w-full absolute flex items-center justify-center text-[9px] text-white font-bold ${isNeg ? 'rounded-b' : 'rounded-t'}`}
-                        style={{
-                          height: `${Math.max(hasNegative ? 8 : 12, Math.round(pct))}%`,
-                          bottom: isNeg ? undefined : `${zeroFromBottomPct}%`,
-                          top: isNeg ? `${100 - zeroFromBottomPct}%` : undefined,
-                          backgroundColor: isNeg ? '#ef4444' : baseColor,
-                        }}
-                      >
-                        {val}
-                      </div>
-                    </div>
-                  );
-                })}
+                {Array.from({ length: maxCats }).map((_, vi) => (
+                  <div key={vi} className="relative flex-1 flex items-stretch justify-center gap-0.5 max-w-14 h-full">
+                    {allSeries.slice(0, 4).map((s, si) => {
+                      const val = Number(s.values[vi] ?? 0);
+                      const pct = (Math.abs(val) / span) * 90;
+                      const isNeg = val < 0;
+                      const baseColor = s.color || barColors[(isMulti ? si : vi) % barColors.length];
+                      return (
+                        <div key={si} className="relative flex-1 h-full">
+                          <div
+                            className={`w-full absolute flex items-center justify-center text-[8px] text-white font-bold ${isNeg ? 'rounded-b' : 'rounded-t'}`}
+                            style={{
+                              height: `${Math.max(hasNegative ? 8 : 12, Math.round(pct))}%`,
+                              bottom: isNeg ? undefined : `${zeroFromBottomPct}%`,
+                              top: isNeg ? `${100 - zeroFromBottomPct}%` : undefined,
+                              backgroundColor: isNeg ? '#ef4444' : baseColor,
+                            }}
+                          >
+                            {!isMulti || allSeries.length <= 2 ? val : ''}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
               <div className="flex justify-around text-[9px] text-muted-foreground font-semibold pt-1">
-                {vals.map((_: number, vi: number) => (
+                {Array.from({ length: maxCats }).map((_, vi) => (
                   <span key={vi} className="truncate max-w-14">{cats[vi] || `#${vi + 1}`}</span>
                 ))}
               </div>
@@ -4450,40 +4477,63 @@ export const PPTApp = () => {
       }
       case 'chart-line': {
         const cd = shape.chartData;
-        const ser = Array.isArray(cd?.series) && cd.series.length > 0 ? cd.series[0] : null;
-        if (ser && Array.isArray(ser.values) && ser.values.length >= 1) {
-          const vals: number[] = ser.values.slice(0, 12);
+        const allSeries: Array<{ name: string; values: number[]; color?: string }> =
+          Array.isArray(cd?.series) ? cd.series.filter((s: any) => Array.isArray(s?.values) && s.values.length >= 1) : [];
+        if (allSeries.length > 0) {
+          const maxLen = Math.min(12, Math.max(...allSeries.map(s => s.values.length)));
+          const allVals = allSeries.flatMap(s => s.values.slice(0, maxLen));
           const cats: string[] = Array.isArray(cd.categories) ? cd.categories : [];
-          const maxV = Math.max(1, ...vals);
-          const minV = Math.min(0, ...vals);
+          const maxV = Math.max(1, ...allVals);
+          const minV = Math.min(0, ...allVals);
           const span = Math.max(1, maxV - minV);
-          const pts = vals.map((v, i) => ({
-            x: vals.length === 1 ? 100 : 10 + (i / (vals.length - 1)) * 180,
-            y: 72 - ((v - minV) / span) * 60,
-            v,
-          }));
-          const pathD = pts.length > 1
-            ? pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
-            : '';
-          const strokeClr = ser.color || '#2563eb';
+          const lineColors = ['#2563eb', '#f97316', '#10b981', '#8b5cf6', '#eab308', '#ec4899'];
+          const isMulti = allSeries.length > 1;
           return (
             <div className="absolute inset-0 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between pointer-events-none">
-              <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">{cd.title || ser.name || 'Biểu đồ đường'}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">{cd.title || allSeries[0].name || 'Biểu đồ đường'}</div>
+                {isMulti && (
+                  <div className="flex items-center gap-2 text-[9px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
+                    {allSeries.slice(0, 4).map((s, si) => (
+                      <span key={si} className="flex items-center gap-1">
+                        <span className="w-2.5 h-0.5 inline-block" style={{ backgroundColor: s.color || lineColors[si % lineColors.length] }} />
+                        <span>{s.name || `S${si + 1}`}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
               <svg className="w-full flex-1" viewBox="0 0 200 80">
-                {pathD && <path d={pathD} fill="none" stroke={strokeClr} strokeWidth="3" strokeLinecap="round" />}
-                {pts.map((p, pi) => (
-                  <g key={pi}>
-                    <circle cx={p.x} cy={p.y} r="4" fill={strokeClr} />
-                    {vals.length === 1 && (
-                      <text x={p.x} y={Math.max(12, p.y - 10)} textAnchor="middle" fontSize="9" fill={strokeClr} fontWeight="bold">
-                        {p.v}
-                      </text>
-                    )}
-                  </g>
-                ))}
+                {allSeries.slice(0, 6).map((s, si) => {
+                  const vals = s.values.slice(0, maxLen);
+                  const pts = vals.map((v, i) => ({
+                    x: vals.length === 1 ? 100 : 10 + (i / (vals.length - 1)) * 180,
+                    y: 72 - ((v - minV) / span) * 60,
+                    v,
+                  }));
+                  const pathD = pts.length > 1
+                    ? pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+                    : '';
+                  const strokeClr = s.color || lineColors[si % lineColors.length];
+                  return (
+                    <g key={si}>
+                      {pathD && <path d={pathD} fill="none" stroke={strokeClr} strokeWidth="2.5" strokeLinecap="round" />}
+                      {pts.map((p, pi) => (
+                        <g key={pi}>
+                          <circle cx={p.x} cy={p.y} r="3.5" fill={strokeClr} />
+                          {vals.length === 1 && !isMulti && (
+                            <text x={p.x} y={Math.max(12, p.y - 10)} textAnchor="middle" fontSize="9" fill={strokeClr} fontWeight="bold">
+                              {p.v}
+                            </text>
+                          )}
+                        </g>
+                      ))}
+                    </g>
+                  );
+                })}
               </svg>
-              <div className={`flex text-[9px] text-muted-foreground font-semibold px-2 ${vals.length === 1 ? 'justify-center' : 'justify-between'}`}>
-                {vals.map((_, vi) => <span key={vi} className="truncate max-w-12">{cats[vi] || `#${vi + 1}`}</span>)}
+              <div className={`flex text-[9px] text-muted-foreground font-semibold px-2 ${maxLen === 1 ? 'justify-center' : 'justify-between'}`}>
+                {Array.from({ length: maxLen }).map((_, vi) => <span key={vi} className="truncate max-w-12">{cats[vi] || `#${vi + 1}`}</span>)}
               </div>
             </div>
           );
@@ -4510,11 +4560,11 @@ export const PPTApp = () => {
           ? shape.chartData.nodes
           : ['1. Lập kế hoạch', '2. Triển khai', '3. Tối ưu hóa'];
         return (
-          <div className="absolute inset-0 p-3 flex items-center justify-between gap-1.5 pointer-events-none overflow-hidden">
+          <div className="absolute inset-0 p-3 flex items-center justify-between gap-1.5 pointer-events-none overflow-visible">
             {nodes.map((step, idx) => (
               <React.Fragment key={idx}>
-                <div className="flex-1 min-w-0 h-20 bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center p-1.5 text-center overflow-hidden leading-tight">
-                  <span className="line-clamp-3 break-words">{step}</span>
+                <div className="flex-1 min-w-0 min-h-20 bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center p-2 text-center leading-tight break-words">
+                  <span>{step}</span>
                 </div>
                 {idx < nodes.length - 1 && <span className="text-base font-bold text-orange-500 shrink-0">➔</span>}
               </React.Fragment>
@@ -4562,12 +4612,12 @@ export const PPTApp = () => {
         const children = nodes.slice(1);
         return (
           <div className="absolute inset-0 p-2 flex flex-col items-center justify-between pointer-events-none">
-            <div className="px-4 py-1.5 bg-indigo-600 text-white font-bold text-xs rounded-lg shadow max-w-full truncate">{nodes[0]}</div>
+            <div className="px-4 py-1.5 bg-indigo-600 text-white font-bold text-xs rounded-lg shadow max-w-full text-center break-words">{nodes[0]}</div>
             <div className="w-0.5 h-6 bg-slate-400"></div>
             {children.length > 0 && (
-              <div className="w-full border-t-2 border-slate-400 flex flex-wrap justify-around gap-1.5 pt-2 overflow-hidden">
+              <div className="w-full border-t-2 border-slate-400 flex flex-wrap justify-around gap-1.5 pt-2 overflow-visible">
                 {children.map((ch, ci) => (
-                  <div key={ci} className="px-2 py-1 bg-blue-500 text-white font-semibold text-[10px] rounded truncate max-w-32">{ch}</div>
+                  <div key={ci} className="px-2 py-1 bg-blue-500 text-white font-semibold text-[10px] rounded text-center break-words max-w-36">{ch}</div>
                 ))}
               </div>
             )}
@@ -4588,10 +4638,10 @@ export const PPTApp = () => {
             {nodes.map((node, ni) => (
               <div
                 key={ni}
-                className="text-white font-bold text-xs p-2 rounded-lg flex items-center justify-center text-center overflow-hidden shadow-sm"
+                className="text-white font-bold text-xs p-2 rounded-lg flex items-center justify-center text-center shadow-sm break-words leading-tight"
                 style={{ backgroundColor: matrixColors[ni % matrixColors.length] }}
               >
-                <span className="line-clamp-3 break-words">{node}</span>
+                <span>{node}</span>
               </div>
             ))}
           </div>

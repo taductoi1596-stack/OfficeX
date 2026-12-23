@@ -565,6 +565,7 @@ const ExcelApp = () => {
       try {
         let loadedWb: Workbook | null = null;
         let newColWidths: Record<number, number> | null = null;
+        let newRowHeights: Record<number, number> | null = null;
         let maxRow = 100;
         let maxCol = 26;
 
@@ -575,6 +576,7 @@ const ExcelApp = () => {
           maxRow = res.maxRow;
           maxCol = res.maxCol;
           newColWidths = res.colWidths;
+          newRowHeights = res.rowHeights;
         } else if (typeof content === 'object' && content?.isBinary && (content.fileType === 'xls' || !content.fileType)) {
           const res = await XlsParser.parse(content.base64);
           loadedWb = res.workbook;
@@ -613,7 +615,7 @@ const ExcelApp = () => {
           setRowCount(Math.max(100, maxRow + 25));
           setColCount(Math.max(26, maxCol + 6));
           setColWidths(newColWidths || {});
-          setRowHeights({});
+          setRowHeights(newRowHeights || {});
           const loadedSheet = loadedWb.sheets.find(sh => sh.id === firstSheetId) || loadedWb.sheets[0];
           if (loadedSheet) {
             const cellsMap = loadedSheet.getCellsMap();
@@ -626,7 +628,7 @@ const ExcelApp = () => {
               charts: loadedSheet.charts || [],
               tables: loadedSheet.tables || [],
               pivotTables: loadedSheet.pivotTables || [],
-              rowHeights: {},
+              rowHeights: newRowHeights || {},
               colWidths: newColWidths || {},
             });
             setHistoryBySheet({ [loadedSheet.id]: { stack: [initSnapshot], index: 0 } });

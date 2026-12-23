@@ -105,6 +105,7 @@ export interface ShapeFormat {
   tableCellStyles?: PptTableCellStyle[][];
   tableColWidths?: number[];
   tableRowHeights?: number[];
+  imageCrop?: { l: number; t: number; r: number; b: number };
 }
 
 export interface ShapeAnimation {

@@ -1608,6 +1608,7 @@ export class PptxParser {
       let pAlign: 'left' | 'center' | 'right' | 'justify' | undefined = inheritedStyle?.textAlign;
       let pLineHeight: number | undefined;
       let bulletPrefix = '';
+      let pIndentLeft: number | undefined;
 
       if (pPr) {
         const algn = getAttr(pPr, 'algn');
@@ -1615,6 +1616,12 @@ export class PptxParser {
         else if (algn === 'r') pAlign = 'right';
         else if (algn === 'just') pAlign = 'justify';
         else if (algn === 'l') pAlign = 'left';
+
+        const marLAttr = getAttr(pPr, 'marL');
+        if (marLAttr !== null && Number(marLAttr) > 0) {
+          const sx = scaleX && scaleX > 0 ? scaleX : 1 / 12700;
+          pIndentLeft = Math.min(120, Math.round(Number(marLAttr) * sx));
+        }
 
         const lnSpc = firstChild(pPr, 'lnSpc');
         const spcPct = lnSpc ? firstChild(lnSpc, 'spcPct') : null;
@@ -1716,6 +1723,7 @@ export class PptxParser {
             bulletPrefix: isFirstRunInPara && bulletPrefix ? bulletPrefix : undefined,
             align: pAlign,
             lineHeight: pLineHeight,
+            indentLeft: pIndentLeft,
           });
           pText += rawText;
           isFirstRunInPara = false;
@@ -1771,6 +1779,19 @@ export class PptxParser {
     const dataUrl = await this.extractBlipDataUrl(blipFill, slideRels, zip);
     if (!dataUrl) return null;
 
+    let imageCrop: { l: number; t: number; r: number; b: number } | undefined;
+    const srcRect = blipFill ? firstChild(blipFill, 'srcRect') : null;
+    if (srcRect) {
+      const pct = (attr: string) => Math.max(0, Math.min(49, Number(getAttr(srcRect, attr) || 0) / 1000));
+      const l = pct('l');
+      const t = pct('t');
+      const r = pct('r');
+      const b = pct('b');
+      if (l > 0 || t > 0 || r > 0 || b > 0) {
+        imageCrop = { l, t, r, b };
+      }
+    }
+
     return new Shape(
       'image',
       box.x,
@@ -1782,6 +1803,7 @@ export class PptxParser {
         rotation: box.rotation || 0,
         flipH: box.flipH,
         flipV: box.flipV,
+        imageCrop,
       },
       dataUrl
     );
@@ -1827,6 +1849,7 @@ export class PptxParser {
       const tblPr = firstChild(tbl, 'tblPr');
       const isFirstRowStyled = tblPr ? getAttr(tblPr, 'firstRow') !== '0' : false;
       const isBandRow = tblPr ? getAttr(tblPr, 'bandRow') === '1' : false;
+      const hasTblStyleId = Boolean(tblPr && firstChild(tblPr, 'tableStyleId'));
 
       const rows = childElements(tbl, 'tr');
       const tableData: string[][] = [];
@@ -1902,7 +1925,9 @@ export class PptxParser {
             };
           }
 
-          if (!fill && isBandRow && rIdx > 0 && rIdx % 2 === 1) {
+          if (!fill && hasTblStyleId && isFirstRowStyled && rIdx === 0) {
+            fill = theme.colors.accent1 || '#1e293b';
+          } else if (!fill && isBandRow && rIdx > 0 && rIdx % 2 === 1) {
             fill = 'rgba(0,0,0,0.03)';
           }
 
