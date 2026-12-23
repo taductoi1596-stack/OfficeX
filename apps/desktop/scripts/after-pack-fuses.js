@@ -45,6 +45,7 @@ exports.default = async function afterPack(context) {
   console.log(`[fuses] Applying Electron Fuses to: ${binaryPath}`);
   await flipFuses(binaryPath, {
     version: FuseVersion.V1,
+    resetAdHocDarwinSignature: platform === 'darwin',
     [FuseV1Options.RunAsNode]: false,
     [FuseV1Options.EnableCookieEncryption]: true,
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
