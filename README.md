@@ -4,7 +4,7 @@
 
 **Bộ ứng dụng văn phòng hiện đại, hiệu năng cao tích hợp AI (Word, Excel, PowerPoint, Launcher)**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-blue.svg)](https://github.com/taductoi1596-stack/OfficeX)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20Android-blue.svg)](https://github.com/taductoi1596-stack/OfficeX)
 [![Electron](https://img.shields.io/badge/Electron-30.5.1-47848F.svg)](https://electronjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6.svg)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB.svg)](https://react.dev/)
@@ -123,11 +123,67 @@ OfficeX/
 
 ## 🚀 Hướng dẫn cài đặt & Chạy ứng dụng
 
-### 1. Cài đặt bản đóng gói (Dành cho người dùng)
-Bạn có thể tải và chạy trực tiếp bộ cài đặt Windows:
-- File cài đặt: `Workplace Launcher Setup 1.0.0.exe` (Hỗ trợ cài đặt tự động và tạo shortcut Desktop).
+### 1. Cài đặt trên Windows (x64)
+1. Tải file **`Setup.exe`** từ **GitHub Releases** hoặc tab **Actions → Release Talos Office → Artifacts (`talos-office-windows`)** (hoặc tự đóng gói bằng `scripts/build-installer.ps1 -Target win`).
+2. Chạy **`Setup.exe`** → chọn thư mục cài đặt (nếu muốn) → bấm **Install** → **Finish**.
+   - Nếu Windows SmartScreen hiện cảnh báo (bộ cài chưa ký số), bấm **More info → Run anyway**.
+3. Bộ cài tự tạo shortcut **Talos Office** trên Desktop và Start Menu, đồng thời đăng ký mở đúp file `.docx`, `.xlsx`, `.pptx`, `.csv`, `.rtf`.
+4. **Cập nhật & xem phiên bản**: Mở **Talos Office → Cài đặt → Giới thiệu** để xem phiên bản hiện tại và bấm **Cập nhật** nhận bản vá nóng OTA mới nhất mà không cần cài lại `Setup.exe`.
 
-### 2. Phát triển từ mã nguồn (Dành cho lập trình viên)
+### 2. Cài đặt trên Linux (x64)
+
+#### Cách lấy bộ cài Linux
+- **Tải sẵn từ GitHub Actions (nhanh nhất)**:
+  1. Mở repo trên GitHub → tab **Actions** → chọn **Release Talos Office** → bấm **Run workflow** (branch `main`).
+  2. Chờ ~3–5 phút → tải artifact **`talos-office-linux`** → giải nén sẽ có **`Talos-Office.deb`** và **`Talos-Office.AppImage`**.
+- **Hoặc tự build trực tiếp trên máy Linux / WSL2 (Ubuntu)**:
+  ```bash
+  git clone https://github.com/taductoi1596-stack/OfficeX.git
+  cd OfficeX
+  pnpm install
+  bash scripts/build-linux.sh
+  ```
+  Hai file đầu ra sẽ nằm trong thư mục `release/`.
+
+#### Cài bằng file `.deb` (Ubuntu / Debian / Linux Mint)
+```bash
+sudo dpkg -i Talos-Office.deb
+sudo apt-get install -f -y
+```
+- Mở ứng dụng từ menu hoặc gõ lệnh: `talos-office`
+- Gỡ cài đặt: `sudo apt remove talos-office -y`
+
+#### Chạy bằng file `.AppImage` (mọi distro Linux)
+```bash
+chmod +x Talos-Office.AppImage
+./Talos-Office.AppImage
+```
+- Nếu báo lỗi thiếu `libfuse.so.2`:
+  ```bash
+  # Ubuntu 24.04+
+  sudo apt-get update && sudo apt-get install -y libfuse2t64
+  # Ubuntu 22.04 / Debian 12
+  sudo apt-get update && sudo apt-get install -y libfuse2
+  ```
+  Hoặc chạy không cần FUSE: `./Talos-Office.AppImage --appimage-extract-and-run`
+- Nếu thiếu thư viện đồ họa/âm thanh trên máy Linux tối giản:
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+    libnspr4 libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
+    libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+    libxrandr2 libgbm1 libasound2t64
+  ```
+- Nếu chạy trong máy ảo / container hạn chế quyền: thêm cờ `--no-sandbox`.
+- **Cập nhật & xem phiên bản**: Mở **Talos Office → Cài đặt → Giới thiệu**.
+
+### 3. Cài đặt trên Android
+1. Chép file **`Talos-Office.apk`** vào điện thoại (từ thư mục `release/` hoặc tự build bằng `scripts/build-android-apk.ps1`).
+2. Mở file APK → cho phép **Cài đặt ứng dụng từ nguồn không xác định** nếu được hỏi → bấm **Cài đặt**.
+3. Xem phiên bản hiện tại trong mục **Cài đặt** bên trong ứng dụng.
+
+> **Lưu ý**: Toàn bộ tên bộ cài được giữ gọn không kèm số phiên bản (`Setup.exe`, `Talos-Office.deb`, `Talos-Office.AppImage`, `Talos-Office.apk`). Xem phiên bản mới nhất trực tiếp trong mục **Cài đặt → Giới thiệu** của ứng dụng.
+
+### 4. Phát triển từ mã nguồn (Dành cho lập trình viên)
 
 **Yêu cầu hệ thống:**
 - Node.js >= 20.0.0
@@ -148,8 +204,13 @@ pnpm run dev
 # 4. Build toàn bộ dự án
 pnpm run build
 
-# 5. Đóng gói ứng dụng thành file .exe cài đặt
-pnpm run package
+# 5. Đóng gói bộ cài
+# Windows:
+pwsh -File scripts/build-installer.ps1 -Target win
+# Linux:
+bash scripts/build-linux.sh
+# Android APK:
+pwsh -File scripts/build-android-apk.ps1
 ```
 
 ---
