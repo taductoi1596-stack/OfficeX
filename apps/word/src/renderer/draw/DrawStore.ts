@@ -173,6 +173,25 @@ class DrawStoreImpl {
     this.emit();
   }
 
+  /** Preserve current in-memory ink strokes when a newly created/unsaved doc gets its first path or cloud ID. */
+  migrateDocKey(rawKey: string) {
+    const safeKey = sanitizeDocKey(rawKey);
+    if (safeKey === this.state.docKey) return;
+    const prevKey = this.state.docKey;
+    const currentStrokes = [...this.state.strokes];
+    this.state.docKey = safeKey;
+    if (currentStrokes.length > 0) {
+      this.state.strokes = currentStrokes;
+      saveStrokes(safeKey, currentStrokes);
+      try {
+        localStorage.removeItem(`${STORAGE_PREFIX}${prevKey}`);
+      } catch {}
+    } else {
+      this.state.strokes = loadStrokes(safeKey);
+    }
+    this.emit();
+  }
+
   setTool(tool: DrawTool) {
     if (this.state.tool === tool) return;
     this.state.tool = tool;

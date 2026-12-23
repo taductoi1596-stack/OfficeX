@@ -153,6 +153,8 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
         setStatusMsg({ type: 'err', text: res?.message || 'Đăng nhập Cloud thất bại.' });
         return;
       }
+      const uid = res?.user?.id || res?.data?.user?.id || null;
+      if (uid) setCurrentUserId(String(uid));
       setLoginPassword('');
       setAuthRequired(false);
       setStatusMsg({ type: 'ok', text: 'Đã đăng nhập Cloud thành công!' });
@@ -501,7 +503,7 @@ export function CloudPanel({ onClose }: { onClose: () => void }) {
         : 'VIEWER'
       : null);
   const canManageShares =
-    resolvedShareRole === null ? true : String(resolvedShareRole).toUpperCase() === 'OWNER';
+    resolvedShareRole === null ? false : String(resolvedShareRole).toUpperCase() === 'OWNER';
 
   return (
     <div style={{ display: 'flex', gap: 24, flex: 1, minHeight: 0, overflow: 'hidden' }}>

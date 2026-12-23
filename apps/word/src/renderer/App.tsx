@@ -382,12 +382,12 @@ function WordEditor() {
     const unsubFileSaved = FileEngine.on('file:saved', (file: any) => {
       setIsDirty(false);
       if (file?.path) {
-        ReviewEngine.setDocumentKey(file.path);
-        DrawStore.setDocKey(file.path);
+        ReviewEngine.migrateDocumentKey(file.path);
+        DrawStore.migrateDocKey(file.path);
       } else if (file?.cloudDocId) {
         const ck = `cloud:${file.cloudDocId}`;
-        ReviewEngine.setDocumentKey(ck);
-        DrawStore.setDocKey(ck);
+        ReviewEngine.migrateDocumentKey(ck);
+        DrawStore.migrateDocKey(ck);
       }
     });
     const unsubFileNew = FileEngine.on('file:new', (file: any) => {

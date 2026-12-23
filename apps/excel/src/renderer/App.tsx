@@ -1387,16 +1387,27 @@ const ExcelApp = () => {
     let outRows = 0;
     let outCols = 0;
 
+    const parsePivotNumber = (rawV: any): number | null => {
+      if (typeof rawV === 'number') return Number.isFinite(rawV) ? rawV : null;
+      if (rawV === null || rawV === undefined) return null;
+      const trimmed = String(rawV).trim();
+      if (!trimmed) return null;
+      // Accept plain numbers or valid comma-grouped thousands (e.g. "1,250,000" or "1,250.5")
+      const normalized = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)
+        ? trimmed.replace(/,/g, '')
+        : trimmed;
+      const numV = Number(normalized);
+      return Number.isFinite(numV) ? numV : null;
+    };
+
     if (!hasColField) {
       const groups = new Map<string, { sum: number; count: number; sumCount: number }>();
       for (let r = sr + 1; r <= er; r++) {
         const key = normalizeKey(srcSheet.getCell(r, rowCol).value);
-        const rawV = srcSheet.getCell(r, valCol).value;
-        const trimmed = rawV === null || rawV === undefined ? '' : String(rawV).trim();
-        const numV = Number(trimmed);
+        const numV = parsePivotNumber(srcSheet.getCell(r, valCol).value);
         const entry = groups.get(key) || { sum: 0, count: 0, sumCount: 0 };
         entry.count += 1;
-        if (trimmed !== '' && Number.isFinite(numV)) {
+        if (numV !== null) {
           entry.sum += numV;
           entry.sumCount += 1;
         }
@@ -1431,15 +1442,13 @@ const ExcelApp = () => {
       for (let r = sr + 1; r <= er; r++) {
         const rKey = normalizeKey(srcSheet.getCell(r, rowCol).value);
         const cKey = normalizeKey(srcSheet.getCell(r, colFieldCol).value);
-        const rawV = srcSheet.getCell(r, valCol).value;
-        const trimmed = rawV === null || rawV === undefined ? '' : String(rawV).trim();
-        const numV = Number(trimmed);
+        const numV = parsePivotNumber(srcSheet.getCell(r, valCol).value);
         colKeysSet.add(cKey);
         if (!matrix.has(rKey)) matrix.set(rKey, new Map());
         const rMap = matrix.get(rKey)!;
         const entry = rMap.get(cKey) || { sum: 0, count: 0, sumCount: 0 };
         entry.count += 1;
-        if (trimmed !== '' && Number.isFinite(numV)) {
+        if (numV !== null) {
           entry.sum += numV;
           entry.sumCount += 1;
         }
@@ -5513,8 +5522,9 @@ const ExcelApp = () => {
                 targetCol: dest.col,
               };
               if (!Array.isArray(targetSheet.pivotTables)) targetSheet.pivotTables = [];
+              const ok = renderPivotTable(targetSheet, def);
+              if (!ok) return false;
               targetSheet.pivotTables.push(def);
-              renderPivotTable(targetSheet, def);
               calcEngine.setWorkbook(workbookRef.current);
               calcEngine.rebuildAndRecalculate(targetSheet);
               if (cfg.locationType === 'new') {

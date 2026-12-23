@@ -68,11 +68,15 @@ export class ApiIpcHandler {
         if (!email || !password) {
           return { success: false, message: 'Email and password are required' };
         }
+        const myEpoch = this.apiGateway.bumpAuthEpoch();
         const result = await this.apiGateway.api.auth.login(email, password);
         const unwrapped = unwrapApiData(result) || {};
         const { accessToken, refreshToken, user } = unwrapped;
         if (accessToken && refreshToken) {
-          this.apiGateway.setTokens(accessToken, refreshToken);
+          const applied = this.apiGateway.setTokensIfEpoch(accessToken, refreshToken, myEpoch, user);
+          if (!applied) {
+            return { success: false, message: 'Phiên đăng nhập đã bị hủy hoặc thay đổi.' };
+          }
         }
         return { success: true, user };
       } catch (error: any) {
@@ -138,7 +142,11 @@ export class ApiIpcHandler {
     });
 
     ipcMain.handle('api:auth:status', async () => {
-      return { success: true, authenticated: this.apiGateway.hasSession() };
+      return {
+        success: true,
+        authenticated: this.apiGateway.hasSession(),
+        user: this.apiGateway.getCurrentUser() || null,
+      };
     });
 
     ipcMain.handle('api:auth:logout', async () => {

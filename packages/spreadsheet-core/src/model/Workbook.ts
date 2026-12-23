@@ -87,6 +87,33 @@ function colNumToLetters(col: number): string {
   return str;
 }
 
+function shiftA1Range(rangeStr: string, axis: 'row' | 'col', atIdx: number, delta: number): string {
+  const m = /^\s*(\$?)([A-Z]+)(\$?)(\d+)\s*:\s*(\$?)([A-Z]+)(\$?)(\d+)\s*$/i.exec(rangeStr);
+  if (!m) return rangeStr;
+  let c1 = colLettersToNum(m[2].toUpperCase());
+  let r1 = parseInt(m[4], 10);
+  let c2 = colLettersToNum(m[6].toUpperCase());
+  let r2 = parseInt(m[8], 10);
+  if (axis === 'row') {
+    if (delta > 0) {
+      if (r1 >= atIdx) r1 += delta;
+      if (r2 >= atIdx) r2 += delta;
+    } else if (delta < 0) {
+      if (r1 > atIdx) r1 = Math.max(1, r1 + delta);
+      if (r2 >= atIdx) r2 = Math.max(r1, r2 + delta);
+    }
+  } else {
+    if (delta > 0) {
+      if (c1 >= atIdx) c1 += delta;
+      if (c2 >= atIdx) c2 += delta;
+    } else if (delta < 0) {
+      if (c1 > atIdx) c1 = Math.max(1, c1 + delta);
+      if (c2 >= atIdx) c2 = Math.max(c1, c2 + delta);
+    }
+  }
+  return `${m[1]}${colNumToLetters(c1)}${m[3]}${r1}:${m[5]}${colNumToLetters(c2)}${m[7]}${r2}`;
+}
+
 function shiftFormulaRefs(formula: string, axis: 'row' | 'col', atIdx: number, delta: number): string {
   // Preserve quoted string literals and external sheet-qualified references untouched
   const tokenRegex = /("[^"]*")|((?:'[^']+'|[A-Za-z0-9_]+)!\$?[A-Z]+\$?[0-9]+(?::\$?[A-Z]+\$?[0-9]+)?)|((?<![A-Z0-9_])(\$?)([A-Z]+)(\$?)([0-9]+)(?![A-Z0-9_(]))/gi;
@@ -163,10 +190,14 @@ export class Worksheet {
         end: { row: t.range.end.row >= atRow ? t.range.end.row + 1 : t.range.end.row, col: t.range.end.col },
       },
     }));
-    this.pivotTables = this.pivotTables.map(p => ({
-      ...p,
-      targetRow: p.targetRow >= atRow ? p.targetRow + 1 : p.targetRow,
-    }));
+    this.pivotTables = this.pivotTables.map(p => {
+      const sameSheet = p.sourceSheet === this.id || p.sourceSheet === this.name;
+      return {
+        ...p,
+        targetRow: p.targetRow >= atRow ? p.targetRow + 1 : p.targetRow,
+        sourceRange: sameSheet ? shiftA1Range(p.sourceRange, 'row', atRow, 1) : p.sourceRange,
+      };
+    });
   }
 
   /** Shift all rows > atRow up by 1 (delete row atRow) */
@@ -204,10 +235,14 @@ export class Worksheet {
       }));
     this.pivotTables = this.pivotTables
       .filter(p => !(p.targetRow === atRow && (p.lastRowCount || 1) <= 1))
-      .map(p => ({
-        ...p,
-        targetRow: p.targetRow > atRow ? p.targetRow - 1 : p.targetRow,
-      }));
+      .map(p => {
+        const sameSheet = p.sourceSheet === this.id || p.sourceSheet === this.name;
+        return {
+          ...p,
+          targetRow: p.targetRow > atRow ? p.targetRow - 1 : p.targetRow,
+          sourceRange: sameSheet ? shiftA1Range(p.sourceRange, 'row', atRow, -1) : p.sourceRange,
+        };
+      });
   }
 
   /** Shift all cols >= atCol right by 1 (insert empty column before atCol) */
@@ -235,10 +270,14 @@ export class Worksheet {
         end: { row: t.range.end.row, col: t.range.end.col >= atCol ? t.range.end.col + 1 : t.range.end.col },
       },
     }));
-    this.pivotTables = this.pivotTables.map(p => ({
-      ...p,
-      targetCol: p.targetCol >= atCol ? p.targetCol + 1 : p.targetCol,
-    }));
+    this.pivotTables = this.pivotTables.map(p => {
+      const sameSheet = p.sourceSheet === this.id || p.sourceSheet === this.name;
+      return {
+        ...p,
+        targetCol: p.targetCol >= atCol ? p.targetCol + 1 : p.targetCol,
+        sourceRange: sameSheet ? shiftA1Range(p.sourceRange, 'col', atCol, 1) : p.sourceRange,
+      };
+    });
   }
 
   /** Shift all cols > atCol left by 1 (delete column atCol) */
@@ -273,10 +312,14 @@ export class Worksheet {
       }));
     this.pivotTables = this.pivotTables
       .filter(p => !(p.targetCol === atCol && (p.lastColCount || 1) <= 1))
-      .map(p => ({
-        ...p,
-        targetCol: p.targetCol > atCol ? p.targetCol - 1 : p.targetCol,
-      }));
+      .map(p => {
+        const sameSheet = p.sourceSheet === this.id || p.sourceSheet === this.name;
+        return {
+          ...p,
+          targetCol: p.targetCol > atCol ? p.targetCol - 1 : p.targetCol,
+          sourceRange: sameSheet ? shiftA1Range(p.sourceRange, 'col', atCol, -1) : p.sourceRange,
+        };
+      });
   }
 
   public clone(newName: string): Worksheet {

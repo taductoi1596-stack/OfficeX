@@ -8,6 +8,7 @@ export class ApiGatewayService {
   private client: OfficeXApiClient;
   private accessToken: string | null = null;
   private refreshToken: string | null = null;
+  private currentUser: any = null;
   private authEpoch = 0;
 
   constructor(private readonly logger: ILogger) {
@@ -16,6 +17,11 @@ export class ApiGatewayService {
       getToken: () => this.accessToken,
       getRefreshToken: () => this.refreshToken,
       onTokenRefreshed: (newAccess, newRefresh) => {
+        // Ignore stale refresh responses arriving after logout/token reset
+        if (!this.accessToken || !this.refreshToken) {
+          this.logger.warn('Ignored stale token refresh after session cleared');
+          return;
+        }
         this.accessToken = newAccess;
         this.refreshToken = newRefresh;
         this.logger.info('Tokens refreshed successfully');
@@ -40,19 +46,30 @@ export class ApiGatewayService {
     return this.authEpoch;
   }
 
-  public setTokens(accessToken: string, refreshToken: string) {
+  public setTokens(accessToken: string, refreshToken: string, user?: any) {
     this.authEpoch += 1;
     this.accessToken = accessToken;
     this.refreshToken = refreshToken;
+    if (user !== undefined) this.currentUser = user;
   }
 
-  public setTokensIfEpoch(accessToken: string, refreshToken: string, expectedEpoch: number): boolean {
+  public setTokensIfEpoch(
+    accessToken: string,
+    refreshToken: string,
+    expectedEpoch: number,
+    user?: any
+  ): boolean {
     if (expectedEpoch !== this.authEpoch) {
       return false;
     }
     this.accessToken = accessToken;
     this.refreshToken = refreshToken;
+    if (user !== undefined) this.currentUser = user;
     return true;
+  }
+
+  public getCurrentUser(): any {
+    return this.currentUser;
   }
 
   public getAccessToken(): string | null {
@@ -71,5 +88,6 @@ export class ApiGatewayService {
     this.authEpoch += 1;
     this.accessToken = null;
     this.refreshToken = null;
+    this.currentUser = null;
   }
 }

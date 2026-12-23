@@ -1,8 +1,8 @@
 {
-    "version":  "1.2.17",
-    "releasedAt":  "2026-12-21T00:04:23Z",
-    "sha256":  "cffd85392e5f08c03a47c4f8208ff8e728a4895ae4af93dda49e9d4c60899c80",
-    "sizeBytes":  1567380,
+    "version":  "1.2.18",
+    "releasedAt":  "2026-12-23T08:06:47Z",
+    "sha256":  "f3e920631384e4b2a6f04ec522ae2a773bdda1d2f68f78cbc240ab209e8e5a4f",
+    "sizeBytes":  1567984,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Office v1.2.17: Va toan bo 31 loi sau giai doan 1-4 (CRDT prototype pollution, PowerPoint FileEngine reset/2-window laser, Web XSS/circular ref/plans 404/refresh userId, Word .oxdoc Ctrl+S/openFromPath/DrawOverlay/ReviewEngine/CloudPanel, Excel unwrapCloudRes/Workbook.deserialize/Data Validation/PivotTable/FormulaParser/CSV injection)"
+    "notes":  "Talos Office v1.2.18: Giu net ve ink/comments/Track Changes khi luu lan dau, CloudPanel an nut chia se voi non-OWNER, ReviewEngine dich offset khi Reject, Desktop authEpoch guard cho login/refresh, Excel PivotTable ho tro so co dau phay va dich sourceRange khi chen/xoa dong cot"
 }

@@ -277,6 +277,37 @@ class ReviewEngineImpl {
     this.emit('CommentsLoaded', { docKey: safeKey });
   }
 
+  /** Preserve current in-memory comments & tracked changes on first Save / Save As / Cloud Save. */
+  migrateDocumentKey(key: string) {
+    const raw = key || 'default';
+    const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56);
+    const safeKey = `${clean}_${fnv1aHash(raw)}`;
+    if (safeKey === this.state.docKey) return;
+    const prevKey = this.state.docKey;
+    const currentComments = this.state.comments.map(c => ({ ...c, replies: [...c.replies] }));
+    const currentChanges = this.state.changes.map(ch => ({ ...ch }));
+    this.changesByDoc.delete(prevKey);
+    this.state.docKey = safeKey;
+    if (currentComments.length > 0) {
+      this.state.comments = currentComments;
+      saveComments(safeKey, currentComments);
+      try {
+        localStorage.removeItem(`${STORAGE_PREFIX}${prevKey}`);
+      } catch {}
+    } else {
+      this.state.comments = loadComments(safeKey);
+    }
+    this.state.selectedCommentId = this.state.comments[0]?.id ?? null;
+    if (currentChanges.length > 0) {
+      this.state.changes = currentChanges;
+      this.changesByDoc.set(safeKey, currentChanges.map(ch => ({ ...ch })));
+    } else {
+      this.state.changes = (this.changesByDoc.get(safeKey) || []).map(ch => ({ ...ch }));
+    }
+    this.state.selectedChangeId = this.state.changes[0]?.id ?? null;
+    this.emit('CommentsLoaded', { docKey: safeKey });
+  }
+
   resetChangesForCurrentDoc() {
     this.state.changes = [];
     this.state.selectedChangeId = null;
@@ -555,6 +586,8 @@ class ReviewEngineImpl {
     }
 
     this.setChangeStatus(changeId, 'rejected');
+    // Keep offsets of other pending changes after this reverted region aligned
+    this.shiftOffsetsForEdit(matchStart, matchEnd - matchStart, beforeText.length);
     const msg = ch.type === 'insert'
       ? `Đã hoàn tác (xóa phần thêm mới: "${ch.text.slice(0, 32)}").`
       : `Đã hoàn tác (khôi phục phần đã xóa: "${ch.text.slice(0, 32)}").`;
