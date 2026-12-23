@@ -2,7 +2,8 @@ param(
   [string]$Version = "",
   [string]$Notes = "Cap nhat tinh nang va sua loi cho Talos Office",
   [string]$BaseUrl = "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota",
-  [switch]$SkipBuild
+  [switch]$SkipBuild,
+  [switch]$SkipObfuscate
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +48,12 @@ foreach ($app in $apps) {
   }
 }
 
+if (-not $SkipObfuscate) {
+  Write-Host "Obfuscating OTA staging bundles..." -ForegroundColor Cyan
+  node (Join-Path $RootDir "scripts\obfuscate-release.mjs") "--target=dir:ota/.staging"
+  if ($LASTEXITCODE -ne 0) { throw "OTA obfuscation failed" }
+}
+
 if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -56,15 +63,20 @@ Remove-Item $StagingDir -Recurse -Force
 $hash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $sizeBytes = (Get-Item $ZipPath).Length
 
+$sigOut = (node (Join-Path $RootDir "scripts\sign-ota-manifest.mjs") $Version $hash) | Out-String
+if ($LASTEXITCODE -ne 0) { throw "Failed to sign OTA manifest with Ed25519 key (.env.ota)" }
+$signature = $sigOut.Trim()
+
 $manifest = @{
   version    = $Version
   releasedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
   notes      = $Notes
   bundleUrl  = "$BaseUrl/talos-office-ota.zip"
   sha256     = $hash
+  signature  = $signature
   sizeBytes  = $sizeBytes
 } | ConvertTo-Json -Depth 4
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText($ManifestPath, $manifest, $utf8NoBom)
-Write-Host "Published Talos Office OTA v$Version -> $ZipPath ($([math]::Round($sizeBytes/1MB, 2)) MB, sha256=$hash)" -ForegroundColor Green
+Write-Host "Published signed Talos Office OTA v$Version -> $ZipPath ($([math]::Round($sizeBytes/1MB, 2)) MB, sha256=$hash, ed25519=OK)" -ForegroundColor Green

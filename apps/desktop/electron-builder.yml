@@ -7,6 +7,9 @@ directories:
   output: "../../release"
   buildResources: "build-resources"
 
+# Hook bảo mật nhị phân Electron Fuses (áp dụng cho Win / Linux / macOS)
+afterPack: "scripts/after-pack-fuses.js"
+
 # File đưa vào app (từ thư mục apps/desktop)
 files:
   # Main process compiled JS

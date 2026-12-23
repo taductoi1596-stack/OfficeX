@@ -1,8 +1,9 @@
 {
-    "version":  "1.2.24",
-    "releasedAt":  "2026-12-23T09:51:12Z",
-    "sha256":  "3b4d5a86e9b17409b7be147d73bf053e47c76177c0f58f169f8f00290864a3be",
-    "sizeBytes":  1582975,
+    "version":  "1.2.25",
+    "signature":  "uxdg8S6Yssx05hUXX0TxYsatopZLGYBfOmcCSRsXNO0HWzojxrCZDzVqUIDOqaTq0kS1pVvwa25lsbpJIxVlAQ==",
+    "releasedAt":  "2026-12-23T11:37:57Z",
+    "sha256":  "31bce7ebf902be1d94f2887fc10bd5c81624b51d8334d15bf9a09f0ecc8edb32",
+    "sizeBytes":  2581878,
     "bundleUrl":  "https://raw.githubusercontent.com/taductoi1596-stack/OfficeX/main/ota/talos-office-ota.zip",
-    "notes":  "Talos Office v1.2.24: Sua strict OOXML schema cho bieu do xuat PPTX (\u003cc:lineChart\u003e line stroke, tickLblPos, crosses, formatCode, layout)"
+    "notes":  "Talos Office v1.2.25: Bao mat 5 lop (Ed25519 signed OTA, obfuscated bundles, Bytenode main bytecode, Electron Fuses, tat DevTools tren ban dong goi)"
 }

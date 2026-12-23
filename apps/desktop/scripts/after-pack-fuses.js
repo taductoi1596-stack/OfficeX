@@ -1,0 +1,50 @@
+const path = require('path');
+const fs = require('fs');
+const { createRequire } = require('module');
+
+/**
+ * electron-builder afterPack hook:
+ * Hardens the packaged Electron binary via @electron/fuses for Windows, Linux, and macOS.
+ */
+exports.default = async function afterPack(context) {
+  if (process.env.SKIP_FUSES === '1') {
+    console.log('[fuses] SKIP_FUSES=1 -> skipping Electron Fuses hardening.');
+    return;
+  }
+
+  const desktopRequire = createRequire(path.join(context.packager.projectDir, 'package.json'));
+  const { flipFuses, FuseVersion, FuseV1Options } = desktopRequire('@electron/fuses');
+
+  const appOutDir = context.appOutDir;
+  const platform = context.electronPlatformName;
+  const productFilename = context.packager.appInfo.productFilename;
+  const executableName = context.packager.executableName || productFilename;
+
+  let binaryPath;
+  if (platform === 'darwin') {
+    binaryPath = path.join(appOutDir, `${productFilename}.app`);
+  } else if (platform === 'win32') {
+    binaryPath = path.join(appOutDir, `${productFilename}.exe`);
+  } else {
+    binaryPath = path.join(appOutDir, executableName);
+    if (!fs.existsSync(binaryPath)) {
+      binaryPath = path.join(appOutDir, productFilename);
+    }
+  }
+
+  if (!fs.existsSync(binaryPath)) {
+    throw new Error(`[fuses] Packaged Electron binary not found at: ${binaryPath}`);
+  }
+
+  console.log(`[fuses] Applying Electron Fuses to: ${binaryPath}`);
+  await flipFuses(binaryPath, {
+    version: FuseVersion.V1,
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableCookieEncryption]: true,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true,
+  });
+  console.log('[fuses] Electron Fuses applied successfully.');
+};

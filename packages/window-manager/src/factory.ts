@@ -77,6 +77,7 @@ export class WindowFactory {
         nodeIntegration: false,
         contextIsolation: true,
         webSecurity: Boolean(elApp?.isPackaged),
+        devTools: !Boolean(elApp?.isPackaged),
         preload: resolvedPreload,
       }
     };

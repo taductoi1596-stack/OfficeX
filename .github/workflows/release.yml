@@ -36,6 +36,7 @@ jobs:
             "@officex/registry",
             "@officex/api-client",
             "@officex/desktop-runtime",
+            "@officex/window-manager",
             "@officex/updater",
             "@officex/spreadsheet-core",
             "@officex/presentation-core",
@@ -98,6 +99,7 @@ jobs:
             @officex/registry \
             @officex/api-client \
             @officex/desktop-runtime \
+            @officex/window-manager \
             @officex/updater \
             @officex/spreadsheet-core \
             @officex/presentation-core \
@@ -112,6 +114,11 @@ jobs:
             @officex/desktop; do
             pnpm --filter "$p" build
           done
+
+      - name: Harden Linux Build (Obfuscate + Bytenode)
+        run: |
+          node scripts/obfuscate-release.mjs --target=all
+          node scripts/compile-bytenode.mjs
 
       - name: Package Linux Installers (AppImage & deb)
         run: pnpm --filter @officex/desktop exec electron-builder --linux --x64 --publish never
@@ -151,6 +158,7 @@ jobs:
             @officex/registry \
             @officex/api-client \
             @officex/desktop-runtime \
+            @officex/window-manager \
             @officex/updater \
             @officex/spreadsheet-core \
             @officex/presentation-core \
@@ -165,6 +173,11 @@ jobs:
             @officex/desktop; do
             pnpm --filter "$p" build
           done
+
+      - name: Harden macOS Build (Obfuscate + Main Fallback for arm64/x64)
+        run: |
+          node scripts/obfuscate-release.mjs --target=all
+          node scripts/obfuscate-release.mjs --target=main-fallback
 
       - name: Package macOS Installers (DMG arm64 & x64)
         run: pnpm --filter @officex/desktop exec electron-builder --mac --arm64 --x64 --publish never

@@ -15,6 +15,7 @@ export interface OtaManifest {
   notes?: string;
   bundleUrl?: string;
   sha256?: string;
+  signature?: string;
   sizeBytes?: number;
   requiresInstaller?: boolean;
   installerUrl?: string;
@@ -27,9 +28,31 @@ export interface UpdateCheckResult {
   notes?: string;
   bundleUrl?: string;
   sha256?: string;
+  signature?: string;
   sizeBytes?: number;
   feedUrl?: string;
   error?: string;
+}
+
+// Public Ed25519 key for verifying signed OTA manifests (private key stays strictly in .env.ota / CI secret).
+export const OTA_SIGNING_PUBLIC_KEY_B64 =
+  'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQTQ4SjlDWExETGh4MHFtTHFzVkVhTTV0THRDeHZ5QTg5T3NHbFZQcWdvODQ9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=';
+
+export function verifyOtaSignature(
+  version: string,
+  sha256: string,
+  signatureB64: string,
+  publicKeyB64: string = OTA_SIGNING_PUBLIC_KEY_B64
+): boolean {
+  try {
+    if (!version || !sha256 || !signatureB64 || !publicKeyB64) return false;
+    const pubPem = Buffer.from(publicKeyB64.trim(), 'base64').toString('utf-8');
+    const payload = Buffer.from(`${version.trim()}|${sha256.trim().toLowerCase()}`, 'utf-8');
+    const sigBuf = Buffer.from(signatureB64.trim(), 'base64');
+    return crypto.verify(null, payload, pubPem, sigBuf);
+  } catch {
+    return false;
+  }
 }
 
 const DEFAULT_MANIFEST_URL =
@@ -317,6 +340,7 @@ export class VersionManager {
           notes: manifest.notes || '',
           bundleUrl: manifest.bundleUrl,
           sha256: manifest.sha256,
+          signature: manifest.signature,
           sizeBytes: manifest.sizeBytes,
           feedUrl,
         };
@@ -358,10 +382,19 @@ export class DownloadManager extends EventEmitter {
   private activeOtaPromise: Promise<void> | null = null;
 
   public async downloadAndExtractOta(
-    manifest: { latestVersion: string; bundleUrl: string; sha256?: string; notes?: string },
+    manifest: {
+      latestVersion: string;
+      bundleUrl: string;
+      sha256?: string;
+      signature?: string;
+      notes?: string;
+    },
     pendingAppsDir: string,
-    pendingVersionFile: string
+    pendingVersionFile: string,
+    options?: { requireSignature?: boolean; publicKeyB64?: string }
   ): Promise<void> {
+    const requireSignature = options?.requireSignature !== false;
+    const publicKeyB64 = options?.publicKeyB64 || OTA_SIGNING_PUBLIC_KEY_B64;
     if (this.activeOtaPromise) return this.activeOtaPromise;
     this.isDownloading = true;
     const stagingDir = path.join(path.dirname(pendingAppsDir), 'ota-staging');
@@ -384,11 +417,30 @@ export class DownloadManager extends EventEmitter {
         });
       });
 
+      const actualHash = crypto.createHash('sha256').update(zipBuf).digest('hex').toLowerCase();
+      if (requireSignature && !manifest.sha256) {
+        throw new Error('Gói cập nhật thiếu mã băm SHA-256 — đã từ chối vì lý do bảo mật.');
+      }
       if (manifest.sha256) {
-        this.emit('progress', { progress: 75, status: 'Đang xác minh chữ ký SHA-256...' });
-        const actualHash = crypto.createHash('sha256').update(zipBuf).digest('hex').toLowerCase();
+        this.emit('progress', { progress: 73, status: 'Đang xác minh mã băm SHA-256...' });
         if (actualHash !== manifest.sha256.trim().toLowerCase()) {
           throw new Error(`Checksum không khớp! Mong đợi ${manifest.sha256}, thực tế ${actualHash}`);
+        }
+      }
+
+      if (requireSignature) {
+        this.emit('progress', { progress: 77, status: 'Đang xác minh chữ ký số Ed25519...' });
+        if (!manifest.signature) {
+          throw new Error('Gói cập nhật thiếu chữ ký số Ed25519 — đã từ chối cài đặt.');
+        }
+        const sigValid = verifyOtaSignature(
+          manifest.latestVersion,
+          actualHash,
+          manifest.signature,
+          publicKeyB64
+        );
+        if (!sigValid) {
+          throw new Error('Chữ ký số Ed25519 không hợp lệ! Gói cập nhật có thể đã bị chỉnh sửa.');
         }
       }
 
@@ -521,6 +573,7 @@ export class UpdateService {
             latestVersion: check.latestVersion,
             bundleUrl: check.bundleUrl,
             sha256: check.sha256,
+            signature: check.signature,
             notes: check.notes,
           },
           this.versionManager.getPendingOtaAppsDir(),
