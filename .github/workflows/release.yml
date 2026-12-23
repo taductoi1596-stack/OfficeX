@@ -1,14 +1,17 @@
-name: Release OfficeX
+name: Release Talos Office
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
-
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -19,32 +22,126 @@ jobs:
           node-version: 20
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v3
+        uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 10
 
       - name: Install Dependencies
-        run: pnpm install
+        run: pnpm install --no-frozen-lockfile
 
-      - name: Build Shared Packages
-        run: pnpm run build --filter @officex/*
+      - name: Build Desktop Packages & Apps
+        run: |
+          $pkgs = @(
+            "@officex/icons",
+            "@officex/registry",
+            "@officex/api-client",
+            "@officex/desktop-runtime",
+            "@officex/updater",
+            "@officex/spreadsheet-core",
+            "@officex/presentation-core",
+            "@officex/launcher",
+            "@officex/word",
+            "@officex/excel",
+            "@officex/powerpoint",
+            "@officex/ai",
+            "@officex/settings",
+            "@officex/updater-ui",
+            "@officex/recovery-ui",
+            "@officex/desktop"
+          )
+          foreach ($p in $pkgs) {
+            pnpm --filter $p build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+        shell: pwsh
 
-      - name: Build Frontend Apps
-        run: pnpm run build
-        env:
-          NODE_ENV: production
-
-      - name: Build and Package Desktop
-        run: pnpm run package --filter @officex/desktop
+      - name: Package Windows Installer (Setup.exe)
+        run: pwsh -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -Target win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload Release Assets
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: talos-office-windows
+          path: release/Setup.exe
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install Linux Packaging Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools rpm fakeroot dpkg
+
+      - name: Install Dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build Desktop Packages & Apps
+        run: |
+          for p in \
+            @officex/icons \
+            @officex/registry \
+            @officex/api-client \
+            @officex/desktop-runtime \
+            @officex/updater \
+            @officex/spreadsheet-core \
+            @officex/presentation-core \
+            @officex/launcher \
+            @officex/word \
+            @officex/excel \
+            @officex/powerpoint \
+            @officex/ai \
+            @officex/settings \
+            @officex/updater-ui \
+            @officex/recovery-ui \
+            @officex/desktop; do
+            pnpm --filter "$p" build
+          done
+
+      - name: Package Linux Installers (AppImage & deb)
+        run: pnpm --filter @officex/desktop exec electron-builder --linux --x64 --publish never
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: talos-office-linux
+          path: |
+            release/Talos-Office.AppImage
+            release/Talos-Office.deb
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Attach Assets to GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
-            apps/desktop/release/*.exe
-            apps/desktop/release/latest.yml
+            dist-release/Setup.exe
+            dist-release/Talos-Office.AppImage
+            dist-release/Talos-Office.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

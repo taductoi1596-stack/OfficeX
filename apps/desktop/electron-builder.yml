@@ -156,7 +156,8 @@ mac:
         - x64
         - arm64
   category: public.app-category.productivity
-  icon: "../../resources/icons/suite.ico"
+  icon: "../../resources/icons/suite.png"
+  artifactName: "Talos-Office-${arch}.${ext}"
 
 linux:
   target:
@@ -167,7 +168,18 @@ linux:
       arch:
         - x64
   category: Office
+  icon: "../../resources/icons/suite.png"
+  artifactName: "Talos-Office.${ext}"
+  executableName: "talos-office"
   maintainer: "Talos Office <support@downloadtainguyen.com>"
+  synopsis: "Talos Office Suite (Word, Excel, PowerPoint, AI)"
+  desktop:
+    entry:
+      Name: "Talos Office"
+      Comment: "Talos Office Suite - Word, Excel, PowerPoint & AI"
+      Terminal: "false"
+      Categories: "Office;"
+      StartupWMClass: "Talos Office"
 
 # NSIS installer config (Windows Setup Wizard)
 nsis:
