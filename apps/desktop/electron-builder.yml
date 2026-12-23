@@ -159,7 +159,7 @@ mac:
         - x64
         - arm64
   category: public.app-category.productivity
-  icon: "../../resources/icons/suite.png"
+  icon: "../../resources/icons/suite-1024.png"
   artifactName: "Talos-Office-${arch}.${ext}"
 
 linux:
