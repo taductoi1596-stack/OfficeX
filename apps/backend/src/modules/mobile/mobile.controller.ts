@@ -17,9 +17,12 @@ import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
+  AdminUpgradePlanDto,
   AiChatDto,
+  ConfirmPaymentDto,
   CreatePaymentDto,
   ForgotPasswordDto,
+  GoogleExchangeDto,
   GoogleLoginDto,
   ResetPasswordDto,
 } from './dto/mobile.dto';
@@ -34,6 +37,19 @@ export class MobileController {
   @Post('auth/google')
   loginWithGoogle(@Body() dto: GoogleLoginDto) {
     return this.mobileService.loginWithGoogleIdToken(dto.idToken);
+  }
+
+  @Public()
+  @Get('auth/google/desktop-config')
+  getDesktopGoogleOAuthConfig() {
+    return this.mobileService.getDesktopGoogleOAuthConfig();
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @Post('auth/google/exchange')
+  exchangeGoogleCode(@Body() dto: GoogleExchangeDto) {
+    return this.mobileService.exchangeGoogleAuthCode(dto);
   }
 
   @Public()
@@ -57,6 +73,16 @@ export class MobileController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Post('license/upgrade')
+  upgradePlanAdmin(
+    @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
+    @Body() dto: AdminUpgradePlanDto,
+  ) {
+    return this.mobileService.upgradeAdminSelf(userId, role, dto.planId);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('payments')
   createPayment(
@@ -72,8 +98,9 @@ export class MobileController {
   confirmPaymentSent(
     @CurrentUser('id') userId: string,
     @Param('id') id: string,
+    @Body() dto?: ConfirmPaymentDto,
   ) {
-    return this.mobileService.confirmPaymentSent(userId, id);
+    return this.mobileService.confirmPaymentSent(userId, id, dto?.source);
   }
 
   @Public()

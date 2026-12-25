@@ -31,7 +31,7 @@ import {
   LicenseService,
   SUBSCRIPTION_PLANS,
   AiConfigService,
-  signInWithGoogleLoopback,
+  captureGoogleAuthCodeLoopback,
 } from '@officex/registry';
 import { app, Tray, Menu, nativeImage, BrowserWindow as ElectronBrowserWindow, ipcMain as electronIpcMain } from 'electron';
 import * as path from 'path';
@@ -1331,17 +1331,17 @@ lifecycle.bootstrap(async () => {
         registerBoth('license:loginWithGoogle', async () => {
           try {
             const oauthCfg = await licenseService.resolveGoogleOAuthConfig();
-            if (!oauthCfg) {
+            if (!oauthCfg?.clientId) {
               return {
                 success: false,
-                message: 'Chưa cấu hình Google OAuth Client ID. Vui lòng kiểm tra .env hoặc MongoDB SystemConfig.google_oauth_config.',
+                message: 'Chưa cấu hình Google OAuth Client ID trên máy chủ API.',
               };
             }
             const { shell } = require('electron');
-            const profile = await signInWithGoogleLoopback(oauthCfg, async (url: string) => {
+            const authCode = await captureGoogleAuthCodeLoopback(oauthCfg.clientId, async (url: string) => {
               await shell.openExternal(url);
             });
-            const result = await licenseService.loginWithGoogle(profile);
+            const result = await licenseService.loginWithGoogleCode(authCode);
             if (result.success) {
               notificationService.show('Đăng nhập Google thành công', result.message);
               broadcastLicenseChanged();

@@ -13,4 +13,5 @@ export type {
   UserAccountStatus,
   UserRole,
 } from './services/LicenseService';
-export { MongoLicenseService as LicenseService } from './services/MongoLicenseService';
+export { RemoteApiLicenseService as LicenseService, DEFAULT_TALOS_API_URL } from './services/RemoteApiLicenseService';
+export { MongoLicenseService } from './services/MongoLicenseService';

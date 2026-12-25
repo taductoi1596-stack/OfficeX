@@ -163,6 +163,110 @@ function buildResultHtml(ok: boolean, message: string): string {
 </html>`;
 }
 
+export async function captureGoogleAuthCodeLoopback(
+  clientId: string,
+  openExternalUrl: (url: string) => Promise<void> | void,
+  timeoutMs = 120000,
+): Promise<{ code: string; redirectUri: string; codeVerifier: string }> {
+  if (!clientId) {
+    throw new Error('Chưa cấu hình Google OAuth Client ID.');
+  }
+
+  const { codeVerifier, codeChallenge } = generatePkcePair();
+  const state = crypto.randomBytes(16).toString('base64url');
+
+  let server: http.Server | null = null;
+  let timer: NodeJS.Timeout | null = null;
+
+  const cleanup = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (server) {
+      try { server.close(); } catch {}
+      server = null;
+    }
+  };
+
+  try {
+    const { code, redirectUri } = await new Promise<{ code: string; redirectUri: string }>((resolve, reject) => {
+      let settled = false;
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        fn();
+      };
+
+      server = http.createServer((req, res) => {
+        try {
+          const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+          if (reqUrl.pathname !== '/oauth/callback') {
+            res.writeHead(404);
+            res.end('Not found');
+            return;
+          }
+
+          const errParam = reqUrl.searchParams.get('error');
+          const errDesc = reqUrl.searchParams.get('error_description');
+          if (errParam) {
+            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(buildResultHtml(false, `Google trả về lỗi: ${errDesc || errParam}. Bạn có thể đóng tab này.`));
+            done(() => reject(new Error(errDesc || errParam)));
+            return;
+          }
+
+          const gotState = reqUrl.searchParams.get('state');
+          const gotCode = reqUrl.searchParams.get('code');
+          if (!gotCode || gotState !== state) {
+            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(buildResultHtml(false, 'Phiên đăng nhập không hợp lệ (state mismatch). Vui lòng thử lại trong Talos Office.'));
+            done(() => reject(new Error('OAuth state mismatch hoặc thiếu mã xác thực.')));
+            return;
+          }
+
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(buildResultHtml(true, 'Bạn có thể đóng tab trình duyệt này và quay lại ứng dụng Talos Office.'));
+          const addr = server?.address();
+          const port = typeof addr === 'object' && addr ? addr.port : 0;
+          done(() => resolve({ code: gotCode, redirectUri: `http://127.0.0.1:${port}/oauth/callback` }));
+        } catch (err: any) {
+          done(() => reject(err));
+        }
+      });
+
+      server.on('error', (err) => done(() => reject(err)));
+
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server?.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        if (!port) {
+          done(() => reject(new Error('Không thể mở cổng callback cục bộ cho Google OAuth.')));
+          return;
+        }
+        const redirectUri = `http://127.0.0.1:${port}/oauth/callback`;
+        const authUrl = buildGoogleAuthUrl({
+          clientId,
+          redirectUri,
+          state,
+          codeChallenge,
+        });
+        Promise.resolve(openExternalUrl(authUrl)).catch((err) => {
+          done(() => reject(new Error(`Không thể mở trình duyệt để đăng nhập Google: ${err?.message || err}`)));
+        });
+      });
+
+      timer = setTimeout(() => {
+        done(() => reject(new Error('Hết thời gian chờ đăng nhập Google (2 phút). Vui lòng thử lại.')));
+      }, timeoutMs);
+    });
+
+    return { code, redirectUri, codeVerifier };
+  } finally {
+    cleanup();
+  }
+}
+
 export async function signInWithGoogleLoopback(
   config: GoogleOAuthConfig,
   openExternalUrl: (url: string) => Promise<void> | void,

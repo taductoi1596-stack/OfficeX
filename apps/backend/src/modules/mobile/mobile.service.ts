@@ -181,10 +181,23 @@ export class MobileService {
     const isExpired = !isApproved || (!isAdmin && Date.now() >= expiresMs);
     const canAccessApps = isAdmin || (isApproved && !isExpired);
     const remainingMs = isAdmin ? MAX_DATE_MS : isApproved ? Math.max(0, expiresMs - Date.now()) : 0;
+    const rawCreated = toEpochMs(user.createdAt);
+    const rawApproved = toEpochMs(user.approvedAt);
+    const isTrial = !isAdmin && String(user.planId || '').toLowerCase() === 'trial_3d';
     const days = isAdmin ? 0 : Math.floor(remainingMs / 86400000);
+    const hours = isAdmin ? 0 : Math.floor((remainingMs % 86400000) / 3600000);
+    const minutes = isAdmin ? 0 : Math.floor((remainingMs % 3600000) / 60000);
+    const seconds = isAdmin ? 0 : Math.floor((remainingMs % 60000) / 1000);
     const planObj = user.planId && MOBILE_PLANS[user.planId]
       ? MOBILE_PLANS[user.planId]
-      : { id: user.planId || 'none', name: isAdmin ? 'Gói VIP Quản trị viên' : 'Chưa mua bản quyền' };
+      : {
+          id: user.planId || 'none',
+          name: isAdmin
+            ? 'Gói VIP Quản trị viên'
+            : isTrial
+              ? 'Dùng thử 3 Ngày Miễn phí'
+              : 'Chưa mua bản quyền',
+        };
 
     return {
       isLoggedIn: true,
@@ -192,6 +205,7 @@ export class MobileService {
       isUnlicensed: !isAdmin && status === 'unlicensed',
       isPendingApproval: !isAdmin && status === 'pending',
       isExpired,
+      isTrial,
       canAccessApps,
       requiresPurchase: !canAccessApps,
       user: {
@@ -203,6 +217,11 @@ export class MobileService {
         planId: planObj.id,
         planName: planObj.name,
         avatarUrl: user.avatarUrl || undefined,
+        registeredAt: rawCreated || Date.now(),
+        registeredAtFormatted: rawCreated > 0 ? new Date(rawCreated).toLocaleDateString('vi-VN') : '',
+        approvedAt: rawApproved > 0 ? rawApproved : undefined,
+        issuedBy: user.issuedBy || 'Talos Office Cloud',
+        authProvider: user.authProvider === 'google' ? 'google' : 'local',
         expiresAt: expiresMs,
         expiresAtFormatted: isAdmin
           ? 'Vô Hạn (Admin VIP)'
@@ -214,6 +233,9 @@ export class MobileService {
       timeRemaining: {
         totalMs: remainingMs,
         days,
+        hours,
+        minutes,
+        seconds,
         formatted: isAdmin
           ? 'Vô hạn (Admin VIP)'
           : !canAccessApps
@@ -222,7 +244,9 @@ export class MobileService {
               : status === 'unlicensed'
                 ? 'Chưa có bản quyền'
                 : 'Đã hết hạn'
-            : `${days} ngày còn lại`,
+            : days > 0
+              ? `${days} ngày ${hours} giờ còn lại`
+              : `${hours} giờ ${minutes} phút còn lại`,
       },
     };
   }
@@ -511,6 +535,145 @@ export class MobileService {
     return Array.from(ids);
   }
 
+  async getDesktopGoogleOAuthConfig() {
+    let clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+    if (!clientId) {
+      const dbCfg = await this.getSystemConfigDoc('google_oauth_config');
+      clientId = String(dbCfg?.clientId || '').trim();
+    }
+    if (!clientId) {
+      return { configured: false, clientId: null };
+    }
+    // SECURITY: Never return clientSecret to desktop clients.
+    return { configured: true, clientId };
+  }
+
+  private async upsertGoogleUser(profile: {
+    googleId: string;
+    email: string;
+    fullName: string;
+    avatarUrl?: string | null;
+  }) {
+    const email = String(profile.email || '').trim().toLowerCase();
+    const googleId = String(profile.googleId || '').trim();
+    let user = await this.prisma.user.findUnique({ where: { email } });
+    const now = new Date();
+    if (user) {
+      const status = String(user.licenseStatus || '').toUpperCase();
+      if (!user.isActive || status === 'BLOCKED' || status === 'REJECTED') {
+        throw new ForbiddenException('Tài khoản đã bị khóa hoặc từ chối.');
+      }
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          avatarUrl: profile.avatarUrl || user.avatarUrl,
+          displayName: user.displayName || profile.fullName || email.split('@')[0],
+          lastLoginAt: now,
+        },
+      });
+    } else {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          passwordHash: '',
+          displayName: profile.fullName || email.split('@')[0],
+          avatarUrl: profile.avatarUrl || null,
+          role: 'USER',
+          isActive: true,
+          licenseStatus: 'UNLICENSED',
+          planId: 'none',
+          expiresAt: new Date(0),
+          lastLoginAt: now,
+        },
+      });
+    }
+    await (this.prisma as any).$runCommandRaw({
+      update: 'User',
+      updates: [{
+        q: { _id: user.id },
+        u: { $set: { googleId, authProvider: 'google' } },
+      }],
+    }).catch(() => {});
+
+    const tokens = await this.issueTokens(user);
+    return {
+      ...tokens,
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName || user.email,
+        role: user.role,
+        avatarUrl: user.avatarUrl || undefined,
+      },
+      licenseStatus: this.formatLicenseStatus(user),
+    };
+  }
+
+  async exchangeGoogleAuthCode(dto: { code: string; redirectUri: string; codeVerifier: string }) {
+    const code = String(dto?.code || '').trim();
+    const redirectUri = String(dto?.redirectUri || '').trim();
+    const codeVerifier = String(dto?.codeVerifier || '').trim();
+    if (!code || !redirectUri || !codeVerifier) {
+      throw new BadRequestException('code, redirectUri, and codeVerifier are required');
+    }
+    if (!/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/oauth\/callback$/.test(redirectUri)) {
+      throw new BadRequestException('redirectUri không hợp lệ.');
+    }
+
+    let clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+    let clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
+    if (!clientId) {
+      const dbCfg = await this.getSystemConfigDoc('google_oauth_config');
+      clientId = String(dbCfg?.clientId || '').trim();
+      if (!clientSecret) clientSecret = String(dbCfg?.clientSecret || '').trim();
+    }
+    if (!clientId) {
+      throw new InternalServerErrorException('Google OAuth desktop client ID is not configured on server');
+    }
+
+    const params = new URLSearchParams({
+      code,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+      code_verifier: codeVerifier,
+    });
+    if (clientSecret) params.set('client_secret', clientSecret);
+
+    const tokenRes = await this.httpJson('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    }).catch((err) => {
+      throw new UnauthorizedException(`Google token exchange failed: ${err?.message || err}`);
+    });
+
+    const accessToken = tokenRes?.access_token;
+    if (!accessToken || typeof accessToken !== 'string') {
+      throw new UnauthorizedException('Không nhận được access_token từ Google.');
+    }
+
+    const userInfo = await this.httpJson('https://openidconnect.googleapis.com/v1/userinfo', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }).catch((err) => {
+      throw new UnauthorizedException(`Google userinfo failed: ${err?.message || err}`);
+    });
+
+    const email = String(userInfo?.email || '').trim().toLowerCase();
+    const googleId = String(userInfo?.sub || '').trim();
+    if (!email || !googleId || userInfo?.email_verified === false) {
+      throw new UnauthorizedException('Google account email is not verified');
+    }
+
+    return this.upsertGoogleUser({
+      googleId,
+      email,
+      fullName: String(userInfo?.name || email.split('@')[0]).trim(),
+      avatarUrl: typeof userInfo?.picture === 'string' ? userInfo.picture : null,
+    });
+  }
+
   // ── Google Sign-In Verification (Android / Desktop ID Token) ───────────────
   async loginWithGoogleIdToken(idToken: string) {
     if (!idToken || typeof idToken !== 'string') {
@@ -544,58 +707,12 @@ export class MobileService {
       throw new UnauthorizedException('Google token audience mismatch');
     }
 
-    let user = await this.prisma.user.findUnique({ where: { email } });
-    const now = new Date();
-    if (user) {
-      const status = String(user.licenseStatus || '').toUpperCase();
-      if (!user.isActive || status === 'BLOCKED' || status === 'REJECTED') {
-        throw new ForbiddenException('Tài khoản đã bị khóa hoặc từ chối.');
-      }
-      user = await this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          avatarUrl: tokenInfo.picture || user.avatarUrl,
-          displayName: user.displayName || tokenInfo.name || email.split('@')[0],
-          lastLoginAt: now,
-        },
-      });
-      // Store googleId / authProvider cleanly via raw command in case client wasn't regenerated
-      await (this.prisma as any).$runCommandRaw({
-        update: 'User',
-        updates: [{
-          q: { _id: user.id },
-          u: { $set: { googleId, authProvider: 'google' } },
-        }],
-      }).catch(() => {});
-    } else {
-      user = await this.prisma.user.create({
-        data: {
-          email,
-          passwordHash: '',
-          displayName: tokenInfo.name || email.split('@')[0],
-          avatarUrl: tokenInfo.picture || null,
-          role: 'USER',
-          isActive: true,
-          licenseStatus: 'UNLICENSED',
-          planId: 'none',
-          expiresAt: new Date(0),
-          lastLoginAt: now,
-        },
-      });
-      await (this.prisma as any).$runCommandRaw({
-        update: 'User',
-        updates: [{
-          q: { _id: user.id },
-          u: { $set: { googleId, authProvider: 'google' } },
-        }],
-      }).catch(() => {});
-    }
-
-    const tokens = await this.issueTokens(user);
-    return {
-      ...tokens,
-      licenseStatus: this.formatLicenseStatus(user),
-    };
+    return this.upsertGoogleUser({
+      googleId,
+      email,
+      fullName: String(tokenInfo.name || email.split('@')[0]).trim(),
+      avatarUrl: tokenInfo.picture || null,
+    });
   }
 
   // ── Password Reset (6-digit SHA-256 code via Gmail SMTP) ───────────────────
@@ -819,7 +936,30 @@ export class MobileService {
     };
   }
 
-  async confirmPaymentSent(userId: string, requestId: string) {
+  async upgradeAdminSelf(userId: string, role: string, planId: string) {
+    if (!isAdminRole(role)) {
+      throw new ForbiddenException('Vui lòng quét mã QR chuyển khoản VPBank và bấm "Tôi đã thanh toán" để Admin duyệt kích hoạt gói.');
+    }
+    const plan = MOBILE_PLANS[planId];
+    if (!plan) throw new BadRequestException('Gói bản quyền không hợp lệ.');
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('Không tìm thấy tài khoản.');
+    const rawExpMs = user.expiresAt instanceof Date ? user.expiresAt.getTime() : 0;
+    const isInfinite = rawExpMs >= MAX_DATE_MS;
+    const nextExp = isInfinite ? user.expiresAt : new Date(Math.min(Math.max(rawExpMs, Date.now()) + plan.durationMs, MAX_DATE_MS));
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        planId: plan.id,
+        licenseStatus: 'APPROVED',
+        isActive: true,
+        ...(isInfinite ? {} : { expiresAt: nextExp }),
+      },
+    });
+    return { success: true, message: `Gia hạn thành công gói ${plan.name}.` };
+  }
+
+  async confirmPaymentSent(userId: string, requestId: string, source?: 'desktop' | 'android') {
     const cleanId = String(requestId || '').trim();
     const res: any = await (this.prisma as any).$runCommandRaw({
       find: 'PaymentRequests',
@@ -860,11 +1000,12 @@ export class MobileService {
       try {
         const adminEmail = String(process.env.ADMIN_NOTIFY_EMAIL || process.env.SMTP_USER || '').trim();
         if (adminEmail && EMAIL_RE.test(adminEmail)) {
+          const sourceLabel = source === 'desktop' ? 'Talos Office Desktop (PC)' : 'Talos Office Android';
           await this.sendSmtpEmail(
             adminEmail,
             `[Talos Office] Yêu cầu duyệt thanh toán ${doc.transferContent}`,
-            `<div style="font-family:Arial,sans-serif;padding:20px"><h3>Đơn thanh toán mới (Mobile Android)</h3><p><b>Mã đơn:</b> ${escHtml(doc._id)}</p><p><b>Tài khoản:</b> ${escHtml(doc.fullName)} (${escHtml(doc.email)})</p><p><b>Gói:</b> ${escHtml(doc.planName)}</p><p><b>Số tiền:</b> ${escHtml(Number(doc.amountVnd).toLocaleString('vi-VN'))} VNĐ</p><p>Mở Talos Office Desktop → Quản trị & Duyệt → Đơn thanh toán để kích hoạt.</p></div>`,
-            `Don thanh toan ${doc._id} - ${doc.email} - ${doc.planName} - ${doc.amountVnd} VND`,
+            `<div style="font-family:Arial,sans-serif;padding:20px"><h3>Đơn thanh toán mới (${escHtml(sourceLabel)})</h3><p><b>Mã đơn:</b> ${escHtml(doc._id)}</p><p><b>Tài khoản:</b> ${escHtml(doc.fullName)} (${escHtml(doc.email)})</p><p><b>Gói:</b> ${escHtml(doc.planName)}</p><p><b>Số tiền:</b> ${escHtml(Number(doc.amountVnd).toLocaleString('vi-VN'))} VNĐ</p><p>Mở Talos Office Desktop → Quản trị & Duyệt → Đơn thanh toán để kích hoạt.</p></div>`,
+            `Don thanh toan (${sourceLabel}) ${doc._id} - ${doc.email} - ${doc.planName} - ${doc.amountVnd} VND`,
           );
         }
       } catch (err: any) {
