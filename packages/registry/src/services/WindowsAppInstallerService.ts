@@ -446,8 +446,190 @@ $Shortcut2.Save()
     return true;
   }
 
+  // ── Cross-platform (Linux / macOS) standalone launcher helpers ──────────────
+  private resolveUnixLaunchExecutable(): string {
+    if (process.platform === 'linux' && process.env.APPIMAGE && fs.existsSync(process.env.APPIMAGE)) {
+      return process.env.APPIMAGE;
+    }
+    return process.execPath;
+  }
+
+  private resolvePngIconPath(appId: string): string | null {
+    const iconName = `${appId === 'suite' ? 'suite' : appId}.png`;
+    const resourcesPath = (process as any).resourcesPath as string | undefined;
+    const candidates = [
+      resourcesPath ? path.join(resourcesPath, 'resources', 'icons', iconName) : '',
+      resourcesPath ? path.join(resourcesPath, 'icons', iconName) : '',
+      path.join(this.workspaceRoot, 'resources', 'icons', iconName),
+    ].filter(Boolean);
+    return candidates.find((p) => fs.existsSync(p)) || null;
+  }
+
+  private escapeDesktopExecArg(value: string): string {
+    // Desktop Entry Spec escaping inside double quotes
+    const escaped = value
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/`/g, '\\`')
+      .replace(/\$/g, '\\$')
+      .replace(/%/g, '%%');
+    return `"${escaped}"`;
+  }
+
+  private getLinuxPaths(appId: string) {
+    const home = os.homedir();
+    const xdgData = process.env.XDG_DATA_HOME || path.join(home, '.local', 'share');
+    const applicationsDir = path.join(xdgData, 'applications');
+    const iconsDir = path.join(xdgData, 'icons', 'hicolor', '256x256', 'apps');
+    const desktopDir = path.join(home, 'Desktop');
+    const desktopFileName = `talos-${appId}.desktop`;
+    return {
+      applicationsDir,
+      iconsDir,
+      desktopDir,
+      menuEntryPath: path.join(applicationsDir, desktopFileName),
+      desktopShortcutPath: path.join(desktopDir, desktopFileName),
+      iconTargetPath: path.join(iconsDir, `talos-${appId}.png`),
+      iconName: `talos-${appId}`,
+    };
+  }
+
+  private getLinuxMimeTypes(appId: string): string {
+    if (appId === 'word') {
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;application/rtf;';
+    }
+    if (appId === 'excel') {
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel;text/csv;application/vnd.oasis.opendocument.spreadsheet;';
+    }
+    if (appId === 'powerpoint') {
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.ms-powerpoint;application/vnd.oasis.opendocument.presentation;';
+    }
+    return '';
+  }
+
+  private async installAppLinux(appDef: WorkplaceAppDefinition): Promise<{ success: boolean; message: string }> {
+    const paths = this.getLinuxPaths(appDef.id);
+    fs.mkdirSync(paths.applicationsDir, { recursive: true });
+    fs.mkdirSync(paths.iconsDir, { recursive: true });
+
+    const srcIcon = this.resolvePngIconPath(appDef.id);
+    let iconValue = paths.iconName;
+    if (srcIcon) {
+      fs.copyFileSync(srcIcon, paths.iconTargetPath);
+      iconValue = paths.iconTargetPath;
+    }
+
+    const launchBin = this.resolveUnixLaunchExecutable();
+    const execParts = [this.escapeDesktopExecArg(launchBin)];
+    if (appDef.cliArg) execParts.push(appDef.cliArg);
+    if (appDef.fileExtensions.length > 0) execParts.push('%U');
+
+    const mime = this.getLinuxMimeTypes(appDef.id);
+    const categories = appDef.id === 'ai' ? 'Office;Utility;' : 'Office;';
+    const desktopEntry = [
+      '[Desktop Entry]',
+      'Version=1.0',
+      'Type=Application',
+      `Name=${appDef.displayName}`,
+      `GenericName=${appDef.name}`,
+      `Comment=${appDef.description}`,
+      `Exec=${execParts.join(' ')}`,
+      `Icon=${iconValue}`,
+      'Terminal=false',
+      `Categories=${categories}`,
+      `StartupWMClass=${appDef.displayName}`,
+      ...(mime ? [`MimeType=${mime}`] : []),
+      'StartupNotify=true',
+      '',
+    ].join('\n');
+
+    fs.writeFileSync(paths.menuEntryPath, desktopEntry, { encoding: 'utf-8', mode: 0o755 });
+    let createdDesktop = false;
+    if (fs.existsSync(paths.desktopDir)) {
+      fs.writeFileSync(paths.desktopShortcutPath, desktopEntry, { encoding: 'utf-8', mode: 0o755 });
+      try { fs.chmodSync(paths.desktopShortcutPath, 0o755); } catch {}
+      createdDesktop = true;
+    }
+
+    await this.runCmdSafe(`update-desktop-database "${paths.applicationsDir}"`);
+
+    const where = createdDesktop ? 'Menu ứng dụng và Desktop' : 'Menu ứng dụng';
+    return {
+      success: true,
+      message: `Đã cài đặt thành công ${appDef.displayName} trên Linux (${where}).`,
+    };
+  }
+
+  private async uninstallAppLinux(appDef: WorkplaceAppDefinition): Promise<{ success: boolean; message: string }> {
+    const paths = this.getLinuxPaths(appDef.id);
+    for (const target of [paths.menuEntryPath, paths.desktopShortcutPath, paths.iconTargetPath]) {
+      try {
+        if (fs.existsSync(target)) fs.unlinkSync(target);
+      } catch {}
+    }
+    await this.runCmdSafe(`update-desktop-database "${paths.applicationsDir}"`);
+    return {
+      success: true,
+      message: `Đã gỡ cài đặt thành công ${appDef.displayName} khỏi Linux.`,
+    };
+  }
+
+  private getMacAppBundlePath(appDef: WorkplaceAppDefinition): string {
+    return path.join(os.homedir(), 'Applications', `${appDef.displayName}.app`);
+  }
+
+  private async installAppMac(appDef: WorkplaceAppDefinition): Promise<{ success: boolean; message: string }> {
+    const appDir = this.getMacAppBundlePath(appDef);
+    const contentsDir = path.join(appDir, 'Contents');
+    const macOsDir = path.join(contentsDir, 'MacOS');
+    const resourcesDir = path.join(contentsDir, 'Resources');
+    fs.mkdirSync(macOsDir, { recursive: true });
+    fs.mkdirSync(resourcesDir, { recursive: true });
+
+    const safeExec = this.resolveUnixLaunchExecutable().replace(/'/g, `'\\''`);
+    const cliArg = appDef.cliArg ? ` ${appDef.cliArg}` : '';
+    const wrapperBin = path.join(macOsDir, `talos-${appDef.id}`);
+    const script = `#!/usr/bin/env bash\nexec '${safeExec}'${cliArg} "$@" >/dev/null 2>&1 &\n`;
+    fs.writeFileSync(wrapperBin, script, { encoding: 'utf-8', mode: 0o755 });
+
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>${appDef.displayName}</string>
+  <key>CFBundleDisplayName</key><string>${appDef.displayName}</string>
+  <key>CFBundleIdentifier</key><string>com.talos.office.${appDef.id}</string>
+  <key>CFBundleVersion</key><string>${appDef.version}</string>
+  <key>CFBundleShortVersionString</key><string>${appDef.version}</string>
+  <key>CFBundleExecutable</key><string>talos-${appDef.id}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+`;
+    fs.writeFileSync(path.join(contentsDir, 'Info.plist'), plist, 'utf-8');
+
+    return {
+      success: true,
+      message: `Đã cài đặt thành công ${appDef.displayName} vào ~/Applications.`,
+    };
+  }
+
+  private async uninstallAppMac(appDef: WorkplaceAppDefinition): Promise<{ success: boolean; message: string }> {
+    const appDir = this.getMacAppBundlePath(appDef);
+    try {
+      if (fs.existsSync(appDir)) {
+        fs.rmSync(appDir, { recursive: true, force: true });
+      }
+    } catch {}
+    return {
+      success: true,
+      message: `Đã gỡ cài đặt thành công ${appDef.displayName} khỏi ~/Applications.`,
+    };
+  }
+
   /**
-   * Install standalone application into Windows & Control Panel
+   * Install standalone application into Windows & Control Panel (or Linux .desktop / macOS ~/Applications)
    */
   public async installApp(appId: string): Promise<{ success: boolean; message: string }> {
     const appDef = WORKPLACE_APPS[appId];
@@ -456,6 +638,13 @@ $Shortcut2.Save()
     }
 
     try {
+      if (process.platform === 'linux') {
+        return await this.installAppLinux(appDef);
+      }
+      if (process.platform === 'darwin') {
+        return await this.installAppMac(appDef);
+      }
+
       const scriptPath = require('path').join(this.workspaceRoot, 'scripts', 'install-app.ps1');
       const fs = require('fs');
       
@@ -486,7 +675,7 @@ $Shortcut2.Save()
   }
 
   /**
-   * Uninstall application from Windows & Control Panel
+   * Uninstall application from Windows & Control Panel (or Linux / macOS)
    */
   public async uninstallApp(appId: string): Promise<{ success: boolean; message: string }> {
     const appDef = WORKPLACE_APPS[appId];
@@ -495,6 +684,13 @@ $Shortcut2.Save()
     }
 
     try {
+      if (process.platform === 'linux') {
+        return await this.uninstallAppLinux(appDef);
+      }
+      if (process.platform === 'darwin') {
+        return await this.uninstallAppMac(appDef);
+      }
+
       // 1. Direct filesystem removal of all possible desktop and start menu shortcuts
       const { allDesktopPaths, startMenuPath } = this.getShortcutPaths(appDef.displayName);
       for (const p of allDesktopPaths) {
@@ -536,6 +732,43 @@ $Shortcut2.Save()
   public async getAllAppsStatus(): Promise<Record<string, AppInstallStatus>> {
     const results: Record<string, AppInstallStatus> = {};
 
+    if (process.platform === 'linux') {
+      for (const [id, appDef] of Object.entries(WORKPLACE_APPS)) {
+        const paths = this.getLinuxPaths(id);
+        const startMenuShortcutExists = fs.existsSync(paths.menuEntryPath);
+        const desktopShortcutExists = fs.existsSync(paths.desktopShortcutPath);
+        results[id] = {
+          id,
+          isInstalled: startMenuShortcutExists || desktopShortcutExists,
+          displayName: appDef.displayName,
+          version: appDef.version,
+          installLocation: paths.menuEntryPath,
+          desktopShortcutExists,
+          startMenuShortcutExists,
+          inControlPanel: startMenuShortcutExists,
+        };
+      }
+      return results;
+    }
+
+    if (process.platform === 'darwin') {
+      for (const [id, appDef] of Object.entries(WORKPLACE_APPS)) {
+        const bundlePath = this.getMacAppBundlePath(appDef);
+        const exists = fs.existsSync(bundlePath);
+        results[id] = {
+          id,
+          isInstalled: exists,
+          displayName: appDef.displayName,
+          version: appDef.version,
+          installLocation: bundlePath,
+          desktopShortcutExists: false,
+          startMenuShortcutExists: exists,
+          inControlPanel: exists,
+        };
+      }
+      return results;
+    }
+
     for (const [id, appDef] of Object.entries(WORKPLACE_APPS)) {
       const inControlPanel = await this.isAppInstalledInRegistry(appDef.regKey);
       const { allDesktopPaths, startMenuPath } = this.getShortcutPaths(appDef.displayName);
@@ -558,9 +791,21 @@ $Shortcut2.Save()
   }
 
   /**
-   * Open Windows Control Panel directly (Programs & Features)
+   * Open Windows Control Panel directly (or Linux applications dir / macOS ~/Applications)
    */
   public async openControlPanel(): Promise<void> {
+    if (process.platform === 'linux') {
+      const { applicationsDir } = this.getLinuxPaths('suite');
+      fs.mkdirSync(applicationsDir, { recursive: true });
+      await this.runCmdSafe(`xdg-open "${applicationsDir}"`);
+      return;
+    }
+    if (process.platform === 'darwin') {
+      const appsDir = path.join(os.homedir(), 'Applications');
+      fs.mkdirSync(appsDir, { recursive: true });
+      await this.runCmdSafe(`open "${appsDir}"`);
+      return;
+    }
     await this.runCmd('start "" "appwiz.cpl"');
   }
 
@@ -568,6 +813,10 @@ $Shortcut2.Save()
    * Open Windows Settings (Installed Apps)
    */
   public async openWindowsSettingsApps(): Promise<void> {
+    if (process.platform !== 'win32') {
+      await this.openControlPanel();
+      return;
+    }
     await this.runCmd('start ms-settings:appsfeatures');
   }
 

@@ -1241,7 +1241,7 @@ lifecycle.bootstrap(async () => {
           console.log('[IPC:AppManager] Installing app:', appId);
           const result = await installerService.installApp(appId);
           if (result.success) {
-            notificationService.show('Cài đặt thành công', `Ứng dụng ${appId.toUpperCase()} đã được đăng ký vào Windows Control Panel & Desktop!`);
+            notificationService.show('Cài đặt thành công', result.message);
           }
           return result;
         });
@@ -1254,7 +1254,7 @@ lifecycle.bootstrap(async () => {
           console.log('[IPC:AppManager] Uninstalling app:', appId);
           const result = await installerService.uninstallApp(appId);
           if (result.success) {
-            notificationService.show('Gỡ cài đặt thành công', `Đã gỡ ${appId.toUpperCase()} khỏi Windows Control Panel.`);
+            notificationService.show('Gỡ cài đặt thành công', result.message);
           }
           return result;
         });
@@ -1692,7 +1692,7 @@ lifecycle.bootstrap(async () => {
           await new Promise((r) => setTimeout(r, 800));
           const result = await installerService.installApp(appId);
           if (result.success) {
-            notificationService.show('Cài đặt lại thành công', `${appId.toUpperCase()} đã được cài đặt lại vào Windows!`);
+            notificationService.show('Cài đặt lại thành công', result.message);
           }
           return result;
         });
